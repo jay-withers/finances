@@ -303,3 +303,35 @@ def test_the_email_colours_are_the_insights_page_colours():
         "spends": css["c-spends"],
         "debt": css["c-debt"],
     } == digest._PART_COLOURS
+
+
+def test_the_email_breaks_money_out_down_by_category(today: date):
+    """The same headings, amounts and lines as In / Out's money out."""
+    document = Document(
+        outgoings=[
+            Line(name="Mortgage", amount_pence=93_300),
+            Line(name="Council Tax", amount_pence=20_000),
+            Line(name="Gas & Electric", amount_pence=16_100),
+            Line(name="<i>Sky</i>", amount_pence=4_799, group="subscriptions"),
+            Line(name="Old gym", amount_pence=2_499, active=False),
+        ]
+    )
+    composed = digest.compose(document, today, app_url="https://finances.example.uk")
+    text, html = composed.text, composed.html
+    assert "Money out by category" in text
+    assert "Housing" in text and "£1,133" in text
+    assert "Mortgage £933, Council Tax £200" in text
+    assert "Utilities" in text and "Gas & Electric £161" in text
+    assert "Old gym" not in text and "Old gym" not in html
+    assert "Money out by category: £1,341.99 a month" in html
+    assert "&lt;i&gt;Sky&lt;/i&gt; £47.99" in html and "<i>Sky</i>" not in html
+    assert text.index("Housing") < text.index("Utilities") < text.index("Subscriptions & TV")
+    assert "https://finances.example.uk/monthly" in text
+    assert 'href="https://finances.example.uk/monthly"' in html
+
+
+def test_the_category_section_with_no_money_out(today: date):
+    composed = digest.compose(Document(), today, app_url="https://finances.example.uk")
+    assert "No money out recorded." in composed.text
+    assert "No money out recorded." in composed.html
+    assert "/monthly" not in composed.html

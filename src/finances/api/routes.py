@@ -29,7 +29,10 @@ from fastapi.templating import Jinja2Templates
 
 from .. import calc, charts, store
 from ..model import (
+    CATEGORIES,
+    CATEGORY_LABELS,
     PURPOSES,
+    Category,
     Document,
     Line,
     PaydayRun,
@@ -59,6 +62,7 @@ templates.env.globals["csrf_token"] = csrf.token
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
 # Used by every template for money, so that one decision about formatting
 # applies everywhere rather than being re-made per template.
+templates.env.globals["category_labels"] = CATEGORY_LABELS
 templates.env.filters["money"] = format_money
 templates.env.filters["pounds"] = format_pounds
 
@@ -94,6 +98,22 @@ def _purpose(raw: str) -> Purpose:
         if raw == purpose:
             return purpose
     raise InvalidInput("Pick bills, savings, spends or debt.")
+
+
+# The category select's "not chosen" option. Not an empty value: FastAPI reads
+# an empty form field as a missing one, which means "keep what is stored".
+GUESS = "guess"
+
+
+def _category(raw: str) -> Category | None:
+    """A money-out line's category, from its form. `GUESS` (or nothing, on
+    the add form) leaves it to the guess from the name (`Line.spent_on`)."""
+    if raw in ("", GUESS):
+        return None
+    for category in CATEGORIES:
+        if raw == category:
+            return category
+    raise InvalidInput("Pick a category from the list.")
 
 
 def _line_purpose(purpose: str, debt: str, stored: Purpose | None) -> Purpose | None:
@@ -854,6 +874,7 @@ def monthly_page(request: Request) -> Any:
             "doc": doc,
             "today": _today(),
             "summary": calc.summary(doc),
+            "groups": calc.outgoings_by_category(doc),
         },
     )
 
@@ -890,6 +911,7 @@ def line_edit(
     active: str = Form(default=""),
     purpose: str = Form(default=""),
     debt: str = Form(default=""),
+    category: str | None = Form(default=None),
 ) -> Any:
     """Save a line. `was` is the side the page was rendered with: the line
     moves only when the select was changed from it, so a page opened before
@@ -898,6 +920,9 @@ def line_edit(
         raise InvalidInput("A line is either money in or money out.")
     if purpose:
         _purpose(purpose)  # a bad one is refused before the document is read
+    # None: a page from before the select posts no category, so keep it.
+    # `GUESS` clears a chosen one.
+    group = _category(category) if category is not None else None
 
     def change(doc: Document) -> Document:
         found = _find_line(doc, line_id)
@@ -914,10 +939,12 @@ def line_edit(
         moving = side != (was or current)
         target = side if moving else current
         if target == "income":
-            line.category, line.debt = None, False
+            line.category, line.debt, line.group = None, False, None
         else:
             stored = line.purpose if current == "outgoing" else None
             line.set_purpose(_line_purpose(purpose, debt, stored) or "bills")
+            if category is not None:
+                line.group = group
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]
@@ -938,8 +965,10 @@ def monthly_add(
     amount: str = Form(default=""),
     purpose: str = Form(default=""),
     debt: str = Form(default=""),
+    category: str = Form(default=""),
 ) -> Any:
     chosen = (_line_purpose(purpose, debt, None) or "bills") if kind != "income" else None
+    group = _category(category) if kind != "income" else None
 
     def change(doc: Document) -> Document:
         line = Line(name=name.strip(), amount_pence=_amount(amount))
@@ -947,6 +976,7 @@ def monthly_add(
             doc.income.append(line)
         else:
             line.set_purpose(chosen)
+            line.group = group
             doc.outgoings.append(line)
         return doc
 

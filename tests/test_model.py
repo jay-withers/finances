@@ -8,10 +8,13 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from finances.model import (
+    CATEGORIES,
+    CATEGORY_LABELS,
     PURPOSES,
     Document,
     Line,
@@ -22,6 +25,7 @@ from finances.model import (
     Transfer,
     WealthAccount,
     WealthSnapshot,
+    suggest_category,
 )
 
 TEXT = st.text(max_size=30)
@@ -41,6 +45,7 @@ LINES = st.builds(
     note=TEXT,
     category=st.none() | st.sampled_from(PURPOSES),
     debt=st.booleans(),
+    group=st.none() | st.sampled_from(CATEGORIES),
 )
 
 documents = st.builds(
@@ -158,3 +163,76 @@ def test_a_document_from_before_debt_reads_as_no_debt():
     assert doc.outgoings[0].debt is False
     assert doc.pots[0].debt is False
     assert doc.pots[0].bills is False
+
+
+# --- categories ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        # The household's own lines, from the In / Out screen.
+        ("Mortgage", "housing"),
+        ("Council Tax", "housing"),
+        ("Boiler service", "housing"),
+        ("Gas & Electric", "utilities"),
+        ("Water Waste", "utilities"),
+        ("Water Supply", "utilities"),
+        ("Life Insurance", "insurance"),
+        ("Pet Insurance", "insurance"),
+        ("Phone Ins (Ollie)", "insurance"),
+        ("Mortgage Overpay", "savings"),
+        ("Kids savings", "savings"),
+        ("Jay CC M&S", "debt"),
+        ("Ollie train", "transport"),
+        ("Work travel", "transport"),
+        ("Bonnie phone", "phone_internet"),
+        ("Sarah SIM", "phone_internet"),
+        ("Sky", "subscriptions"),
+        ("TV licence", "subscriptions"),
+        ("Claude Pro", "subscriptions"),
+        ("Postcode Lottery", "subscriptions"),
+        ("Streaming", "subscriptions"),
+        ("Jay Gym", "health"),
+        ("Sarah Meds", "health"),
+        ("Bonnie Pocket Money", "children"),
+        ("Tails Food", "pets"),
+        ("Lloyds Fees", None),
+        ("Kid's club", "children"),
+        ("Kid's football", "children"),
+        ("Kids' nursery", "children"),
+        ("Bonnie\u2019s phone", "phone_internet"),  # a phone keyboard's apostrophe
+        ("Self assessment tax", None),
+        ("Boiler cover", "housing"),
+        ("IKEA", None),
+        ("", None),
+    ],
+)
+def test_a_name_suggests_its_category(name: str, expected: str | None):
+    assert suggest_category(name) == expected
+
+
+def test_a_chosen_category_beats_the_guess():
+    assert Line(name="Mortgage", group="other").spent_on == "other"
+
+
+def test_an_unguessable_line_falls_back_to_its_purpose_then_other():
+    assert Line(name="Lloyds Fees").spent_on == "other"
+    assert Line(name="IKEA", debt=True).spent_on == "debt"
+    assert Line(name="Holiday fund", category="savings").spent_on == "savings"
+    assert Line(name="Treats", category="spends").spent_on == "other"
+
+
+def test_the_guess_ignores_a_chosen_category():
+    """The line page's "not chosen" option says what choosing it would do."""
+    assert Line(name="Mortgage", group="other").guessed_category == "housing"
+
+
+def test_every_category_has_a_label():
+    assert set(CATEGORY_LABELS) == set(CATEGORIES) and CATEGORIES[-1] == "other"
+
+
+def test_a_document_from_before_categories_reads_as_none():
+    """A line saved before `group` existed loads with nothing chosen."""
+    doc = Document.from_json('{"outgoings": [{"name": "Mortgage", "amount_pence": 1}]}')
+    assert (doc.outgoings[0].group, doc.outgoings[0].spent_on) == (None, "housing")

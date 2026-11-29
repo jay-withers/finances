@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_purpose.html" import purpose_field %}
+{% from "_category.html" import category_field %}
 {% block subtitle %}spare {{ summary.spare | money }}{% endblock %}
 {% block body %}
 
@@ -44,8 +45,17 @@
 </table>
 
 <h2>Money out</h2>
+{# Grouped by category (`calc.outgoings_by_category`), each heading with what
+   it costs a month, then the purpose split the insights use. #}
 <table>
-  <tbody>{{ rows(doc.outgoings | sort(attribute="amount_pence", reverse=true), out=true) }}</tbody>
+  {% for group in groups %}
+  <tbody>
+    <tr class="group"><th>{{ group.label }}</th><th class="num">{{ group.amount_pence | money }}</th></tr>
+    {{ rows(group.lines, out=true) }}
+  </tbody>
+  {% else %}
+  <tbody>{{ rows([], out=true) }}</tbody>
+  {% endfor %}
   <tfoot>
     {% if summary.lines.values() | select | list %}
     <tr><td colspan="2" class="muted">
@@ -67,6 +77,7 @@
       </select>
     </div>
     {# Money out only: a money-in line ignores it. #}
+    {{ category_field(none) }}
     {{ purpose_field('bills') }}
     <div class="row">
       <div class="field">

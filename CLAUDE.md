@@ -29,6 +29,16 @@ with its own identity, Key Vault and storage account. Shaped like
   month-end balances were imported as one `opening` entry per pot.
 - **Ids are short random strings** (`new_id()`), not sequential, so two tabs
   can't mint the same id.
+- **A money-out line's category is `Line.group`, not `Line.category`.**
+  `category` already held the purpose (bills/savings/spends/debt) when
+  categories arrived, and renaming a stored field breaks a rollback. An
+  unchosen category is guessed from the name (`model.suggest_category`) every
+  time it is read and never stored, so a better guess reaches old lines. The
+  form's "not chosen" option posts `guess`, not an empty value: FastAPI reads
+  an empty field as a missing one, which means "keep what is stored". A
+  release from before `group` would drop the chosen categories, so once one
+  is chosen its selfcheck round trip fails and a deploy or rollback to it
+  fails the smoke test, as for any new stored field.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 
@@ -137,8 +147,9 @@ email, no writes.
 - `seed` writes invented sample data and refuses to run when
   `STATE_CONTAINER_URL` is set.
 - **The digest tells the app's story, not its own.** Its attention list is
-  `calc.attention` (Today's) and its income split `calc.income_split`
-  (Insights'), so compute a new figure for it in `calc.py`, never in
+  `calc.attention` (Today's), its income split `calc.income_split`
+  (Insights') and its money out by category `calc.outgoings_by_category`
+  (In / Out's), so compute a new figure for it in `calc.py`, never in
   `digest.py`.
 - **The digest logs a line on every run, including a quiet one.** The platform
   can see a crashed job but not a schedule that never fired, so silence must
