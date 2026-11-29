@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 from finances import calc
 from finances.model import (
+    CATEGORIES,
     PURPOSES,
     Document,
     Line,
@@ -1024,3 +1025,76 @@ def test_income_split_fills_income_and_rounds_each_share(bills, savings, spends,
     assert all(s.amount_pence > 0 for s in split)
     for share in split:
         assert abs(share.percent - share.amount_pence * 100 / income) <= 0.5
+
+
+# --- money out by category -------------------------------------------------------
+
+
+def test_money_out_groups_by_category_biggest_first_and_other_last():
+    doc = Document(
+        outgoings=[
+            Line(name="Gas & Electric", amount_pence=16_100),
+            Line(name="Mortgage", amount_pence=93_300),
+            Line(name="Council Tax", amount_pence=20_000),
+            Line(name="Lloyds Fees", amount_pence=99_900),
+            Line(name="Water", amount_pence=2_836),
+            Line(name="Old gym", amount_pence=2_499, active=False),
+            Line(name="Rent", amount_pence=500, group="other"),
+        ]
+    )
+    groups = calc.outgoings_by_category(doc)
+    assert [(g.category, g.amount_pence) for g in groups] == [
+        ("housing", 113_300),
+        ("utilities", 18_936),
+        ("other", 100_400),
+        ("health", 0),
+    ]
+    assert [x.name for x in groups[0].lines] == ["Mortgage", "Council Tax"]
+    assert [x.name for x in groups[2].lines] == ["Lloyds Fees", "Rent"]
+
+
+def test_active_only_leaves_out_inactive_lines_and_their_empty_heading():
+    doc = Document(
+        outgoings=[
+            Line(name="Mortgage", amount_pence=93_300),
+            Line(name="Old gym", amount_pence=2_499, active=False),
+        ]
+    )
+    groups = calc.outgoings_by_category(doc, active_only=True)
+    assert [g.category for g in groups] == ["housing"]
+
+
+def test_an_inactive_line_sorts_after_the_active_ones_in_its_heading():
+    doc = Document(
+        outgoings=[
+            Line(name="Old mortgage", amount_pence=99_000, active=False),
+            Line(name="Mortgage", amount_pence=93_300),
+        ]
+    )
+    (housing,) = calc.outgoings_by_category(doc)
+    assert [x.name for x in housing.lines] == ["Mortgage", "Old mortgage"]
+
+
+@given(
+    st.lists(
+        st.builds(
+            Line,
+            name=st.sampled_from(["Mortgage", "Gas", "Sky", "Gym", "IKEA", "Fees", ""]),
+            amount_pence=AMOUNT,
+            active=st.booleans(),
+            debt=st.booleans(),
+            group=st.none() | st.sampled_from(CATEGORIES),
+        ),
+        max_size=12,
+    )
+)
+def test_money_out_by_category_accounts_for_every_line_once(lines: list[Line]):
+    """Grouping loses nothing, and the headings sum to the Out figure."""
+    doc = Document(outgoings=lines)
+    groups = calc.outgoings_by_category(doc)
+    assert sorted(id(x) for g in groups for x in g.lines) == sorted(id(x) for x in lines)
+    assert sum(g.amount_pence for g in groups) == calc.summary(doc).outgoings
+    assert all(x.spent_on == g.category for g in groups for x in g.lines)
+    live = [g for g in groups if any(x.active for x in g.lines)]
+    assert groups[: len(live)] == live
+    assert "other" not in [g.category for g in live[:-1]]

@@ -30,6 +30,104 @@ EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 Purpose = Literal["bills", "savings", "spends", "debt"]
 PURPOSES: tuple[Purpose, ...] = ("bills", "savings", "spends", "debt")
 
+# What a money-out line is spent on: the household-budget headings it is
+# grouped under on In / Out and in the digest. Separate from `Purpose`, which
+# says what the money is *for* in insights (a mortgage is housing and a debt).
+# The order is the one a budget usually reads in; `CATEGORY_LABELS` names them.
+Category = Literal[
+    "housing",
+    "utilities",
+    "insurance",
+    "transport",
+    "phone_internet",
+    "subscriptions",
+    "groceries",
+    "health",
+    "children",
+    "pets",
+    "debt",
+    "savings",
+    "other",
+]
+CATEGORY_LABELS: dict[Category, str] = {
+    "housing": "Housing",
+    "utilities": "Utilities",
+    "insurance": "Insurance",
+    "transport": "Transport",
+    "phone_internet": "Phone & internet",
+    "subscriptions": "Subscriptions & TV",
+    "groceries": "Groceries",
+    "health": "Health & fitness",
+    "children": "Children",
+    "pets": "Pets",
+    "debt": "Debt & credit",
+    "savings": "Savings & overpayments",
+    "other": "Other",
+}
+CATEGORIES: tuple[Category, ...] = tuple(CATEGORY_LABELS)
+
+# Words in a line's name that suggest its category, checked in this order, so
+# "Pet Insurance" is insurance, "Mortgage Overpay" savings and "Kids savings"
+# savings. Only a fallback: a chosen category always wins.
+_CATEGORY_WORDS: tuple[tuple[Category, frozenset[str]], ...] = (
+    ("insurance", frozenset({"insurance", "ins", "assurance"})),
+    ("savings", frozenset({"savings", "saving", "overpay", "overpayment", "isa", "pension"})),
+    ("debt", frozenset({"cc", "credit", "loan", "finance", "klarna", "debt"})),
+    (
+        "housing",
+        frozenset({"mortgage", "rent", "council", "boiler", "ground", "maintenance"}),
+    ),
+    ("utilities", frozenset({"gas", "electric", "electricity", "energy", "water", "waste"})),
+    (
+        "phone_internet",
+        frozenset({"phone", "sim", "mobile", "broadband", "internet", "fibre", "wifi"}),
+    ),
+    (
+        "subscriptions",
+        frozenset(
+            {
+                "sky",
+                "netflix",
+                "disney",
+                "spotify",
+                "prime",
+                "tv",
+                "licence",
+                "playstation",
+                "xbox",
+                "storage",
+                "subscription",
+                "streaming",
+                "claude",
+                "chatgpt",
+                "lottery",
+                "icloud",
+                "youtube",
+            }
+        ),
+    ),
+    (
+        "transport",
+        frozenset({"car", "train", "travel", "fuel", "petrol", "parking", "bus"}),
+    ),
+    ("groceries", frozenset({"groceries", "grocery", "shopping", "supermarket"})),
+    ("health", frozenset({"gym", "meds", "medicine", "dentist", "dental", "prescription"})),
+    ("children", frozenset({"pocket", "kids", "nursery", "school", "childcare"})),
+    ("pets", frozenset({"pet", "pets", "vet", "dog", "cat", "tails"})),
+)
+
+
+def suggest_category(name: str) -> Category | None:
+    """The category a line's name suggests, or None when nothing matches."""
+    # An apostrophe joins rather than splits, so "Kid's" reads as "kids".
+    cleaned = name.lower().replace("'", "").replace("\u2019", "")
+    words = set("".join(c if c.isalnum() else " " for c in cleaned).split())
+    for category, cues in _CATEGORY_WORDS:
+        if words & cues:
+            return category
+    return None
+
+
 # The monthly transfer whose amount is "whatever is left" rather than a figure.
 # Modelled as None rather than 0 so that a genuine £0 transfer stays possible.
 REMAINDER = None
@@ -69,6 +167,26 @@ class Line(BaseModel):
     def set_purpose(self, purpose: Purpose) -> None:
         self.category = purpose
         self.debt = purpose == "debt"
+
+    # What a money-out line is spent on (`Category`). Named `group` because
+    # `category` above already holds the purpose. None until someone picks
+    # one: `spent_on` then guesses from the name, and nothing stores the guess.
+    group: Category | None = None
+
+    @property
+    def guessed_category(self) -> Category:
+        """What `spent_on` is while nothing is chosen: the name's suggestion,
+        else the purpose where it names a category too, else other."""
+        guess = suggest_category(self.name)
+        if guess is not None:
+            return guess
+        if self.purpose in ("debt", "savings"):
+            return "debt" if self.purpose == "debt" else "savings"
+        return "other"
+
+    @property
+    def spent_on(self) -> Category:
+        return self.group if self.group is not None else self.guessed_category
 
 
 class Transfer(BaseModel):

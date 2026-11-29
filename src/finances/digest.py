@@ -1,8 +1,9 @@
 """The weekly reminder digest: what the calendar reminders used to do.
 
 Composed from exactly the same `calc.attention()` the Today page renders, and
-the same `calc.income_split()` as Insights' "where the income goes", so the
-email can never tell a different story from the app it links to.
+the same `calc.income_split()` as Insights' "where the income goes", and the
+same `calc.outgoings_by_category()` as In / Out's money out, so the email can
+never tell a different story from the app it links to.
 
 **This logs a line on every run, including a quiet one.** The shared platform's
 alerting can see a job that crashed but not one whose schedule silently never
@@ -57,6 +58,11 @@ def _income_note(totals: calc.Summary) -> str:
 _PART_COLOURS = {"bills": "#c96a2c", "savings": "#4a90d9", "spends": "#4f9e4a", "debt": "#d6578f"}
 
 
+def _line_list(group: calc.CategoryGroup) -> str:
+    """A category's lines on one line: "Mortgage £933, Council Tax £200"."""
+    return ", ".join(f"{x.name} {format_money(x.amount_pence)}" for x in group.lines)
+
+
 def _app_page(app_url: str, page: str) -> str:
     return f"{app_url.rstrip('/')}/{page}"
 
@@ -73,6 +79,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     totals = calc.summary(doc)
     recent = calc.recent_movements(doc, today)
     income = _income_parts(doc, totals)
+    groups = calc.outgoings_by_category(doc, active_only=True)
 
     if state.items:
         subject = f"Finances — {len(state.items)} thing(s) need attention"
@@ -133,6 +140,17 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
         lines.append(f"  {_income_note(totals)}")
     if app_url and income:
         lines.append(f"  {_app_page(app_url, 'insights')}")
+    lines.append("")
+
+    lines.append("Money out by category")
+    lines.append("---------------------")
+    for group in groups:
+        lines.append(f"  {group.label:<24} {format_money(group.amount_pence):>10}")
+        lines.append(f"    {_line_list(group)}")
+    if not groups:
+        lines.append("  No money out recorded.")
+    if app_url and groups:
+        lines.append(f"  {_app_page(app_url, 'monthly')}")
     if app_url:
         lines.append("")
         lines.append(_today_url(app_url))
@@ -141,7 +159,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     return Digest(
         subject=subject,
         text=text,
-        html=_html(state, totals, recent, income, doc, today, app_url),
+        html=_html(state, totals, recent, income, groups, doc, today, app_url),
         item_count=len(state.items),
     )
 
@@ -151,6 +169,7 @@ def _html(
     totals: calc.Summary,
     recent: list[calc.Movement],
     income: list[IncomePart],
+    groups: list[calc.CategoryGroup],
     doc: Document,
     today: date,
     app_url: str,
@@ -255,6 +274,29 @@ def _html(
         f": {format_money(totals.income)} a month" if income else ""
     )
 
+    category_rows = "".join(
+        f'<tr><td style="padding:8px 12px 0 0"><strong>{escape(g.label)}</strong></td>'
+        f'<td style="padding:8px 0 0;text-align:right"><strong>'
+        f"{format_money(g.amount_pence)}</strong></td></tr>"
+        f'<tr><td colspan="2" style="padding:0 0 2px;color:#666;font-size:13px">'
+        f"{escape(_line_list(g))}</td></tr>"
+        for g in groups
+    )
+    category_html = (
+        f'<table style="width:100%;border-collapse:collapse">{category_rows}</table>'
+        if groups
+        else '<p style="color:#666">No money out recorded.</p>'
+    )
+    category_heading = "Money out by category" + (
+        f": {format_money(totals.outgoings)} a month" if groups else ""
+    )
+    monthly_link = (
+        f'<p style="font-size:13px"><a href="{escape(_app_page(app_url, "monthly"))}" '
+        'style="color:#1a73e8">See it on In / Out</a></p>'
+        if app_url and groups
+        else ""
+    )
+
     link = (
         f'<p><a href="{escape(_today_url(app_url))}" style="color:#1a73e8">Open the app</a></p>'
         if app_url
@@ -273,6 +315,9 @@ def _html(
         f'<h3 style="margin-top:24px;font-size:15px">{income_heading}</h3>'
         f"{income_html}"
         f"{insights_link}"
+        f'<h3 style="margin-top:24px;font-size:15px">{category_heading}</h3>'
+        f"{category_html}"
+        f"{monthly_link}"
         f"{link}"
         "</div>"
     )

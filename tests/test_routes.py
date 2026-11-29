@@ -597,6 +597,86 @@ def test_a_line_saved_from_a_page_without_the_select_keeps_its_purpose(client, s
     assert (line.purpose, line.amount_pence) == ("savings", 90_100)
 
 
+def test_money_out_is_grouped_under_category_headings(client, stored):
+    html = client.get("/monthly").text
+    # The `doc` fixture's Mortgage is guessed as housing; Bills guesses nothing.
+    assert '<tr class="group"><th>Housing</th><th class="num">£900</th></tr>' in html
+    assert '<tr class="group"><th>Other</th><th class="num">£100</th></tr>' in html
+    out = html[html.index("<h2>Money out</h2>") :]
+    assert out.index("Housing") < out.index("Mortgage") < out.index("<th>Other</th>")
+
+
+def test_choosing_a_lines_category_saves_it_and_regroups_it(client, stored):
+    bills = next(line for line in stored.outgoings if line.name == "Bills")
+    edit_line(client, bills, category="utilities")
+    assert next(x for x in reload().outgoings if x.id == bills.id).group == "utilities"
+    assert '<tr class="group"><th>Utilities</th>' in client.get("/monthly").text
+    page = client.get(f"/monthly/{bills.id}").text
+    assert '<option value="utilities" selected>' in page
+
+
+def test_a_line_page_says_what_an_unchosen_category_looks_like(client, stored):
+    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    page = client.get(f"/monthly/{mortgage.id}").text
+    assert '<option value="guess" selected>Not chosen (looks like Housing)</option>' in page
+
+
+def test_not_chosen_goes_back_to_the_guess(client, stored):
+    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    edit_line(client, mortgage, category="other")
+    edit_line(client, mortgage, category="guess")
+    line = next(x for x in reload().outgoings if x.id == mortgage.id)
+    assert (line.group, line.spent_on) == (None, "housing")
+
+
+def test_a_page_without_the_category_select_keeps_the_category(client, stored):
+    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    edit_line(client, mortgage, category="savings")
+    edit_line(client, mortgage, amount="901")
+    assert next(x for x in reload().outgoings if x.id == mortgage.id).group == "savings"
+
+
+def test_a_line_moved_to_money_in_loses_its_category(client, stored):
+    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    edit_line(client, mortgage, category="housing")
+    edit_line(client, mortgage, side="income", category="housing")
+    assert next(x for x in reload().income if x.id == mortgage.id).group is None
+
+
+def test_adding_a_line_with_a_category(client, stored):
+    client.post(
+        "/monthly/add",
+        data={
+            "kind": "outgoing",
+            "name": "Netflix",
+            "amount": "10.99",
+            "category": "subscriptions",
+        },
+    )
+    client.post(
+        "/monthly/add",
+        data={"kind": "income", "name": "Rent in", "amount": "500", "category": "housing"},
+    )
+    document = reload()
+    assert next(x for x in document.outgoings if x.name == "Netflix").group == "subscriptions"
+    assert next(x for x in document.income if x.name == "Rent in").group is None
+
+
+@pytest.mark.parametrize("path", ["add", "edit"])
+def test_an_unknown_category_is_refused(client, stored, path):
+    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    if path == "add":
+        response = client.post(
+            "/monthly/add",
+            data={"kind": "outgoing", "name": "X", "amount": "1", "category": "yachts"},
+        )
+    else:
+        response = edit_line(client, mortgage, category="yachts")
+    assert response.status_code == 422
+    assert "category" in response.text
+    assert next(x for x in reload().outgoings if x.id == mortgage.id).group is None
+
+
 def test_a_save_from_a_stale_page_keeps_another_tabs_move(client, stored):
     """Two people share the passcode. A page opened before the other moved
     the line still says "Money out"; saving it must not move the line back."""

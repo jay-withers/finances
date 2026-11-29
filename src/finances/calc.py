@@ -16,8 +16,12 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from .model import (
+    CATEGORIES,
+    CATEGORY_LABELS,
     PURPOSES,
+    Category,
     Document,
+    Line,
     Pot,
     PotEntry,
     Purpose,
@@ -406,6 +410,49 @@ def largest_in(doc: Document, part: str) -> PlanItem | None:
         if item.label not in (LEFT_OVER, OVERSPENT):
             return item
     return None
+
+
+@dataclass(frozen=True)
+class CategoryGroup:
+    """One heading of money out: In / Out's groups and the digest's breakdown."""
+
+    category: Category
+    label: str
+    # Active lines only: this is what the household spends on it a month.
+    amount_pence: int
+    # Every line in it, inactive ones too (In / Out shows them dimmed),
+    # largest first.
+    lines: list[Line]
+
+
+def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[CategoryGroup]:
+    """Money out grouped by what it is spent on (`Line.spent_on`), the
+    biggest heading first and "Other" after the rest, then any heading whose
+    lines are all inactive. A heading with no lines is left out. The amounts
+    always sum to `summary(doc).outgoings`."""
+    groups: dict[Category, list[Line]] = {c: [] for c in CATEGORIES}
+    for line in doc.outgoings:
+        if line.active or not active_only:
+            groups[line.spent_on].append(line)
+    result = [
+        CategoryGroup(
+            category,
+            CATEGORY_LABELS[category],
+            sum(x.amount_pence for x in lines if x.active),
+            sorted(lines, key=lambda x: (not x.active, -x.amount_pence, x.name)),
+        )
+        for category, lines in groups.items()
+        if lines
+    ]
+    return sorted(
+        result,
+        key=lambda g: (
+            not any(x.active for x in g.lines),
+            g.category == "other",
+            -g.amount_pence,
+            CATEGORIES.index(g.category),
+        ),
+    )
 
 
 # --- renewals -----------------------------------------------------------------

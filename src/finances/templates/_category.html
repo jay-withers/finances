@@ -1,0 +1,14 @@
+{# What a money-out line is spent on: the heading In / Out and the digest
+   group it under. "guess" (routes.GUESS) leaves it to the guess from the
+   name: not an empty value, which the route would read as "keep it". #}
+{% macro category_field(current, guess=none, id="category") %}
+  <div class="field">
+    <label for="{{ id }}">Category</label>
+    <select id="{{ id }}" name="category">
+      <option value="guess" {{ 'selected' if not current }}>{% if guess %}Not chosen (looks like {{ category_labels[guess] }}){% else %}Guess from the name{% endif %}</option>
+      {% for value, label in category_labels.items() %}
+      <option value="{{ value }}" {{ 'selected' if current == value }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+{% endmacro %}

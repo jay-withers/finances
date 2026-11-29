@@ -19,9 +19,20 @@ then charts the last twelve months of the savings balance and how each pot is
 heading. Each Money out line and each pot is marked as one of the four; spends
 also takes the payday transfers besides the pots and whatever is left over.
 
+**In / Out** groups Money out by category (Housing, Utilities, Insurance,
+Transport, Phone & internet, Subscriptions & TV, Groceries, Health & fitness,
+Children, Pets, Debt & credit, Savings & overpayments, Other), each heading
+with what it costs a month. A category is picked on the line; until one is,
+the line's name decides ("Council Tax" is Housing, "Pet Insurance" is
+Insurance), and a line the name says nothing about is Other, or Debt & credit
+if it is marked as a debt. The category is separate from bills, savings,
+spends or debt, which says what the money is *for* in Insights: a mortgage is
+Housing whichever of those it is.
+
 A scheduled job emails every Sunday evening: Today's list, the last week's
-movements, this month's totals, and the same "where the income goes" split as
-Insights, each part with the largest thing in it.
+movements, this month's totals, the same "where the income goes" split as
+Insights, each part with the largest thing in it, and the same money out by
+category as In / Out, each heading with its lines.
 
 ## Running it locally
 
