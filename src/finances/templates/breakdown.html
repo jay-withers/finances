@@ -14,8 +14,8 @@
     </tr>
   {% else %}
     <tr><td colspan="2" class="muted">
-      {% if part == 'spends' %}Nothing is marked as spends and nothing is left over.
-      {% else %}Nothing is marked as {{ part }}, or only pots are, and no payday transfer follows the pots.
+      {% if part == 'spends' %}No pot is marked as spends and nothing is left over.
+      {% else %}Nothing is in {{ title }}, or only pots are, and no payday transfer follows the pots.
       {% endif %}
     </td></tr>
   {% endfor %}
@@ -24,7 +24,9 @@
 </table>
 
 <p class="muted">
-  {% if part == 'spends' %}Every active Money out line and the payday top-up of every pot marked as spends, the payday transfers besides the pots, and what is left over.
-  {% else %}Every active Money out line and the payday top-up of every pot marked as {{ part }}.{% endif %}
+  {% if part == 'spends' %}The payday top-up of every pot marked as spends, the payday transfers besides the pots, and what is left over.
+  {% elif part in ('savings', 'debt') %}Every active Money out line in {{ title }}, and the payday top-up of every pot marked as {{ part }}.
+  {% elif part == 'other' %}Every active Money out line in Other, and the payday top-up of every pot marked as bills whose name matches no category.
+  {% else %}Every active Money out line in {{ title }}, and the payday top-up of every pot marked as bills whose name puts it here.{% endif %}
 </p>
 {% endblock %}

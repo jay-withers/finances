@@ -8,10 +8,14 @@
      readers can tell apart, unlike the app's green and red. Text never wears
      them; a swatch beside the text carries the identity. */
   :root { --c-in: #4a90d9; --c-out: #c96a2c; --c-line: #7dd3a0;
-          --c-debt: #d6578f; --c-spends: #4f9e4a; --grid: #2c2c35; }
-  /* The income bar runs bills, savings, spends, debt: orange, blue, green,
-     pink, validated in that order. Green and pink are in the colour-blind
-     floor band, so the bar's gaps and the list under it separate them. */
+          --c-debt: #d6578f; --c-spends: #4f9e4a; --c-rest: #7a7a88; --grid: #2c2c35; }
+  /* The income bar runs debt, spends, savings, housing, then everything
+     else: pink, green, blue, orange, grey, validated in that order
+     (calc.BAR_PARTS). More hues than four can't stay apart for colour-blind
+     readers, so every other part folds into the grey, a neutral meaning
+     "the rest", and the list under the bar names each. Green and pink are in
+     the colour-blind floor band, so the bar's gaps and the list separate
+     them. */
 
   .chart { position: relative; height: 180px; margin: 4px 0 0; }
   .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -43,6 +47,7 @@
   .c-out { background: var(--c-out); }
   .c-debt { background: var(--c-debt); }
   .c-spends { background: var(--c-spends); }
+  .c-rest { background: var(--c-rest); }
 
   .split { display: flex; gap: 2px; height: 28px; margin: 8px 0; }
   .split div { border-radius: 4px; min-width: 2px; font-size: 12px; font-weight: 600;
@@ -66,14 +71,15 @@
   <h3>{{ summary.income | money }} a month, as planned</h3>
   {% if split %}
     <div class="split" role="img"
-         aria-label="{% for p in split %}{{ p.label }} {{ p.amount_pence | money }} ({{ p.percent }}%){{ ', ' if not loop.last }}{% endfor %}">
-      {% for p in split %}
+         aria-label="{% for p in bar %}{{ p.label }} {{ p.amount_pence | money }} ({{ p.percent }}%){{ ', ' if not loop.last }}{% endfor %}">
+      {% for p in bar %}
         <div class="{{ p.css }}" style="flex:{{ p.amount_pence }} 1 0" title="{{ p.label }}: {{ p.amount_pence | money }}">
           {% if p.percent >= 12 %}{{ p.percent }}%{% endif %}
         </div>
       {% endfor %}
     </div>
-    {# The list is the bar's figures, each opening what makes it up. #}
+    {# The list is every part, the bar's grey split out, each opening what
+       makes it up. #}
     <table class="parts">
       <tbody>
       {% for p in split %}

@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_purpose.html" import purpose_field %}
 {% from "_category.html" import category_field %}
 {% block subtitle %}spare {{ summary.spare | money }}{% endblock %}
 {% block body %}
@@ -25,11 +24,10 @@
 
 {# Read only, like the pots list: a line opens on its own page, already in
    edit mode. #}
-{% macro rows(lines, out=false) %}
+{% macro rows(lines) %}
   {% for line in lines %}
     <tr class="{{ '' if line.active else 'dim' }}">
       <td><a href="/monthly/{{ line.id }}" style="text-decoration:none">{{ line.name }}</a>
-        {% if out and line.purpose != 'bills' %}<span class="muted">&middot; {{ line.purpose }}</span>{% endif %}
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
       <td class="num">{{ line.amount_pence | money }}</td>
     </tr>
@@ -46,22 +44,17 @@
 
 <h2>Money out</h2>
 {# Grouped by category (`calc.outgoings_by_category`), each heading with what
-   it costs a month, then the purpose split the insights use. #}
+   it costs a month. #}
 <table>
   {% for group in groups %}
   <tbody>
     <tr class="group"><th>{{ group.label }}</th><th class="num">{{ group.amount_pence | money }}</th></tr>
-    {{ rows(group.lines, out=true) }}
+    {{ rows(group.lines) }}
   </tbody>
   {% else %}
-  <tbody>{{ rows([], out=true) }}</tbody>
+  <tbody>{{ rows([]) }}</tbody>
   {% endfor %}
   <tfoot>
-    {% if summary.lines.values() | select | list %}
-    <tr><td colspan="2" class="muted">
-      {% for purpose, amount in summary.lines.items() if amount %}{{ purpose | capitalize }} {{ amount | money }}{{ ' &middot; ' | safe if not loop.last }}{% endfor %}
-    </td></tr>
-    {% endif %}
     <tr><th>Total</th><th class="num">{{ summary.outgoings | money }}</th></tr>
   </tfoot>
 </table>
@@ -78,7 +71,6 @@
     </div>
     {# Money out only: a money-in line ignores it. #}
     {{ category_field(none) }}
-    {{ purpose_field('bills') }}
     <div class="row">
       <div class="field">
         <label for="name">Name</label>

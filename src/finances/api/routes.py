@@ -93,7 +93,7 @@ def _amount(raw: str) -> int:
 
 
 def _purpose(raw: str) -> Purpose:
-    """A money-out line's or a pot's purpose, from its form."""
+    """A pot's purpose, from its form."""
     for purpose in PURPOSES:
         if raw == purpose:
             return purpose
@@ -105,6 +105,15 @@ def _purpose(raw: str) -> Purpose:
 GUESS = "guess"
 
 
+def _old_page_category(purpose: str, debt: str) -> Category | None:
+    """What a page from before categories meant, from the purpose select or
+    the debt tick box it posts instead of a category: debt and savings name a
+    category, bills and spends don't (None keeps what is stored)."""
+    if purpose == "debt" or (debt and not purpose):
+        return "debt"
+    return "savings" if purpose == "savings" else None
+
+
 def _category(raw: str) -> Category | None:
     """A money-out line's category, from its form. `GUESS` (or nothing, on
     the add form) leaves it to the guess from the name (`Line.spent_on`)."""
@@ -114,17 +123,6 @@ def _category(raw: str) -> Category | None:
         if raw == category:
             return category
     raise InvalidInput("Pick a category from the list.")
-
-
-def _line_purpose(purpose: str, debt: str, stored: Purpose | None) -> Purpose | None:
-    """A money-out line's purpose from its form. A page loaded before the
-    select existed posts the old debt tick box instead: ticked is a debt,
-    unticked on a debt is bills, and unticked on anything else keeps it."""
-    if purpose:
-        return _purpose(purpose)
-    if debt:
-        return "debt"
-    return "bills" if stored == "debt" else stored
 
 
 def _today() -> date:
@@ -783,27 +781,26 @@ def pot_entry_delete(pot_id: str, entry_id: str, month: str = Form(default="")) 
 
 @dataclass(frozen=True)
 class Share:
-    """One part of the "where the money goes" bar, with its colour."""
+    """One part of "where the income goes", with its colour."""
 
     label: str
     amount_pence: int
     percent: int  # of income, whole percent, for the bar's width and label
     css: str  # the part's colour class
-    part: str  # its breakdown page under /insights/
+    part: str | None  # its breakdown page under /insights/; None for the fold
 
 
-# The order `calc.income_split` returns is the colour order the palette was
-# validated in: orange, blue, green, pink. Spends' green and debt's pink are
-# in the colour-blind floor band, so the bar's gaps and the list under it tell
-# them apart.
-_SHARE_CSS = {"bills": "c-out", "savings": "c-save", "spends": "c-spends", "debt": "c-debt"}
+# The bar's colours, by part (`calc.BAR_PARTS`, validated in that order with
+# the grey last). Every other part wears the grey: the list under the bar
+# names each, so the swatch only has to say "not one of the four".
+_SHARE_CSS = {"debt": "c-debt", "spends": "c-spends", "savings": "c-save", "housing": "c-out"}
+_REST_CSS = "c-rest"
 
 
-def _income_split(summary: calc.Summary) -> list[Share]:
-    """`calc.income_split`, coloured for the Insights bar."""
+def _shares(split: list[calc.IncomeShare]) -> list[Share]:
     return [
-        Share(s.label, s.amount_pence, s.percent, _SHARE_CSS[s.part], s.part)
-        for s in calc.income_split(summary)
+        Share(s.label, s.amount_pence, s.percent, _SHARE_CSS.get(s.part or "", _REST_CSS), s.part)
+        for s in split
     ]
 
 
@@ -813,6 +810,7 @@ def insights_page(request: Request) -> Any:
     today = _today()
     flows = calc.monthly_flows(doc, today)
     summary = calc.summary(doc)
+    split = calc.income_split(summary)
     return templates.TemplateResponse(
         request,
         "insights.html",
@@ -823,21 +821,14 @@ def insights_page(request: Request) -> Any:
             "balance_chart": charts.balance_chart(flows),
             "health": calc.pot_health(doc, today),
             "summary": summary,
-            "split": _income_split(summary),
+            "split": _shares(split),
+            "bar": _shares(calc.income_bar(split, summary.income)),
             "W": charts.WIDTH,
             "H": charts.HEIGHT,
             "LEFT": charts.LEFT,
             "RIGHT": charts.RIGHT,
         },
     )
-
-
-_PART_TITLES = {
-    "bills": "Bills",
-    "savings": "Savings",
-    "spends": "Spends",
-    "debt": "Debt",
-}
 
 
 @router.get("/insights/{part}", response_class=HTMLResponse, include_in_schema=False)
@@ -853,7 +844,7 @@ def insights_part_page(request: Request, part: str) -> Any:
         {
             "doc": doc,
             "today": _today(),
-            "title": _PART_TITLES[part],
+            "title": calc.PART_LABELS[part],
             "part": part,
             "items": items,
             "total": sum(i.amount_pence for i in items),
@@ -909,20 +900,19 @@ def line_edit(
     side: str = Form(...),
     was: str = Form(default=""),
     active: str = Form(default=""),
+    category: str | None = Form(default=None),
     purpose: str = Form(default=""),
     debt: str = Form(default=""),
-    category: str | None = Form(default=None),
 ) -> Any:
     """Save a line. `was` is the side the page was rendered with: the line
     moves only when the select was changed from it, so a page opened before
     someone else moved the line doesn't move it back."""
     if side not in ("income", "outgoing"):
         raise InvalidInput("A line is either money in or money out.")
-    if purpose:
-        _purpose(purpose)  # a bad one is refused before the document is read
-    # None: a page from before the select posts no category, so keep it.
-    # `GUESS` clears a chosen one.
-    group = _category(category) if category is not None else None
+    # None: a page from before the select posts no category, so keep it,
+    # unless its purpose names one. `GUESS` clears a chosen one.
+    old = _old_page_category(purpose, debt) if category is None else None
+    group = _category(category) if category is not None else old
 
     def change(doc: Document) -> Document:
         found = _find_line(doc, line_id)
@@ -933,18 +923,15 @@ def line_edit(
             line.name = name.strip()
         line.amount_pence = _amount(amount)
         line.active = bool(active)
-        # Only money out has a purpose; a line moved to income loses it
-        # rather than carrying one it can't show, and one moved to money out
-        # without a choice starts as bills.
+        # Only money out has a category (and the purpose kept beside it); a
+        # line moved to income loses them rather than carrying what it can't
+        # show.
         moving = side != (was or current)
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
-        else:
-            stored = line.purpose if current == "outgoing" else None
-            line.set_purpose(_line_purpose(purpose, debt, stored) or "bills")
-            if category is not None:
-                line.group = group
+        elif category is not None or old is not None:
+            line.set_group(group)
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]
@@ -963,20 +950,23 @@ def monthly_add(
     kind: str = Form(...),
     name: str = Form(...),
     amount: str = Form(default=""),
+    category: str = Form(default=""),
     purpose: str = Form(default=""),
     debt: str = Form(default=""),
-    category: str = Form(default=""),
 ) -> Any:
-    chosen = (_line_purpose(purpose, debt, None) or "bills") if kind != "income" else None
-    group = _category(category) if kind != "income" else None
+    if kind == "income":
+        group = None
+    elif category:
+        group = _category(category)
+    else:
+        group = _old_page_category(purpose, debt)
 
     def change(doc: Document) -> Document:
         line = Line(name=name.strip(), amount_pence=_amount(amount))
-        if chosen is None:
+        if kind == "income":
             doc.income.append(line)
         else:
-            line.set_purpose(chosen)
-            line.group = group
+            line.set_group(group)
             doc.outgoings.append(line)
         return doc
 

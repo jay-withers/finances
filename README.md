@@ -14,10 +14,9 @@ It exists to make three recurring jobs quicker and harder to forget:
 
 The home screen is a tile for each area, each saying whether it needs
 opening. **Today** lists what needs attention right now. **Insights** opens
-on where the monthly income goes, split into bills, savings, spends and debt,
-then charts the last twelve months of the savings balance and how each pot is
-heading. Each Money out line and each pot is marked as one of the four; spends
-also takes the payday transfers besides the pots and whatever is left over.
+on where the monthly income goes, split into the same categories as Money
+out plus "Spends & left over", then charts the last twelve months of the
+savings balance and how each pot is heading. Each part opens what makes it up.
 
 **In / Out** groups Money out by category (Housing, Utilities, Insurance,
 Transport, Phone & internet, Subscriptions & TV, Groceries, Health & fitness,
@@ -25,13 +24,21 @@ Children, Pets, Debt & credit, Savings & overpayments, Other), each heading
 with what it costs a month. A category is picked on the line; until one is,
 the line's name decides ("Council Tax" is Housing, "Pet Insurance" is
 Insurance), and a line the name says nothing about is Other, or Debt & credit
-if it is marked as a debt. The category is separate from bills, savings,
-spends or debt, which says what the money is *for* in Insights: a mortgage is
-Housing whichever of those it is.
+or Savings & overpayments if it was marked as one before categories.
+
+A pot is still marked as bills, savings, spends or debt, since a pot has no
+category. In where the income goes, a savings pot's monthly top-up counts as
+Savings & overpayments, a debt pot's as Debt & credit, a spends pot's as
+Spends & left over, and a bills pot's goes where its name says (a "Car tax"
+pot is Transport), else Other. Spends & left over also takes the payday
+transfers besides the pots and whatever is left over, so the parts always
+add up to the income. Insights' bar colours Housing, Savings, Spends and
+Debt and folds the rest into one grey "Everything else"; the list under it
+names every part.
 
 A scheduled job emails every Sunday evening: Today's list, the last week's
-movements, this month's totals, the same "where the income goes" split as
-Insights, each part with the largest thing in it, and the same money out by
+movements, this month's totals, the same "where the income goes" split by
+category as Insights, each part with the largest thing in it, and the same money out by
 category as In / Out, each heading with its lines.
 
 ## Running it locally
