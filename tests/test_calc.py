@@ -248,49 +248,47 @@ def test_summary_excludes_inactive_lines(doc: Document):
     assert totals.outgoings == 100_000  # the 5000 "Old thing" line is inactive
 
 
-def test_summary_splits_bills_savings_spends_and_debt(doc: Document):
-    """Debt is the ticked lines plus the ticked pots' top-ups; savings the
-    other pots' top-ups; spends everything else; an inactive line counts
-    nowhere. Flags only, as a document from before `category` has them."""
-    mortgage, _bills, old = doc.outgoings
-    mortgage.debt = True
-    old.debt = True  # inactive
-    car = next(p for p in doc.pots if p.name == "Car")
-    car.debt = True
+def test_summary_splits_income_by_category(doc: Document):
+    """Each money-out line goes to its category, each pot's top-up to where
+    its purpose says, and spends takes the other transfers and what is left;
+    an inactive line counts nowhere."""
     totals = calc.summary(doc)
-    assert totals.bills == 10_000
-    assert totals.debt == 90_000 + 5_000
-    assert totals.savings == 45_000  # Holidays; the general pot isn't topped up
-    # The bills account transfer, and the 240000 left over.
-    assert totals.spends == 110_000 + 240_000
-    assert totals.outgoings == 100_000
-    assert totals.lines == {"bills": 10_000, "savings": 0, "spends": 0, "debt": 90_000}
+    parts = {k: v for k, v in totals.parts.items() if v}
+    assert parts == {
+        "housing": 90_000,  # Mortgage, guessed from the name
+        "other": 10_000,  # "Bills" says nothing about what it is
+        "savings": 50_000,  # Holidays and Car; the general pot isn't topped up
+        "spends": 110_000 + 240_000,  # the bills account transfer and what is left
+    }
+    assert sum(totals.parts.values()) == totals.income
+    assert set(totals.parts) == set(calc.PLAN_PARTS)
 
 
-def test_a_line_or_pot_counts_toward_the_purpose_it_is_marked(doc: Document):
+def test_a_line_or_pot_counts_toward_its_category_or_purpose(doc: Document):
     mortgage, bills, _old = doc.outgoings
-    mortgage.set_purpose("savings")
-    bills.set_purpose("spends")
+    mortgage.set_group("debt")
+    bills.set_group("utilities")
     holidays = next(p for p in doc.pots if p.name == "Holidays")
     holidays.set_purpose("spends")
     car = next(p for p in doc.pots if p.name == "Car")
-    car.set_purpose("bills")
-    totals = calc.summary(doc)
-    assert totals.bills == 5_000
-    assert totals.savings == 90_000
-    assert totals.debt == 0
-    assert totals.spends == 10_000 + 45_000 + 110_000 + 240_000
-    assert totals.lines == {"bills": 0, "savings": 90_000, "spends": 10_000, "debt": 0}
+    car.set_purpose("debt")
+    parts = {k: v for k, v in calc.summary(doc).parts.items() if v}
+    assert parts == {
+        "debt": 90_000 + 5_000,
+        "utilities": 10_000,
+        "spends": 45_000 + 110_000 + 240_000,
+    }
 
 
 def test_income_split_is_each_part_as_a_share_of_income(doc: Document):
-    """The Insights bar's and the digest's figures: bills, savings, spends,
-    debt in that order, a part with nothing in it left out."""
+    """The Insights list's and the digest's figures: largest first, a part
+    with nothing in it left out."""
     split = calc.income_split(calc.summary(doc))
     assert [(s.part, s.label, s.amount_pence, s.percent) for s in split] == [
-        ("bills", "Bills", 100_000, 20),
-        ("savings", "Savings", 50_000, 10),
-        ("spends", "Spends", 350_000, 70),
+        ("spends", "Spends & left over", 350_000, 70),
+        ("housing", "Housing", 90_000, 18),
+        ("savings", "Savings & overpayments", 50_000, 10),
+        ("other", "Other", 10_000, 2),
     ]
 
 
@@ -302,8 +300,8 @@ def test_income_split_is_empty_with_no_income_or_an_overspend(doc: Document):
 
 
 def test_the_largest_in_a_part_is_never_what_is_left_over(doc: Document):
-    bills = calc.largest_in(doc, "bills")
-    assert bills is not None and bills.label == "Mortgage"
+    housing = calc.largest_in(doc, "housing")
+    assert housing is not None and housing.label == "Mortgage"
     # Left over (£2,400) is bigger than the bills account transfer.
     spends = calc.largest_in(doc, "spends")
     assert spends is not None and spends.label == "Bills account"
@@ -313,19 +311,19 @@ def test_the_largest_in_a_part_is_never_what_is_left_over(doc: Document):
 
 
 def test_spends_takes_the_overspend_too(doc: Document):
-    """The four always fill income, so planning more than comes in shows as
+    """The parts always fill income, so planning more than comes in shows as
     negative spends rather than a part that doesn't add up."""
     doc.outgoings[0].amount_pence = 400_000
     totals = calc.summary(doc)
     assert totals.spare < 0
-    assert totals.spends == 110_000 + totals.spare
+    assert totals.parts["spends"] == 110_000 + totals.spare
 
 
 def test_without_a_pot_tracking_transfer_the_pots_are_not_in_the_plan(doc: Document):
     doc.transfers = [t for t in doc.transfers if not t.tracks_pots]
     totals = calc.summary(doc)
-    assert (totals.savings, totals.debt) == (0, 0)
-    assert totals.spends == 110_000 + totals.spare
+    assert totals.parts["savings"] == 0
+    assert totals.parts["spends"] == 110_000 + totals.spare
 
 
 def test_summary_spare_ignores_the_remainder_transfer(doc: Document):
@@ -875,22 +873,22 @@ def test_spare_is_always_what_is_left(
     payday = sum(p.monthly_pence for p in doc.pots if p.counts_toward_payday and not p.archived)
     assert result.savings_and_spends == payday + fixed
     assert result.spare == sum(incomes_active(doc)) - sum(outgoings) - payday - fixed
-    # Split by purpose, the same money: every penny of income lands in
+    # Split by where it goes, the same money: every penny of income lands in
     # exactly one part, spends taking what is left.
-    assert result.bills + result.savings + result.spends + result.debt == result.income
-    for purpose in PURPOSES:
-        lines = sum(x.amount_pence for x in doc.outgoings if x.purpose == purpose)
+    assert sum(result.parts.values()) == result.income
+    for part in calc.PLAN_PARTS:
+        lines = sum(x.amount_pence for x in doc.outgoings if x.spent_on == part)
         pots = sum(
             p.monthly_pence
             for p in doc.pots
-            if p.counts_toward_payday and not p.archived and p.purpose == purpose
+            if p.counts_toward_payday and not p.archived and calc.pot_part(p) == part
         )
-        extra = fixed + result.spare if purpose == "spends" else 0
-        assert getattr(result, purpose) == lines + pots + extra, purpose
+        extra = fixed + result.spare if part == "spends" else 0
+        assert result.parts[part] == lines + pots + extra, part
     # Each breakdown adds up to its figure on the insights page.
     for part in calc.PLAN_PARTS:
         listed = sum(i.amount_pence for i in calc.plan_breakdown(doc, part))
-        assert listed == getattr(result, part), part
+        assert listed == result.parts[part], part
 
 
 # Both found by this test: a 7x jump in a day overflowed, and a negative
@@ -953,21 +951,25 @@ def test_plan_breakdown_refuses_an_unknown_part(doc: Document):
         calc.plan_breakdown(doc, "lottery")
 
 
-def test_a_bills_pot_moves_its_top_up_from_savings_to_bills(doc: Document):
+def test_a_bills_pot_goes_where_its_name_says(doc: Document):
     car = next(p for p in doc.pots if p.name == "Car")
-    car.bills = True
+    car.set_purpose("bills")
     totals = calc.summary(doc)
-    assert (totals.bills, totals.savings) == (100_000 + 5_000, 45_000)
-    assert [i.label for i in calc.plan_breakdown(doc, "bills")] == ["Mortgage", "Bills", "Car"]
+    assert (totals.parts["transport"], totals.parts["savings"]) == (5_000, 45_000)
+    assert [i.label for i in calc.plan_breakdown(doc, "transport")] == ["Car"]
+    car.name = "Lessons"
+    assert calc.pot_part(car) == "other"
+    assert [i.label for i in calc.plan_breakdown(doc, "other")] == ["Bills", "Lessons"]
 
 
 def test_the_spends_breakdown_lists_the_other_transfers_and_what_is_left(doc: Document):
-    doc.outgoings[1].set_purpose("spends")
+    holidays = next(p for p in doc.pots if p.name == "Holidays")
+    holidays.set_purpose("spends")
     items = calc.plan_breakdown(doc, "spends")
     assert [(i.label, i.amount_pence) for i in items] == [
         (calc.LEFT_OVER, 240_000),
         ("Bills account", 110_000),
-        ("Bills", 10_000),
+        ("Holidays", 45_000),
     ]
 
 
@@ -982,15 +984,60 @@ def test_a_purpose_wins_over_the_old_flags_and_keeps_them_in_step():
     """The flags are what a release from before `category` reads back."""
     line = Line(name="x", debt=True, category="spends")
     assert line.purpose == "spends"
-    line.set_purpose("debt")
-    assert (line.category, line.debt) == ("debt", True)
-    line.set_purpose("savings")
-    assert (line.category, line.debt) == ("savings", False)
     pot = Pot(name="x", debt=True)
     pot.set_purpose("bills")
     assert (pot.purpose, pot.debt, pot.bills) == ("bills", False, True)
     pot.set_purpose("spends")
     assert (pot.purpose, pot.debt, pot.bills) == ("spends", False, False)
+
+
+def test_choosing_a_category_keeps_the_old_purpose_in_step():
+    """What a release from before `group` reads back: debt and savings
+    carry over, anything else reads as bills."""
+    line = Line(name="IKEA", debt=True)
+    line.set_group("debt")
+    assert (line.category, line.debt) == ("debt", True)
+    line.set_group("savings")
+    assert (line.category, line.debt) == ("savings", False)
+    line.set_group("housing")
+    assert (line.category, line.debt, line.purpose) == ("bills", False, "bills")
+
+
+def test_going_back_to_the_guess_undoes_a_chosen_debt():
+    """A purpose a choice wrote goes with it, or the guess would fall back
+    on it and the line could never leave Debt & credit."""
+    line = Line(name="Dad")
+    line.set_group("debt")
+    line.set_group(None)
+    assert (line.group, line.category, line.debt, line.spent_on) == (None, None, False, "other")
+
+
+def test_the_folded_share_is_a_percent_of_income_like_the_rest():
+    """A negative part (a refund line) is left out of the split, so the
+    split no longer sums to income; the fold must still divide by income."""
+    totals = calc.Summary(
+        income=100_000,
+        outgoings=0,
+        savings_and_spends=0,
+        spare=0,
+        parts={
+            **dict.fromkeys(calc.PLAN_PARTS, 0),
+            "children": -5_000,
+            "pets": 10_000,
+            "spends": 95_000,
+        },
+    )
+    split = calc.income_split(totals)
+    bar = calc.income_bar(split, totals.income)
+    assert [(s.part, s.percent) for s in bar] == [("spends", 95), (None, 10)]
+
+
+def test_going_back_to_the_guess_keeps_the_stored_purpose():
+    """A purpose from before categories is what the guess falls back on,
+    so going back to the guess never erases it."""
+    line = Line(name="IKEA", debt=True)
+    line.set_group(None)
+    assert (line.group, line.debt, line.spent_on) == (None, True, "debt")
 
 
 def test_a_pot_with_both_flags_counts_as_debt():
@@ -1001,21 +1048,18 @@ def test_a_pot_with_both_flags_counts_as_debt():
 _PENCE = st.integers(min_value=0, max_value=10**10)
 
 
-@given(bills=_PENCE, savings=_PENCE, spends=_PENCE, debt=_PENCE)
-def test_income_split_fills_income_and_rounds_each_share(bills, savings, spends, debt):
+@given(parts=st.dictionaries(st.sampled_from(calc.PLAN_PARTS), _PENCE))
+def test_income_split_fills_income_and_rounds_each_share(parts):
     """Spends takes what is left, so whatever the parts the shares sum to
-    income, and each percent is its share rounded to the nearest whole."""
-    income = bills + savings + spends + debt
+    income, and each percent is its share rounded to the nearest whole. The
+    bar folds the same shares without losing any."""
+    income = sum(parts.values())
     totals = calc.Summary(
         income=income,
         outgoings=0,
         savings_and_spends=0,
         spare=0,
-        lines=dict.fromkeys(PURPOSES, 0),
-        bills=bills,
-        savings=savings,
-        spends=spends,
-        debt=debt,
+        parts={p: parts.get(p, 0) for p in calc.PLAN_PARTS},
     )
     split = calc.income_split(totals)
     if income == 0:
@@ -1025,6 +1069,12 @@ def test_income_split_fills_income_and_rounds_each_share(bills, savings, spends,
     assert all(s.amount_pence > 0 for s in split)
     for share in split:
         assert abs(share.percent - share.amount_pence * 100 / income) <= 0.5
+    bar = calc.income_bar(split, income)
+    assert sum(s.amount_pence for s in bar) == income
+    assert [s.part for s in bar if s.part is not None] == [
+        p for p in calc.BAR_PARTS if p in {s.part for s in split}
+    ]
+    assert len([s for s in bar if s.part is None]) <= 1
 
 
 # --- money out by category -------------------------------------------------------

@@ -39,6 +39,24 @@ with its own identity, Key Vault and storage account. Shaped like
   release from before `group` would drop the chosen categories, so once one
   is chosen its selfcheck round trip fails and a deploy or rollback to it
   fails the smoke test, as for any new stored field.
+- **A money-out line has no purpose to choose; its category says it.** Debt &
+  credit is debt and Savings & overpayments is savings. `Line.category` and
+  `debt` are still stored, kept in step by `set_group`, for a release from
+  before categories to read, and an old line's debt or savings purpose is its
+  fallback category. An old line marked spends has no such category, so it
+  goes where its name says (else Other) and a save writes it back as bills.
+  A page from before categories posts a purpose or the debt tick box: debt
+  and savings still set the category, bills and spends change nothing. Pots
+  keep their purpose (bills/savings/spends/debt):
+  they have no category, and `calc.pot_part` maps them into "where the
+  income goes".
+- **"Where the income goes" is the categories plus spends, and the bar
+  colours only four.** Fourteen parts can't each have a hue colour-blind
+  readers can tell apart, so `calc.BAR_PARTS` (debt, spends, savings,
+  housing, validated as adjacent pairs in that order with the grey last)
+  have colours and the rest fold into one grey "Everything else". The list
+  and the email name every part. A fifth colour needs the dataviz palette
+  validator run on the new order.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 

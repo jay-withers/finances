@@ -14,20 +14,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import Literal
 
 from .model import (
     CATEGORIES,
     CATEGORY_LABELS,
-    PURPOSES,
     Category,
     Document,
     Line,
     Pot,
     PotEntry,
-    Purpose,
     Renewal,
     WealthAccount,
     WealthSnapshot,
+    suggest_category,
 )
 from .money import format_money
 from .settings import settings
@@ -232,6 +232,15 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
     return sorted(moves, key=lambda m: m.on, reverse=True)
 
 
+# A part of "where the income goes": a money-out category, or `spends`, which
+# takes what is spent rather than committed (spends pots, the payday transfers
+# besides the pots, and whatever is left over).
+Part = Category | Literal["spends"]
+PLAN_PARTS: tuple[Part, ...] = (*CATEGORIES, "spends")
+PART_LABELS: dict[Part, str] = {c: CATEGORY_LABELS[c] for c in CATEGORIES}
+PART_LABELS["spends"] = "Spends & left over"
+
+
 @dataclass(frozen=True)
 class Summary:
     """The `Outgoings` sheet, recomputed."""
@@ -240,18 +249,22 @@ class Summary:
     outgoings: int
     savings_and_spends: int
     spare: int
-    # The active money-out lines' total by purpose, every purpose present,
-    # for In / Out's footer. `bills` and the rest below add the pots.
-    lines: dict[Purpose, int]
-    # The same income again, by what it is for. Each is the money-out lines
-    # with that purpose plus the payday top-ups of the pots with it. `spends`
-    # also takes everything else: the payday transfers besides the pots (the
-    # First Direct one) and whatever is left over. So the four always sum to
-    # `income`, and `spends` is negative when the plan spends more than that.
-    bills: int
-    savings: int
-    spends: int
-    debt: int
+    # The same income again, by where it goes, every part present: the
+    # money-out lines in each category (`Line.spent_on`) plus the payday
+    # top-ups of the pots that go with it (`pot_part`). `spends` also takes
+    # everything else: the payday transfers besides the pots (the First Direct
+    # one) and whatever is left over. So the parts always sum to `income`, and
+    # `spends` is negative when the plan spends more than that.
+    parts: dict[Part, int]
+
+
+def pot_part(pot: Pot) -> Part:
+    """Where a pot's top-up goes, in "where the income goes". Savings, debt and
+    spends say it; a pot put by for a bill goes where its name says (a "Car
+    tax" pot is transport), else other."""
+    if pot.purpose == "bills":
+        return suggest_category(pot.name) or "other"
+    return pot.purpose
 
 
 def transfer_amount(doc: Document, transfer_id: str) -> int | None:
@@ -278,15 +291,17 @@ def summary(doc: Document) -> Summary:
     income = sum(line.amount_pence for line in doc.income if line.active)
     active_out = [line for line in doc.outgoings if line.active]
     outgoings = sum(line.amount_pence for line in active_out)
-    lines = {p: sum(x.amount_pence for x in active_out if x.purpose == p) for p in PURPOSES}
+    parts: dict[Part, int] = dict.fromkeys(PLAN_PARTS, 0)
+    for line in active_out:
+        parts[line.spent_on] += line.amount_pence
 
     # The pots reach the plan only through a transfer that tracks them, so
     # their top-ups count once per such transfer.
     tracking = sum(1 for t in doc.transfers if t.tracks_pots)
-    pots = {
-        p: sum(x.monthly_pence for x in payday_pots(doc) if x.purpose == p) * tracking
-        for p in PURPOSES
-    }
+    pots = 0
+    for pot in payday_pots(doc):
+        parts[pot_part(pot)] += pot.monthly_pence * tracking
+        pots += pot.monthly_pence * tracking
 
     committed = 0
     for transfer in doc.transfers:
@@ -294,19 +309,15 @@ def summary(doc: Document) -> Summary:
         if amount is not None:
             committed += amount
     spare = income - outgoings - committed
-    # What the payday transfers move besides the pots.
-    others = committed - sum(pots.values())
+    # What the payday transfers move besides the pots, and what is left.
+    parts["spends"] += committed - pots + spare
 
     return Summary(
         income=income,
         outgoings=outgoings,
         savings_and_spends=committed,
         spare=spare,
-        lines=lines,
-        bills=lines["bills"] + pots["bills"],
-        savings=lines["savings"] + pots["savings"],
-        spends=lines["spends"] + pots["spends"] + others + spare,
-        debt=lines["debt"] + pots["debt"],
+        parts=parts,
     )
 
 
@@ -319,8 +330,6 @@ class PlanItem:
     href: str  # where it is edited
 
 
-PLAN_PARTS: tuple[Purpose, ...] = PURPOSES
-
 # The item standing for what is left over, in the spends breakdown, and for
 # what the plan spends beyond income when nothing is.
 LEFT_OVER = "Left over"
@@ -328,8 +337,8 @@ OVERSPENT = "Planned beyond income"
 
 
 def plan_breakdown(doc: Document, part: str) -> list[PlanItem]:
-    """What makes up one of `summary`'s bills, savings, spends or debt,
-    largest first. The items always sum to that figure.
+    """What makes up one part of `summary`'s `parts`, largest first. The items
+    always sum to that figure.
 
     A pot counts once for each transfer that tracks the pots, as `summary`
     counts it; there is normally exactly one.
@@ -340,12 +349,12 @@ def plan_breakdown(doc: Document, part: str) -> list[PlanItem]:
     items = [
         PlanItem(x.name, x.amount_pence, f"/monthly/{x.id}")
         for x in doc.outgoings
-        if x.active and x.purpose == part
+        if x.active and x.spent_on == part
     ]
     items += [
         PlanItem(p.name, p.monthly_pence * tracking, f"/pots/{p.id}")
         for p in payday_pots(doc)
-        if p.purpose == part
+        if pot_part(p) == part
     ]
     if part == "spends":
         items += [
@@ -365,42 +374,56 @@ class IncomeShare:
     label: str
     amount_pence: int
     percent: int  # of income, whole percent
-    part: Purpose  # its breakdown page under /insights/
+    # Its breakdown page under /insights/. None for the bar's "everything
+    # else", which folds several parts.
+    part: Part | None
 
 
-_SHARE_LABELS: dict[Purpose, str] = {
-    "bills": "Bills",
-    "savings": "Savings",
-    "spends": "Spends",
-    "debt": "Debt",
-}
+def _percent(amount: int, income: int) -> int:
+    return (amount * 100 + income // 2) // income
 
 
 def income_split(totals: Summary) -> list[IncomeShare]:
-    """Bills, savings, spends and debt as shares of income, in that order:
-    spends takes what is left over, so they fill it. A part with nothing in
-    it is left out. Empty when there is no income, or when the plan spends
-    more than comes in (a whole can't hold more than itself; the Insights
-    page and the digest say so instead).
+    """Every part with something in it as a share of income, largest first
+    ("Other" after the rest). Spends takes what is left over, so they fill it.
+    Empty when there is no income, or when the plan spends more than comes in
+    (a whole can't hold more than itself; the Insights page and the digest
+    say so instead).
     """
     if totals.income <= 0 or totals.spare < 0:
         return []
-    amounts: dict[Purpose, int] = {
-        "bills": totals.bills,
-        "savings": totals.savings,
-        "spends": totals.spends,
-        "debt": totals.debt,
-    }
-    return [
-        IncomeShare(
-            _SHARE_LABELS[part],
-            amount,
-            (amount * 100 + totals.income // 2) // totals.income,
-            part,
-        )
-        for part, amount in amounts.items()
+    shares = [
+        IncomeShare(PART_LABELS[part], amount, _percent(amount, totals.income), part)
+        for part, amount in totals.parts.items()
         if amount > 0
     ]
+    return sorted(
+        shares,
+        key=lambda s: (s.part == "other", -s.amount_pence, PLAN_PARTS.index(s.part or "other")),
+    )
+
+
+# The parts the bar draws in a colour of their own, in the order it draws
+# them: the four colours were validated as adjacent pairs in this order, with
+# the grey "everything else" after housing. More hues than four can't stay
+# apart for colour-blind readers, so every other part folds into the grey.
+BAR_PARTS: tuple[Part, ...] = ("debt", "spends", "savings", "housing")
+EVERYTHING_ELSE = "Everything else"
+
+
+def income_bar(split: list[IncomeShare], income: int) -> list[IncomeShare]:
+    """`income_split` as the bar draws it: `BAR_PARTS` in their order, then
+    the rest folded into one "everything else" share (part None), its
+    percent of `income` like every other share's."""
+    shares = sorted(
+        (s for s in split if s.part in BAR_PARTS),
+        key=lambda s: BAR_PARTS.index(s.part or "other"),
+    )
+    rest = [s for s in split if s.part not in BAR_PARTS]
+    if rest:
+        amount = sum(s.amount_pence for s in rest)
+        shares.append(IncomeShare(EVERYTHING_ELSE, amount, _percent(amount, income), None))
+    return shares
 
 
 def largest_in(doc: Document, part: str) -> PlanItem | None:

@@ -43,7 +43,10 @@ class IncomePart:
 
 
 def _income_parts(doc: Document, totals: calc.Summary) -> list[IncomePart]:
-    return [IncomePart(s, calc.largest_in(doc, s.part)) for s in calc.income_split(totals)]
+    return [
+        IncomePart(s, calc.largest_in(doc, s.part) if s.part else None)
+        for s in calc.income_split(totals)
+    ]
 
 
 def _income_note(totals: calc.Summary) -> str:
@@ -53,9 +56,15 @@ def _income_note(totals: calc.Summary) -> str:
     return f"The plan spends {format_money(-totals.spare)} a month more than comes in."
 
 
-# The Insights bar's colours (insights.html's --c-out, --c-in, --c-spends,
-# --c-debt), validated there in this order.
-_PART_COLOURS = {"bills": "#c96a2c", "savings": "#4a90d9", "spends": "#4f9e4a", "debt": "#d6578f"}
+# The Insights bar's colours (insights.html's --c-debt, --c-spends, --c-in,
+# --c-out and --c-rest), validated there in `calc.BAR_PARTS`' order with the
+# grey last. Every other part wears the grey, as on Insights.
+_PART_COLOURS = {"debt": "#d6578f", "spends": "#4f9e4a", "savings": "#4a90d9", "housing": "#c96a2c"}
+_REST_COLOUR = "#7a7a88"
+
+
+def _colour(part: str | None) -> str:
+    return _PART_COLOURS.get(part or "", _REST_COLOUR)
 
 
 def _line_list(group: calc.CategoryGroup) -> str:
@@ -129,12 +138,11 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
         for part in income:
             share = part.share
             lines.append(
-                f"  {share.label:<9} {format_money(share.amount_pence):>10}  {share.percent:>3}%"
+                f"  {share.label:<24} {format_money(share.amount_pence):>10}  {share.percent:>3}%"
             )
             if part.largest is not None:
                 lines.append(
-                    f"            largest: {part.largest.label} "
-                    f"{format_money(part.largest.amount_pence)}"
+                    f"    largest: {part.largest.label} {format_money(part.largest.amount_pence)}"
                 )
     else:
         lines.append(f"  {_income_note(totals)}")
@@ -231,19 +239,25 @@ def _html(
     if income:
         # A part rounding to 0% has no cell, and the last takes what rounding
         # left, so the widths always make 100%.
-        drawn = [p for p in income if p.share.percent > 0]
-        widths = [p.share.percent for p in drawn]
+        # The bar folds every part but the four coloured ones into one grey
+        # cell, as Insights' does (`calc.income_bar`).
+        # Deliberately unguarded for an empty `drawn`: the shares sum to the
+        # income, so at least one rounds above 0%.
+        drawn = [
+            s for s in calc.income_bar([p.share for p in income], totals.income) if s.percent > 0
+        ]
+        widths = [s.percent for s in drawn]
         widths[-1] = 100 - sum(widths[:-1])
         bar = "".join(
             f'<td style="width:{width}%;height:12px;padding:0;'
-            f'background:{_PART_COLOURS[p.share.part]}" title="{p.share.label}"></td>'
-            for p, width in zip(drawn, widths, strict=True)
+            f'background:{_colour(s.part)}" title="{escape(s.label)}"></td>'
+            for s, width in zip(drawn, widths, strict=True)
         )
         income_rows = "".join(
             f'<tr><td style="padding:2px 12px 2px 0">'
             f'<span style="display:inline-block;width:10px;height:10px;border-radius:3px;'
-            f'margin-right:6px;background:{_PART_COLOURS[p.share.part]}"></span>'
-            f"{p.share.label}</td>"
+            f'margin-right:6px;background:{_colour(p.share.part)}"></span>'
+            f"{escape(p.share.label)}</td>"
             f'<td style="padding:2px 12px 2px 0;text-align:right">'
             f"<strong>{format_money(p.share.amount_pence)}</strong></td>"
             f'<td style="padding:2px 12px 2px 0;text-align:right;color:#666">'

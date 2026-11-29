@@ -438,28 +438,42 @@ def test_insights_shows_the_year_the_pots_and_the_split(client, stored, november
     for pot in stored.pots:
         assert f'href="/pots/{pot.id}"' in html
     assert "overdrawn" in html
-    # Income 5000: bills 1000, savings 500 (the pots), and spends the other
-    # transfer's 1100 plus the 2400 left over. The bar's label and the list
-    # under it both say so.
-    assert 'aria-label="Bills £1,000 (20%), Savings £500 (10%), Spends £3,500 (70%)"' in html
+    # Income 5000: Mortgage's 900 is housing, Bills' 100 says nothing so is
+    # other, the pots' 500 savings, and spends the other transfer's 1100 plus
+    # the 2400 left over. The bar draws its four in their order with other
+    # folded into the grey; the list under it names every part, largest first.
+    assert (
+        'aria-label="Spends &amp; left over £3,500 (70%), Savings &amp; overpayments £500 (10%), '
+        'Housing £900 (18%), Everything else £100 (2%)"'
+    ) in html
     rows = html[html.index('<table class="parts">') :]
     rows = rows[: rows.index("</table>")]
-    assert "Spends</a></td>" in rows and "£3,500" in rows and "70%" in rows
+    assert "Spends &amp; left over</a></td>" in rows and "£3,500" in rows and "70%" in rows
+    assert '<span class="swatch c-rest"></span><a class="part" href="/insights/other">' in rows
+    order = ["Spends &amp; left over", "Housing", "Savings &amp; overpayments", ">Other<"]
+    assert [rows.index(x) for x in order] == sorted(rows.index(x) for x in order)
     assert "Debt" not in rows  # a part with nothing in it isn't drawn
+    assert "Everything else" not in rows
     assert "Other transfers" not in html and "Spare" not in html
 
 
-def test_insights_shows_debt_savings_and_spends_apart(client, stored, november):
+def test_insights_shows_each_category_and_the_bar_folds_the_rest(client, stored, november):
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
+    bills = next(line for line in stored.outgoings if line.name == "Bills")
     car = pot_named(stored, "Car")
-    edit_line(client, mortgage, purpose="debt")
+    edit_line(client, mortgage, category="debt")
+    edit_line(client, bills, category="utilities")
     client.post(
         f"/pots/{car.id}/edit",
         data={"name": "Car", "monthly": "50", "counts": "1", "purpose": "debt"},
     )
     html = client.get("/insights").text
-    # Bills, Holidays, the transfer and what's left, Mortgage and Car.
-    assert "Bills £100 (2%), Savings £450 (9%), Spends £3,500 (70%), Debt £950 (19%)" in html
+    # Mortgage and Car are debt, Holidays savings, Bills utilities.
+    assert (
+        "Debt &amp; credit £950 (19%), Spends &amp; left over £3,500 (70%), "
+        "Savings &amp; overpayments £450 (9%), Everything else £100 (2%)"
+    ) in html
+    assert 'href="/insights/utilities">Utilities</a>' in html
 
 
 def test_insights_says_when_the_plan_spends_more_than_comes_in(client, stored, november):
@@ -492,8 +506,6 @@ def edit_line(client, line, **changes):
         "side": side,
         "was": side,
         "active": "1" if line.active else "",
-        # The page always sends the select; a money-in line shows bills.
-        "purpose": line.purpose if side == "outgoing" else "bills",
     }
     data.update(changes)
     return client.post(f"/monthly/{line.id}/edit", data={k: v for k, v in data.items() if v})
@@ -525,25 +537,23 @@ def test_an_unknown_line_goes_back_to_the_list(client, stored):
 
 def test_editing_a_line_saves_every_field(client, stored):
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
-    edit_line(client, mortgage, name="Home loan", amount="950", purpose="debt", active="")
+    edit_line(client, mortgage, name="Home loan", amount="950", category="debt", active="")
     line = next(x for x in reload().outgoings if x.id == mortgage.id)
-    assert (line.name, line.amount_pence, line.purpose, line.debt, line.active) == (
+    assert (line.name, line.amount_pence, line.group, line.debt, line.active) == (
         "Home loan",
         95_000,
         "debt",
         True,
         False,
     )
-    assert "&middot; debt" in client.get("/monthly").text
     assert '<option value="debt" selected>' in client.get(f"/monthly/{line.id}").text
 
 
-def test_changing_a_lines_purpose_from_debt_clears_the_flag(client, stored):
+def test_a_line_page_has_no_purpose_select(client, stored):
+    """A line's category says what it is for; only pots still pick one."""
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
-    edit_line(client, mortgage, purpose="debt")
-    edit_line(client, mortgage, purpose="spends")
-    line = next(x for x in reload().outgoings if x.id == mortgage.id)
-    assert (line.purpose, line.debt) == ("spends", False)
+    assert 'name="purpose"' not in client.get(f"/monthly/{mortgage.id}").text
+    assert 'name="purpose"' not in client.get("/monthly").text.split("Add a line")[1]
 
 
 def test_switching_a_lines_side_moves_it(client, stored):
@@ -577,24 +587,37 @@ def test_a_line_moved_to_money_out_starts_as_bills(client, stored):
     assert next(x for x in reload().outgoings if x.id == salary.id).purpose == "bills"
 
 
-def test_a_page_from_before_the_select_still_marks_and_unmarks_a_debt(client, stored):
-    """Such a page posts the old tick box and no purpose."""
+def test_a_page_from_before_categories_still_marks_a_debt_or_savings(client, stored):
+    """Such a page posts a purpose or the old debt tick box instead of a
+    category: debt and savings name one, bills and spends change nothing."""
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
     old_page = {"name": "Mortgage", "amount": "900", "side": "outgoing", "was": "outgoing"}
-    client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "debt": "1"})
-    assert next(x for x in reload().outgoings if x.id == mortgage.id).purpose == "debt"
-    client.post(f"/monthly/{mortgage.id}/edit", data=old_page)
-    assert next(x for x in reload().outgoings if x.id == mortgage.id).purpose == "bills"
+
+    def saved():
+        return next(x for x in reload().outgoings if x.id == mortgage.id)
+
+    client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "purpose": "bills"})
+    assert (saved().group, saved().purpose) == (None, "bills")
+    client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "purpose": "debt"})
+    assert (saved().group, saved().debt) == ("debt", True)
+    client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "purpose": "spends"})
+    assert saved().group == "debt"
+    client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "purpose": "savings"})
+    assert saved().group == "savings"
     client.post("/monthly/add", data={"kind": "outgoing", "name": "Loan", "debt": "1"})
-    assert next(x for x in reload().outgoings if x.name == "Loan").purpose == "debt"
+    assert next(x for x in reload().outgoings if x.name == "Loan").group == "debt"
 
 
-def test_a_line_saved_from_a_page_without_the_select_keeps_its_purpose(client, stored):
+def test_the_other_breakdown_says_its_pots_match_no_category(client, stored, november):
+    assert "whose name matches no category" in client.get("/insights/other").text
+
+
+def test_a_line_saved_without_a_category_keeps_its_purpose(client, stored):
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
-    edit_line(client, mortgage, purpose="savings")
-    edit_line(client, mortgage, purpose="", amount="901")
+    edit_line(client, mortgage, category="savings")
+    edit_line(client, mortgage, amount="901")
     line = next(x for x in reload().outgoings if x.id == mortgage.id)
-    assert (line.purpose, line.amount_pence) == ("savings", 90_100)
+    assert (line.purpose, line.group, line.amount_pence) == ("savings", "savings", 90_100)
 
 
 def test_money_out_is_grouped_under_category_headings(client, stored):
@@ -715,18 +738,12 @@ def test_editing_a_line_in_place_keeps_the_order(client, stored):
     assert next(x for x in document.outgoings if x.id == bills.id).amount_pence == 11_000
 
 
-def test_the_money_out_footer_splits_the_lines_by_purpose(client, stored):
-    """Lines only: a bills pot isn't money out, so it stays off this footer."""
-    mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
-    edit_line(client, mortgage, purpose="debt")
-    car = pot_named(stored, "Car")
-    client.post(
-        f"/pots/{car.id}/edit",
-        data={"name": "Car", "monthly": "50", "counts": "1", "purpose": "bills"},
-    )
-    assert "Bills £100 &middot; Debt £900" in client.get("/monthly").text
-    edit_line(client, mortgage, purpose="spends")
-    assert "Bills £100 &middot; Spends £900" in client.get("/monthly").text
+def test_the_money_out_footer_has_no_purpose_split(client, stored):
+    """The category headings say it now; the footer is only the total."""
+    html = client.get("/monthly").text
+    footer = html[html.index("<h2>Money out</h2>") :]
+    footer = footer[footer.index("<tfoot>") : footer.index("</tfoot>")]
+    assert "Bills £" not in footer and "<th>Total</th>" in footer
 
 
 def test_an_unknown_side_is_refused(client, stored):
@@ -760,13 +777,13 @@ def test_a_pot_opens_in_edit_mode(client, stored):
     assert form < html.index("<h2>Record</h2>")  # the first thing on the page
 
 
-def test_add_an_outgoing_debt(client):
+def test_add_an_outgoing_debt_by_category(client):
     client.post(
         "/monthly/add",
-        data={"kind": "outgoing", "name": "Loan", "amount": "150", "purpose": "debt"},
+        data={"kind": "outgoing", "name": "Loan", "amount": "150", "category": "debt"},
     )
     loan = next(x for x in reload().outgoings if x.name == "Loan")
-    assert (loan.purpose, loan.debt) == ("debt", True)
+    assert (loan.group, loan.purpose, loan.debt) == ("debt", "debt", True)
 
 
 def test_money_in_is_added_without_a_purpose(client):
@@ -778,13 +795,15 @@ def test_money_in_is_added_without_a_purpose(client):
     assert (bonus.category, bonus.debt) == (None, False)
 
 
-def test_an_unknown_line_purpose_is_refused(client, stored):
+def test_a_line_purpose_is_ignored(client, stored):
+    """A form from before categories may still send one; it isn't an error."""
     response = client.post(
         "/monthly/add",
         data={"kind": "outgoing", "name": "X", "amount": "1", "purpose": "lottery"},
     )
-    assert response.status_code == 422
-    assert reload() == stored
+    assert response.status_code == 200
+    added = next(x for x in reload().outgoings if x.name == "X")
+    assert (added.group, added.purpose) == (None, "bills")
 
 
 def test_add_and_edit_a_pots_purpose(client, stored):
@@ -821,17 +840,17 @@ def test_an_unknown_pot_purpose_is_refused(client, stored):
     assert reload() == stored
 
 
-def test_a_bills_pot_counts_as_bills_not_savings(client, stored, november):
-    """A pot put by for a card cleared monthly is money already spent."""
+def test_a_bills_pot_counts_where_its_name_says(client, stored, november):
+    """A pot put by for a known bill is money already spent on it."""
     car = pot_named(stored, "Car")
     client.post(
         f"/pots/{car.id}/edit",
         data={"name": "Car", "monthly": "50", "counts": "1", "purpose": "bills"},
     )
     html = client.get("/insights").text
-    assert "Bills £1,050" in html and "Savings £450" in html
-    bills = client.get("/insights/bills").text
-    assert f'href="/pots/{car.id}"' in bills and "Bills, £1,050 a month" in bills
+    assert 'href="/insights/transport">Transport</a>' in html
+    transport = client.get("/insights/transport").text
+    assert f'href="/pots/{car.id}"' in transport and "Transport, £50 a month" in transport
     assert f'href="/pots/{car.id}"' not in client.get("/insights/savings").text
 
 
@@ -1380,39 +1399,36 @@ def test_a_valuation_for_an_account_that_no_longer_exists_says_so(client, stored
 
 def test_each_part_of_the_plan_links_to_its_breakdown(client, stored, november):
     html = client.get("/insights").text
-    for part in ("bills", "savings", "spends"):
+    for part in ("housing", "savings", "spends", "other"):
         assert f'href="/insights/{part}"' in html
 
 
 def test_a_breakdown_lists_what_makes_up_the_figure(client, stored, november):
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
     car = pot_named(stored, "Car")
-    edit_line(client, mortgage, purpose="debt")
+    edit_line(client, mortgage, category="debt")
     client.post(
         f"/pots/{car.id}/edit",
         data={"name": "Car", "monthly": "50", "counts": "1", "purpose": "debt"},
     )
     html = client.get("/insights/debt").text
-    assert "Debt, £950 a month" in html
+    assert "Debt &amp; credit, £950 a month" in html
     assert f'href="/monthly/{mortgage.id}"' in html and f'href="/pots/{car.id}"' in html
-    bills = client.get("/insights/bills").text
-    assert "Bills, £100 a month" in bills and "Mortgage" not in bills
+    housing = client.get("/insights/housing").text
+    assert "Housing, £0 a month" in housing and "Mortgage" not in housing
 
 
-def test_an_empty_bills_breakdown_says_why(client, stored, november):
-    for line in stored.outgoings:
-        if line.active:
-            edit_line(client, line, purpose="debt")
-    assert "Nothing is marked as bills" in client.get("/insights/bills").text
+def test_an_empty_category_breakdown_says_why(client, stored, november):
+    assert "Nothing is in Pets" in client.get("/insights/pets").text
 
 
 def test_an_empty_breakdown_says_why(client, stored, november):
-    assert "Nothing is marked as debt" in client.get("/insights/debt").text
+    assert "Nothing is in Debt &amp; credit" in client.get("/insights/debt").text
 
 
 def test_the_spends_breakdown_includes_the_transfers_and_what_is_left(client, stored, november):
     html = client.get("/insights/spends").text
-    assert "Spends, £3,500 a month" in html
+    assert "Spends &amp; left over, £3,500 a month" in html
     assert "Left over" in html and "£2,400" in html and "£1,100" in html
 
 

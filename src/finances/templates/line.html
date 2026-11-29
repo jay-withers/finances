@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_purpose.html" import purpose_field %}
 {% from "_category.html" import category_field %}
 {% block title %}{{ line.name }} &middot; finances{% endblock %}
 {% block subtitle %}<a href="/monthly">&larr; in / out</a>{% endblock %}
@@ -32,7 +31,6 @@
   </div>
   {# Money out only: a money-in line ignores it. #}
   {{ category_field(line.group, line.guessed_category if side == 'outgoing') }}
-  {{ purpose_field(line.purpose if side == 'outgoing' else 'bills') }}
   <button type="submit">Save</button>
 </form>
 

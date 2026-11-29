@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
 import pytest
 
-from finances import digest, mailer
+from finances import calc, digest, mailer
 from finances.model import Document, Line, PaydayRun, Pot, PotEntry, Renewal, Transfer
 
 
@@ -221,21 +222,32 @@ def test_digest_says_where_the_income_goes(doc: Document, today: date):
     assert "Where the income goes" in text
     # Columns are padded; compare words.
     section = " ".join(text[text.index("Where the income goes") :].split())
-    assert "Bills £1,000 20%" in section
-    assert "largest: Mortgage £900" in section
-    assert "Savings £500 10%" in section
-    assert "largest: Holidays £450" in section
-    assert "Spends £3,500 70%" in section
+    section = section[: section.index("Money out by category")]
+    assert "Spends & left over £3,500 70%" in section
     # What is left over isn't a thing spent on, so it is never the largest.
     assert "largest: Bills account £1,100" in section
+    assert "Housing £900 18%" in section
+    assert "largest: Mortgage £900" in section
+    assert "Savings & overpayments £500 10%" in section
+    assert "largest: Holidays £450" in section
+    assert "Other £100 2%" in section
     assert "Left over" not in section
     assert "Debt" not in section  # nothing in it
+    assert section.index("Spends") < section.index("Housing") < section.index("Other")
 
     html = composed.html
     assert "Where the income goes: £5,000 a month" in html
-    for share in ("Bills", "Savings", "Spends"):
-        assert f'title="{share}"' in html  # a segment of the bar
+    # The bar's cells: the coloured parts in their order, then the fold.
+    titles = re.findall(r'<td style="width:\d+%;height:12px[^"]*" title="([^"]+)"', html)
+    assert titles == [
+        "Spends &amp; left over",
+        "Savings &amp; overpayments",
+        "Housing",
+        "Everything else",
+    ]
     assert "width:70%" in html
+    # The rows name every part, the folded one too, in the grey.
+    assert f'background:{digest._REST_COLOUR}"></span>Other</td>' in html
     assert "largest: Mortgage £900" in html
     assert 'href="https://finances.example.uk/insights"' in html
     assert "https://finances.example.uk/insights" in text
@@ -290,7 +302,6 @@ def test_the_income_bar_always_fills_its_width(doc: Document, today: date):
 
 def test_the_email_colours_are_the_insights_page_colours():
     """The email draws Insights' bar, so it wears Insights' palette."""
-    import re
     from pathlib import Path
 
     import finances
@@ -298,11 +309,13 @@ def test_the_email_colours_are_the_insights_page_colours():
     template = (Path(finances.__file__).parent / "templates" / "insights.html").read_text()
     css = dict(re.findall(r"--(c-[a-z]+):\s*(#[0-9a-f]{6})", template))
     assert {
-        "bills": css["c-out"],
+        "housing": css["c-out"],
         "savings": css["c-in"],
         "spends": css["c-spends"],
         "debt": css["c-debt"],
     } == digest._PART_COLOURS
+    assert css["c-rest"] == digest._REST_COLOUR
+    assert tuple(digest._PART_COLOURS) == calc.BAR_PARTS
 
 
 def test_the_email_breaks_money_out_down_by_category(today: date):

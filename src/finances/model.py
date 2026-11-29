@@ -25,8 +25,8 @@ from pydantic import BaseModel, Field
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
-# What a money-out line or a pot's top-up is for, in insights. One list for
-# both, so a line and a pot mean the same thing by "spends".
+# What a pot's top-up is for, in insights (a money-out line's category says it
+# instead; `Line.category` keeps the purpose lines had before categories).
 Purpose = Literal["bills", "savings", "spends", "debt"]
 PURPOSES: tuple[Purpose, ...] = ("bills", "savings", "spends", "debt")
 
@@ -150,11 +150,12 @@ class Line(BaseModel):
     amount_pence: int = 0
     active: bool = True
     note: str = ""
-    # What a money-out line is for, in insights. Income lines never read it.
-    # None on a line saved before it existed: `debt` then decides, as it did.
-    # `debt` is still written, kept in step by `set_purpose`, so a rollback to
-    # a release from before `category` still reads a debt as a debt (and the
-    # rest as bills, which is all that release knew).
+    # What a money-out line was for, before categories: bills, savings,
+    # spends or debt. No longer chosen for a line (its category says it), but
+    # still read and written. Read: an old line's debt or savings purpose is
+    # its fallback category (`guessed_category`). Written: `set_group` keeps it
+    # and `debt` in step with the category, so a rollback to a release from
+    # before `group` still reads a debt as a debt and savings as savings.
     category: Purpose | None = None
     debt: bool = False
 
@@ -164,19 +165,31 @@ class Line(BaseModel):
             return self.category
         return "debt" if self.debt else "bills"
 
-    def set_purpose(self, purpose: Purpose) -> None:
-        self.category = purpose
-        self.debt = purpose == "debt"
-
     # What a money-out line is spent on (`Category`). Named `group` because
     # `category` above already holds the purpose. None until someone picks
     # one: `spent_on` then guesses from the name, and nothing stores the guess.
     group: Category | None = None
 
+    def set_group(self, group: Category | None) -> None:
+        """Choose a category, or None to go back to the guess. A chosen one
+        also writes the purpose an older release reads. Going back to the
+        guess clears a purpose a choice wrote (or the guess would fall back
+        on it and keep the choice), but leaves one from before categories,
+        which is what the guess is meant to fall back on."""
+        if group is None:
+            if self.group is not None:
+                self.category, self.debt = None, False
+        else:
+            self.category = (
+                "debt" if group == "debt" else "savings" if group == "savings" else "bills"
+            )
+            self.debt = group == "debt"
+        self.group = group
+
     @property
     def guessed_category(self) -> Category:
         """What `spent_on` is while nothing is chosen: the name's suggestion,
-        else the purpose where it names a category too, else other."""
+        else the stored purpose where it names a category too, else other."""
         guess = suggest_category(self.name)
         if guess is not None:
             return guess
