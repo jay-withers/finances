@@ -15,7 +15,9 @@ Apps environment from
 with its own identity, Key Vault and storage account. Shaped like
 [health](https://github.com/jay-withers/health): when in doubt, follow it.
 
-## Money and the document: decisions not to re-litigate
+## Decisions not to re-litigate
+
+### Money and the document
 
 - **Money is integer pence, everywhere.** `money.py` is the only place a
   decimal string becomes a number. No `float`, and no `Decimal` either: it
