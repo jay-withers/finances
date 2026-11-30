@@ -55,6 +55,8 @@ With `STATE_CONTAINER_URL` unset the document is a local `.finances.json` and
 secrets come from the environment, so nothing reaches or needs Azure. `make
 import` defaults to that local file — pass `REMOTE=1` to import into the
 deployed blob instead.
+`.env.example` lists the settings a local run reads; copy it to `.env` to
+change any of them.
 
 ```
 make                # every target, with a description
