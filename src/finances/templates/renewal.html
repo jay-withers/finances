@@ -23,7 +23,7 @@
     </div>
     <div class="field">
       <label for="notice_days">Warn me this many days ahead</label>
-      <input type="number" id="notice_days" name="notice_days"
+      <input type="number" id="notice_days" name="notice_days" min="0"
              value="{{ '' if renewal.notice_days is none else renewal.notice_days }}" placeholder="default">
     </div>
   </div>
