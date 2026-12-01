@@ -59,10 +59,11 @@
         <tr>
           <td>
             {# Editable because where a step goes changes (Chase became Plum);
-               a blank label keeps the stored one. #}
+               a blank label keeps the stored one, a blank note clears it. #}
             <input class="inline" type="text" name="label_{{ transfer.id }}"
-                   value="{{ transfer.label }}" aria-label="Transfer name">
-            {% if transfer.note %}<br><span class="muted">{{ transfer.note }}</span>{% endif %}
+                   value="{{ transfer.label }}" aria-label="Transfer name"><br>
+            <input class="inline" type="text" name="note_{{ transfer.id }}"
+                   value="{{ transfer.note }}" aria-label="Transfer note" placeholder="note">
           </td>
           <td class="num" style="width:36%">
             {% if transfer.tracks_pots %}
@@ -74,7 +75,7 @@
               {# The last step is whatever is left, which is the Spare figure:
                  shown as the amount itself, and red when the plan spends
                  more than comes in. #}
-              <span{% if remainder < 0 %} style="color: var(--bad)"{% endif %}>{{ remainder | money }}</span>
+              <span{% if remainder < 0 %} class="neg"{% endif %}>{{ remainder | money }}</span>
             {% else %}
               <input class="inline" type="number" step="0.01" inputmode="decimal"
                      name="transfer_{{ transfer.id }}" value="{{ amount | pounds }}">

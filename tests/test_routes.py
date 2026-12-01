@@ -327,6 +327,32 @@ def test_a_negative_remainder_shows_as_negative(client, stored):
     # 5,000 - 1,000 - 500 - 4,000
     row = _transfer_row(client.get("/payday").text, "Current")
     assert "-£500" in row
+    assert 'class="neg"' in row
+
+
+def test_a_transfer_note_can_be_edited_or_cleared(client, stored):
+    """The note under a step may still name the old destination."""
+    remainder = next(t for t in stored.transfers if t.amount_pence is None and not t.tracks_pots)
+    tracking = next(t for t in stored.transfers if t.tracks_pots)
+    client.post(
+        "/payday/transfers",
+        data={f"note_{remainder.id}": "  what Lloyds keeps  ", f"note_{tracking.id}": ""},
+    )
+    notes = {t.id: t.note for t in reload().transfers}
+    assert notes[remainder.id] == "what Lloyds keeps"
+    assert notes[tracking.id] == ""
+
+
+def test_a_missing_note_field_keeps_the_note(client, stored):
+    remainder = next(t for t in stored.transfers if t.amount_pence is None and not t.tracks_pots)
+    client.post("/payday/transfers", data={f"label_{remainder.id}": "Lloyds"})
+    assert next(t for t in reload().transfers if t.id == remainder.id).note == "remainder"
+
+
+def test_the_payday_form_offers_each_transfer_note_for_editing(client, stored):
+    html = client.get("/payday").text
+    for transfer in stored.transfers:
+        assert re.search(rf'name="note_{transfer.id}"\s+value="{transfer.note}"', html)
 
 
 def test_payday_transfer_can_be_deleted(client, stored):

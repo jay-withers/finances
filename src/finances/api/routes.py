@@ -576,12 +576,13 @@ async def payday_run(request: Request) -> Any:
 
 @router.post("/payday/transfers", include_in_schema=False)
 async def payday_transfers_save(request: Request) -> Any:
-    """Save every transfer's label and editable amount in one write.
+    """Save every transfer's label, note and editable amount in one write.
 
     A blank label keeps the one stored, so a cleared field can't leave a step
-    with no name. The `tracks_pots` transfer and the remainder step have no
-    amount here to save — the first is derived from the pots, the second is
-    whatever is left.
+    with no name; a blank note clears it, since a note is optional. The
+    `tracks_pots` transfer and the remainder step have no amount here to
+    save — the first is derived from the pots, the second is whatever is
+    left.
     """
     form = await request.form()
 
@@ -590,6 +591,9 @@ async def payday_transfers_save(request: Request) -> Any:
             label = str(form.get(f"label_{transfer.id}", "")).strip()
             if label:
                 transfer.label = label
+            note = form.get(f"note_{transfer.id}")
+            if note is not None:
+                transfer.note = str(note).strip()
             raw = form.get(f"transfer_{transfer.id}")
             if raw is not None and not transfer.tracks_pots:
                 text = str(raw).strip()
