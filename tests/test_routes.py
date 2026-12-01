@@ -6,13 +6,22 @@ but writes nothing fails here.
 
 from __future__ import annotations
 
+import html as htmllib
 import re
 from datetime import date
 
 import pytest
 
 from finances import calc, store
-from finances.model import Document, PaydayRun, WealthAccount, WealthSnapshot
+from finances.model import (
+    Document,
+    Line,
+    PaydayRun,
+    Pot,
+    Transfer,
+    WealthAccount,
+    WealthSnapshot,
+)
 from finances.money import format_pounds
 
 
@@ -1766,3 +1775,277 @@ def test_no_release_is_shown_when_none_is_deployed(client, monkeypatch, tag):
     page = client.get("/")
     assert page.status_code == 200
     assert 'class="version"' not in page.text
+
+
+# --- payday transfers, from the request ---------------------------------------
+#
+# The payday transfers section, from the request rather than the code.
+#
+# "Have now changed to Plum instead of Chase. Just show Plum instead of
+# something like 'Savings to Jay's Chase', and the amount is just numbers, not
+# also 'from savings'. Lloyds remainder should then be actual remain amount."
+#
+# So: any step can be renamed (no names baked in), the savings step shows only
+# its figure, and the remainder step shows the money actually left, kept in step
+# with everything that feeds it.
+
+
+def _section(page: str) -> str:
+    """The "Payday transfers" form only, so the pots table can't satisfy an assertion."""
+    start = page.index('action="/payday/transfers"')
+    return page[start : page.index("</form>", start)]
+
+
+def _rows(page: str) -> list[str]:
+    section = _section(page)
+    return re.findall(r"<tr>.*?</tr>", section, flags=re.S)
+
+
+def _row_for(page: str, transfer_id: str) -> str:
+    rows = [r for r in _rows(page) if f'name="label_{transfer_id}"' in r]
+    assert len(rows) == 1, f"expected one row for {transfer_id}, got {len(rows)}"
+    return rows[0]
+
+
+def _text(row: str) -> str:
+    """What a reader sees in a row: tags stripped, entities decoded, input values kept."""
+    values = " ".join(re.findall(r'value="([^"]*)"', row))
+    visible = re.sub(r"<[^>]+>", " ", row)
+    return htmllib.unescape(f"{values} {visible}")
+
+
+def _tracking(doc: Document) -> Transfer:
+    return next(t for t in doc.transfers if t.tracks_pots)
+
+
+def _fixed(doc: Document) -> Transfer:
+    return next(t for t in doc.transfers if not t.tracks_pots and t.amount_pence is not None)
+
+
+def _remainder(doc: Document) -> Transfer:
+    return next(t for t in doc.transfers if not t.tracks_pots and t.amount_pence is None)
+
+
+def _form_as_rendered(page: str) -> dict[str, str]:
+    """Every named input of the transfers form with the value the page gave it."""
+    return {
+        htmllib.unescape(name): htmllib.unescape(value)
+        for name, value in re.findall(r'name="([^"]+)"\s+value="([^"]*)"', _section(page))
+    }
+
+
+# --- renaming -----------------------------------------------------------------
+
+
+def test_the_savings_step_can_become_plum(client, stored):
+    """The exact case in the request: a 'Savings to Jay's Chase' step renamed to Plum."""
+    tracking = _tracking(stored)
+    client.post("/payday/transfers", data={f"label_{tracking.id}": "Savings to Jay's Chase"})
+    client.post("/payday/transfers", data={f"label_{tracking.id}": "Plum"})
+
+    after = _tracking(reload())
+    assert after.label == "Plum"
+    assert after.tracks_pots, "renaming must not stop the step following the pots"
+
+    row = _row_for(client.get("/payday").text, tracking.id)
+    assert 'value="Plum"' in row
+    assert "Chase" not in _text(row)
+
+
+def test_renaming_every_step_in_one_save_keeps_order_and_amounts(client, stored):
+    before = [(t.id, t.amount_pence, t.tracks_pots, t.note) for t in stored.transfers]
+    names = ["Plum", "First Direct", "Lloyds"]
+    data = {f"label_{t.id}": n for t, n in zip(stored.transfers, names, strict=True)}
+    client.post("/payday/transfers", data=data)
+
+    after = reload().transfers
+    assert [t.label for t in after] == names
+    assert [(t.id, t.amount_pence, t.tracks_pots, t.note) for t in after] == before
+
+
+def test_renaming_one_step_leaves_the_others_alone(client, stored):
+    fixed = _fixed(stored)
+    client.post("/payday/transfers", data={f"label_{fixed.id}": "Plum"})
+    after = {t.id: t.label for t in reload().transfers}
+    for transfer in stored.transfers:
+        expected = "Plum" if transfer.id == fixed.id else transfer.label
+        assert after[transfer.id] == expected
+
+
+def test_a_label_with_quotes_and_markup_round_trips_and_is_escaped(client, stored):
+    """'Jay's Chase' has an apostrophe; a label is user text, so it must not break the page."""
+    fixed = _fixed(stored)
+    nasty = 'Jay\'s "Plum" <b>pot</b> & co'
+    client.post("/payday/transfers", data={f"label_{fixed.id}": nasty})
+    assert next(t for t in reload().transfers if t.id == fixed.id).label == nasty
+
+    page = client.get("/payday").text
+    assert "<b>pot</b>" not in page
+    assert _form_as_rendered(page)[f"label_{fixed.id}"] == nasty
+
+
+def test_a_unicode_label_is_kept(client, stored):
+    fixed = _fixed(stored)
+    client.post("/payday/transfers", data={f"label_{fixed.id}": "Plum 🐷 Épargne"})
+    assert next(t for t in reload().transfers if t.id == fixed.id).label == "Plum 🐷 Épargne"
+
+
+def test_a_label_left_out_of_the_post_keeps_the_stored_one(client, stored):
+    """An older page (or a form with only amounts) must not wipe the names."""
+    fixed = _fixed(stored)
+    client.post("/payday/transfers", data={f"transfer_{fixed.id}": "900"})
+    after = {t.id: t for t in reload().transfers}
+    assert [after[t.id].label for t in stored.transfers] == [t.label for t in stored.transfers]
+    assert after[fixed.id].amount_pence == 90_000
+
+
+def test_a_renamed_step_is_renamed_in_the_remove_list_too(client, stored):
+    fixed = _fixed(stored)
+    client.post("/payday/transfers", data={f"label_{fixed.id}": "Plum"})
+    page = client.get("/payday").text
+    remove = page[page.index("Remove a transfer") :]
+    assert "Plum" in remove
+    assert fixed.label not in remove
+
+
+def test_submitting_the_form_unchanged_changes_nothing(client, stored):
+    """Idempotence: the page's own values posted straight back are a no-op."""
+    page = client.get("/payday").text
+    data = _form_as_rendered(page)
+    assert {f"label_{t.id}" for t in stored.transfers} <= data.keys()
+    client.post("/payday/transfers", data=data)
+    after = reload().transfers
+    assert [(t.id, t.label, t.amount_pence, t.tracks_pots) for t in after] == [
+        (t.id, t.label, t.amount_pence, t.tracks_pots) for t in stored.transfers
+    ]
+
+
+def test_no_destination_name_is_hard_coded(client, stored):
+    """Nothing on the page names a bank the document doesn't."""
+    section = _section(client.get("/payday").text)
+    for bank in ("Chase", "Plum", "Lloyds", "First Direct"):
+        assert bank not in section
+
+
+# --- the savings step: just the amount --------------------------------------
+
+
+def test_the_savings_step_shows_only_its_amount(client, stored):
+    tracking = _tracking(stored)
+    row = _row_for(client.get("/payday").text, tracking.id)
+    # Holidays 450 + Car 50; the general Savings pot doesn't count toward payday.
+    assert "£500" in row
+    assert "savings" not in _text(row).lower().replace(tracking.label.lower(), "")
+    assert "from" not in _text(row).lower()
+    assert f'name="transfer_{tracking.id}"' not in row
+
+
+def test_the_savings_step_follows_the_pots(client, stored):
+    car = next(p for p in stored.pots if p.name == "Car")
+    client.post(f"/pots/{car.id}/edit", data={"name": "Car", "monthly": "75.50", "counts": "1"})
+    row = _row_for(client.get("/payday").text, _tracking(stored).id)
+    assert "£525.50" in row
+
+
+def test_the_savings_amount_cannot_be_overridden_by_a_crafted_post(client, stored):
+    tracking = _tracking(stored)
+    client.post("/payday/transfers", data={f"transfer_{tracking.id}": "1"})
+    assert calc.transfer_amount(reload(), tracking.id) == 50_000
+
+
+# --- the remainder: the actual amount left -----------------------------------
+
+
+def _remainder_text(client, document: Document) -> str:
+    return _text(_row_for(client.get("/payday").text, _remainder(document).id))
+
+
+def test_the_remainder_shows_the_amount_left(client, stored):
+    # Income 4,000 + 1,000 (the inactive 500 excluded); outgoings 900 + 100
+    # (the inactive 50 excluded); transfers 500 (pots) + 1,100.
+    remainder = _remainder(stored)
+    text = _remainder_text(client, stored).replace(remainder.note, "")
+    assert "£2,400" in text
+    assert "remainder" not in text.lower()
+
+
+def test_the_remainder_drops_when_another_transfer_grows(client, stored):
+    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "1500"})
+    assert "£2,000" in _remainder_text(client, stored)
+
+
+def test_the_remainder_follows_a_pot_change(client, stored):
+    holidays = next(p for p in stored.pots if p.name == "Holidays")
+    client.post(
+        f"/pots/{holidays.id}/edit", data={"name": "Holidays", "monthly": "250", "counts": "1"}
+    )
+    assert "£2,600" in _remainder_text(client, stored)
+
+
+def test_the_remainder_follows_income_and_outgoings(client, stored):
+    client.post("/monthly/add", data={"kind": "outgoing", "name": "Gym", "amount": "40"})
+    assert "£2,360" in _remainder_text(client, stored)
+    client.post("/monthly/add", data={"kind": "income", "name": "Bonus", "amount": "100.25"})
+    assert "£2,460.25" in _remainder_text(client, stored)
+
+
+def test_a_cleared_fixed_amount_becomes_a_remainder_step(client, stored):
+    """Clearing an amount is how a step becomes 'whatever is left' (blank = remainder)."""
+    fixed = _fixed(stored)
+    client.post("/payday/transfers", data={f"transfer_{fixed.id}": ""})
+    assert next(t for t in reload().transfers if t.id == fixed.id).amount_pence is None
+
+
+def test_an_overspent_plan_shows_a_negative_remainder(client, stored):
+    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "4000.01"})
+    text = _remainder_text(client, stored)
+    assert "-£500.01" in text
+
+
+def test_a_zero_remainder_shows_zero(client, stored):
+    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "3500"})
+    text = _remainder_text(client, stored)
+    assert re.search(r"£0(\.00)?\b", text), text
+
+
+def test_the_remainder_can_be_renamed_lloyds_and_keeps_being_the_remainder(client, stored):
+    remainder = _remainder(stored)
+    client.post("/payday/transfers", data={f"label_{remainder.id}": "Lloyds"})
+    after = next(t for t in reload().transfers if t.id == remainder.id)
+    assert after.label == "Lloyds" and after.amount_pence is None
+    row = _row_for(client.get("/payday").text, remainder.id)
+    assert 'value="Lloyds"' in row
+    assert "£2,400" in _text(row)
+
+
+def test_the_remainder_counts_the_savings_step_only_once(client, doc):
+    """Without a pot-tracking step the pots aren't moved, so they aren't subtracted."""
+    doc.transfers = [t for t in doc.transfers if not t.tracks_pots]
+    store.save(doc)
+    assert "£2,900" in _remainder_text(client, doc)
+
+
+def test_a_plan_with_only_a_remainder_step_shows_income_less_outgoings(client):
+    document = Document()
+    document.income = [Line(name="Pay", amount_pence=300_000)]
+    document.outgoings = [Line(name="Rent", amount_pence=120_000)]
+    document.pots = [Pot(name="Rainy day", monthly_pence=10_000)]
+    document.transfers = [Transfer(label="Lloyds")]
+    store.save(document)
+    assert "£1,800" in _remainder_text(client, document)
+
+
+@pytest.mark.xfail(
+    reason="ambiguous: two remainder steps each show the whole spare, which sums to double",
+    strict=False,
+)
+def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
+    client.post("/payday/transfers/add", data={"label": "Second remainder", "amount": ""})
+    page = client.get("/payday").text
+    shown = [
+        _text(_row_for(page, t.id))
+        for t in reload().transfers
+        if not t.tracks_pots and t.amount_pence is None
+    ]
+    assert len(shown) == 2
+    assert sum("£2,400" in s for s in shown) <= 1
