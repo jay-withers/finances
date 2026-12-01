@@ -6,6 +6,7 @@ but writes nothing fails here.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
 import pytest
@@ -965,6 +966,157 @@ def test_a_blank_renewal_name_is_refused_on_add(client, stored):
     assert response.status_code == 422
     assert response.json() == {"detail": "A renewal needs a name."}
     assert reload() == stored
+
+
+# Tester: the renewal page, black box from "click the name to edit".
+
+
+def _renewal(document: Document, kind: str):
+    return next(r for r in document.renewals if r.kind == kind)
+
+
+def test_every_renewal_name_is_the_link_to_its_own_page(client, stored):
+    """The name itself is the link (rolling and dated alike), not a separate button."""
+    html = client.get("/renewals").text
+    for renewal in stored.renewals:
+        assert f'<a href="/renewals/{renewal.id}"' in html
+        anchor = html.index(f'<a href="/renewals/{renewal.id}"')
+        assert renewal.kind in html[anchor : html.index("</a>", anchor)]
+
+
+def test_the_renewal_page_shows_every_stored_field(client, stored):
+    mortgage = _renewal(stored, "Mortgage")
+    client.post(
+        f"/renewals/{mortgage.id}",
+        data={
+            "kind": "Mortgage",
+            "company": "A Bank",
+            "expires_on": "2027-05-31",
+            "notice_days": "120",
+            "comment": "fixed rate ends",
+        },
+    )
+    html = client.get(f"/renewals/{mortgage.id}").text
+    assert 'value="A Bank"' in html
+    assert 'value="2027-05-31"' in html
+    assert 'value="120"' in html
+    assert 'value="fixed rate ends"' in html
+    assert "checked" not in html
+
+
+def test_a_rolling_renewal_opens_ticked_rolling(client, stored):
+    sim = _renewal(stored, "SIM")
+    html = client.get(f"/renewals/{sim.id}").text
+    assert 'name="rolling" value="1"' in html
+    assert re.search(r'name="rolling"[^>]*\bchecked\b', html)
+
+
+def test_a_zero_day_notice_survives_opening_and_saving_unchanged(client, stored):
+    """0 days' notice is a real choice (warn only on the day), not "default".
+    Saving the page without touching it must keep it."""
+    mot = _renewal(stored, "Car MOT")
+    client.post(
+        f"/renewals/{mot.id}",
+        data={"kind": "Car MOT", "expires_on": "2026-11-06", "notice_days": "0"},
+    )
+    assert _renewal(reload(), "Car MOT").notice_days == 0
+    html = client.get(f"/renewals/{mot.id}").text
+    assert re.search(r'name="notice_days"[^>]*value="0"', html), "the page hides the 0"
+
+
+def test_clearing_fields_on_the_renewal_page_clears_them(client, stored):
+    mortgage = _renewal(stored, "Mortgage")
+    client.post(
+        f"/renewals/{mortgage.id}",
+        data={
+            "kind": "Mortgage",
+            "company": "",
+            "expires_on": "",
+            "notice_days": "",
+            "comment": "",
+        },
+    )
+    updated = next(r for r in reload().renewals if r.id == mortgage.id)
+    assert (updated.company, updated.expires_on, updated.notice_days, updated.comment) == (
+        "",
+        None,
+        None,
+        "",
+    )
+
+
+def test_saving_one_renewal_leaves_the_others_alone(client, stored):
+    mot = _renewal(stored, "Car MOT")
+    client.post(f"/renewals/{mot.id}", data={"kind": "MOT", "expires_on": "2026-12-01"})
+    after = reload()
+    assert [r for r in after.renewals if r.id != mot.id] == [
+        r for r in stored.renewals if r.id != mot.id
+    ]
+    assert _renewal(after, "MOT").expires_on == date(2026, 12, 1)
+
+
+def test_deleting_from_the_renewal_page_removes_only_that_one(client, stored):
+    mot = _renewal(stored, "Car MOT")
+    response = client.post(f"/renewals/{mot.id}/delete", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/renewals"
+    after = reload()
+    assert [r.id for r in after.renewals] == [r.id for r in stored.renewals if r.id != mot.id]
+    # Its page has gone too: back to the list.
+    gone = client.get(f"/renewals/{mot.id}", follow_redirects=False)
+    assert gone.status_code == 303 and gone.headers["location"] == "/renewals"
+
+
+def test_the_delete_on_the_renewal_page_sits_behind_a_toggle(client, stored):
+    mot = _renewal(stored, "Car MOT")
+    html = client.get(f"/renewals/{mot.id}").text
+    details = html[html.index("<details") : html.index("</details>")]
+    assert f'action="/renewals/{mot.id}/delete"' in details
+
+
+def test_a_renewal_name_with_markup_is_escaped_in_the_list_and_on_its_page(client, stored):
+    mot = _renewal(stored, "Car MOT")
+    name = 'Café "<b>x</b>" & <script>alert(1)</script>'
+    client.post(f"/renewals/{mot.id}", data={"kind": name, "comment": "naïve 💡"})
+    assert _renewal(reload(), name).comment == "naïve 💡"
+    for path in ("/renewals", f"/renewals/{mot.id}"):
+        html = client.get(path).text
+        assert "<script>alert(1)</script>" not in html, path
+        assert "<b>x</b>" not in html, path
+        assert "Café" in html and "naïve 💡" in html, path
+
+
+def test_the_renewal_page_shows_the_release_beside_the_name(client, stored, monkeypatch):
+    monkeypatch.setenv("IMAGE_TAG", "v1.2.3")
+    mot = _renewal(stored, "Car MOT")
+    assert '<span class="version">v1.2.3</span>' in client.get(f"/renewals/{mot.id}").text
+
+
+def test_the_renewal_page_is_titled_with_its_name(client, stored):
+    mot = _renewal(stored, "Car MOT")
+    assert "<title>Car MOT &middot; finances</title>" in client.get(f"/renewals/{mot.id}").text
+
+
+def test_a_blank_name_never_leaves_a_renewal_that_cannot_be_opened(client, stored):
+    """The name is now the only way into a renewal. A whitespace name saved
+    as "" renders an empty, zero-size link, and the renewal can't be opened,
+    edited or deleted again. (A line's edit keeps its stored name on a blank.)"""
+    mot = _renewal(stored, "Car MOT")
+    client.post(f"/renewals/{mot.id}", data={"kind": "   ", "expires_on": "2026-11-06"})
+    html = client.get("/renewals").text
+    match = re.search(rf'<a href="/renewals/{mot.id}"[^>]*>(.*?)</a>', html, re.S)
+    assert match, "the renewal's link is gone"
+    assert match.group(1).strip(), "the renewal's link has no text to click"
+
+
+def test_adding_a_blank_named_renewal_leaves_nothing_unopenable(client, stored):
+    """The add form's `required` lets "   " through, and with no edit-all
+    section an unnamed renewal could never be opened or deleted."""
+    client.post("/renewals/add", data={"kind": "   "})
+    html = client.get("/renewals").text
+    for renewal in reload().renewals:
+        match = re.search(rf'<a href="/renewals/{renewal.id}"[^>]*>(.*?)</a>', html, re.S)
+        assert match and match.group(1).strip(), renewal.id
 
 
 def test_marking_a_renewal_rolling_clears_its_date(client, stored):

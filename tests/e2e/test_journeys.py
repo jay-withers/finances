@@ -117,3 +117,62 @@ def test_a_new_pot_is_listed_after_a_reload(signed_in: Page) -> None:
 
     page.goto("/pots")
     expect(page.get_by_text(name)).to_be_visible()
+
+
+def _add_renewal(page: Page, kind: str) -> str:
+    """Adds a renewal through the list's form and returns its page's path."""
+    page.goto("/renewals")
+    page.get_by_text("Add a renewal").click()  # the form sits in a closed <details>
+    form = page.locator('form[action="/renewals/add"]')
+    form.locator('input[name="kind"]').fill(kind)
+    form.locator('input[name="expires_on"]').fill("2030-01-15")
+    form.locator('[type="submit"]').click()
+    page.wait_for_load_state("load")
+    href = page.get_by_role("link", name=kind, exact=True).get_attribute("href")
+    assert href is not None
+    return href
+
+
+def test_the_renewals_list_has_no_edit_everything_toggle(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/renewals")
+    expect(page.locator("summary", has_text="Edit")).to_have_count(0)
+    expect(page.locator('form[action^="/renewals/"]:not([action="/renewals/add"])')).to_have_count(
+        0
+    )
+
+
+def test_a_renewal_is_edited_and_saved_from_its_name(signed_in: Page) -> None:
+    page = signed_in
+    kind = f"Boiler {uuid.uuid4().hex[:6]}"
+    renamed = f"{kind} service"
+    href = _add_renewal(page, kind)
+
+    page.goto("/renewals")
+    page.get_by_role("link", name=kind, exact=True).click()
+    page.wait_for_load_state("load")
+    assert urlparse(page.url).path == href
+    form = page.locator(f'form[action="{href}"]')
+    expect(form.locator('input[name="kind"]')).to_have_value(kind)
+    form.locator('input[name="kind"]').fill(renamed)
+    form.locator('input[name="company"]').fill("A Gas Co")
+    form.locator('[type="submit"]').click()
+    page.wait_for_load_state("load")
+
+    assert urlparse(page.url).path == "/renewals"
+    expect(page.get_by_role("link", name=renamed, exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name=kind, exact=True)).to_have_count(0)
+
+
+def test_a_renewal_is_deleted_from_its_page(signed_in: Page) -> None:
+    page = signed_in
+    kind = f"Insurance {uuid.uuid4().hex[:6]}"
+    href = _add_renewal(page, kind)
+
+    page.goto(href)
+    page.get_by_text("Delete this renewal").click()  # behind a toggle
+    page.locator(f'form[action="{href}/delete"] [type="submit"]').click()
+    page.wait_for_load_state("load")
+
+    assert urlparse(page.url).path == "/renewals"
+    expect(page.get_by_text(kind)).to_have_count(0)
