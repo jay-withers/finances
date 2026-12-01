@@ -951,6 +951,15 @@ def test_an_unknown_renewal_goes_back_to_the_list(client, stored):
     assert response.headers["location"] == "/renewals"
 
 
+def test_editing_a_deleted_renewal_says_so(client, stored):
+    """A renewal's page can be open while another tab deletes it: the save
+    must not look as if it worked."""
+    response = client.post("/renewals/nosuchid", data={"kind": "Boiler"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "That renewal no longer exists."}
+    assert reload() == stored
+
+
 def test_marking_a_renewal_rolling_clears_its_date(client, stored):
     """A rolling contract has no expiry, so it can never be due."""
     mot = next(r for r in stored.renewals if r.kind == "Car MOT")

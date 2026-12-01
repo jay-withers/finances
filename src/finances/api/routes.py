@@ -1028,12 +1028,16 @@ def renewal_add(
     return _back("/renewals")
 
 
+def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
+    return next((r for r in doc.renewals if r.id == renewal_id), None)
+
+
 @router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
 def renewal_page(request: Request, renewal_id: str) -> Any:
     """One renewal, open for editing: its name in the list links here, as a
     line's does on In / Out."""
     doc, _etag = store.load()
-    renewal = next((r for r in doc.renewals if r.id == renewal_id), None)
+    renewal = _find_renewal(doc, renewal_id)
     if renewal is None:
         return _back("/renewals")
     return templates.TemplateResponse(
@@ -1052,17 +1056,17 @@ def renewal_edit(
     comment: str = Form(default=""),
 ) -> Any:
     def change(doc: Document) -> Document:
-        for renewal in doc.renewals:
-            if renewal.id != renewal_id:
-                continue
-            renewal.kind = kind.strip()
-            renewal.company = company.strip()
-            renewal.rolling = bool(rolling)
-            renewal.expires_on = (
-                None if renewal.rolling or not expires_on else _date(expires_on, _today())
-            )
-            renewal.notice_days = int(notice_days) if notice_days.strip().isdigit() else None
-            renewal.comment = comment.strip()
+        renewal = _find_renewal(doc, renewal_id)
+        if renewal is None:
+            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        renewal.kind = kind.strip()
+        renewal.company = company.strip()
+        renewal.rolling = bool(rolling)
+        renewal.expires_on = (
+            None if renewal.rolling or not expires_on else _date(expires_on, _today())
+        )
+        renewal.notice_days = int(notice_days) if notice_days.strip().isdigit() else None
+        renewal.comment = comment.strip()
         return doc
 
     _apply(change)
