@@ -249,6 +249,77 @@ def test_payday_transfer_amount_is_saved(client, stored):
     assert calc.transfer_amount(reload(), fixed.id) == 125_000
 
 
+def test_payday_transfer_can_be_renamed(client, stored):
+    """A transfer's destination changes (Chase to Plum), so its label is editable."""
+    fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
+    client.post(
+        "/payday/transfers",
+        data={f"label_{fixed.id}": "  Plum  ", f"transfer_{fixed.id}": "1100"},
+    )
+    updated = next(t for t in reload().transfers if t.id == fixed.id)
+    assert updated.label == "Plum"
+    assert updated.amount_pence == 110_000
+
+
+def test_the_steps_without_an_amount_field_can_be_renamed(client, stored):
+    """The pot-tracking step and the remainder have no amount to post, but a label."""
+    tracking = next(t for t in stored.transfers if t.tracks_pots)
+    remainder = next(t for t in stored.transfers if t.amount_pence is None and not t.tracks_pots)
+    client.post(
+        "/payday/transfers",
+        data={f"label_{tracking.id}": "Savings to Plum", f"label_{remainder.id}": "Lloyds"},
+    )
+    document = reload()
+    renamed = {t.id: t for t in document.transfers}
+    assert renamed[tracking.id].label == "Savings to Plum"
+    assert renamed[tracking.id].tracks_pots
+    assert renamed[remainder.id].label == "Lloyds"
+    assert renamed[remainder.id].amount_pence is None
+
+
+def test_a_blank_transfer_label_keeps_the_old_one(client, stored):
+    fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
+    client.post("/payday/transfers", data={f"label_{fixed.id}": "   "})
+    assert next(t for t in reload().transfers if t.id == fixed.id).label == fixed.label
+
+
+def _transfer_row(html: str, label: str) -> str:
+    """The HTML of one row of the payday transfers form, found by its label."""
+    start = html.index(f'value="{label}"', html.index('action="/payday/transfers"'))
+    return html[html.rindex("<tr>", 0, start) : html.index("</tr>", start)]
+
+
+def test_the_payday_form_offers_each_transfer_label_for_editing(client, stored):
+    html = client.get("/payday").text
+    for transfer in stored.transfers:
+        assert re.search(rf'name="label_{transfer.id}"\s+value="{transfer.label}"', html)
+
+
+def test_the_pot_tracking_transfer_shows_just_its_amount(client, stored):
+    row = _transfer_row(client.get("/payday").text, "Savings")
+    assert "£500" in row
+    assert "from savings" not in row
+    # Still read-only: the figure comes from the pots.
+    assert "transfer_" not in row
+
+
+def test_the_remainder_transfer_shows_what_is_left(client, stored):
+    # Income 5,000 less outgoings 1,000 and the transfers' 500 + 1,100.
+    assert calc.summary(stored).spare == 240_000
+    row = _transfer_row(client.get("/payday").text, "Current")
+    assert "£2,400" in row
+    assert "Remainder" not in row
+    assert "transfer_" not in row
+
+
+def test_a_negative_remainder_shows_as_negative(client, stored):
+    fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
+    client.post("/payday/transfers", data={f"transfer_{fixed.id}": "4000"})
+    # 5,000 - 1,000 - 500 - 4,000
+    row = _transfer_row(client.get("/payday").text, "Current")
+    assert "-£500" in row
+
+
 def test_payday_transfer_can_be_deleted(client, stored):
     fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
     client.post(f"/payday/transfers/{fixed.id}/delete")
