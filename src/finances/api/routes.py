@@ -1084,7 +1084,10 @@ def renewal_edit(
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
 def renewal_delete(renewal_id: str) -> Any:
     def change(doc: Document) -> Document:
-        doc.renewals = [r for r in doc.renewals if r.id != renewal_id]
+        renewal = _find_renewal(doc, renewal_id)
+        if renewal is None:
+            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        doc.renewals.remove(renewal)
         return doc
 
     _apply(change)
