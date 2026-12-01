@@ -914,17 +914,6 @@ def test_add_edit_and_delete_a_renewal(client):
     assert renewal.id not in [r.id for r in reload().renewals]
 
 
-def test_the_renewals_page_lists_renewals_as_links(client, stored):
-    """Each name opens that renewal; there is no edit-everything toggle."""
-    html = client.get("/renewals").text
-    for renewal in stored.renewals:
-        assert f'href="/renewals/{renewal.id}"' in html
-        assert f'action="/renewals/{renewal.id}"' not in html
-        assert f'action="/renewals/{renewal.id}/delete"' not in html
-    assert "<summary>Edit</summary>" not in html
-    assert 'action="/renewals/add"' in html
-
-
 def test_a_renewal_opens_in_edit_mode(client, stored):
     mot = next(r for r in stored.renewals if r.kind == "Car MOT")
     html = client.get(f"/renewals/{mot.id}").text
@@ -991,7 +980,8 @@ def test_a_blank_renewal_name_is_refused_on_add(client, stored):
     assert reload() == stored
 
 
-# Tester: the renewal page, black box from "click the name to edit".
+# The renewal page, as someone uses it: open a renewal from its name, edit or
+# delete it there.
 
 
 def _renewal(document: Document, kind: str):
@@ -999,12 +989,16 @@ def _renewal(document: Document, kind: str):
 
 
 def test_every_renewal_name_is_the_link_to_its_own_page(client, stored):
-    """The name itself is the link (rolling and dated alike), not a separate button."""
+    """The name itself is the link (rolling and dated alike), not a separate
+    button, and the list has no edit-everything toggle: only the add form."""
     html = client.get("/renewals").text
     for renewal in stored.renewals:
         assert f'<a href="/renewals/{renewal.id}"' in html
         anchor = html.index(f'<a href="/renewals/{renewal.id}"')
         assert renewal.kind in html[anchor : html.index("</a>", anchor)]
+        assert f'action="/renewals/{renewal.id}' not in html
+    assert "<summary>Edit</summary>" not in html
+    assert 'action="/renewals/add"' in html
 
 
 def test_the_renewal_page_shows_every_stored_field(client, stored):
@@ -1024,7 +1018,8 @@ def test_the_renewal_page_shows_every_stored_field(client, stored):
     assert 'value="2027-05-31"' in html
     assert 'value="120"' in html
     assert 'value="fixed rate ends"' in html
-    assert "checked" not in html
+    rolling = re.search(r'<input[^>]*name="rolling"[^>]*>', html)
+    assert rolling and "checked" not in rolling.group(0)
 
 
 def test_a_rolling_renewal_opens_ticked_rolling(client, stored):

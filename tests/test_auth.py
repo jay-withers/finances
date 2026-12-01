@@ -200,8 +200,13 @@ def test_a_renewal_page_and_its_save_need_a_session(anonymous, stored):
     page = anonymous.get(f"/renewals/{renewal.id}")
     assert page.status_code == 303
     assert page.headers["location"] == "/login"
-    anonymous.post(f"/renewals/{renewal.id}", data={"kind": "hijacked"})
-    anonymous.post(f"/renewals/{renewal.id}/delete")
+    for path, data in (
+        (f"/renewals/{renewal.id}", {"kind": "hijacked"}),
+        (f"/renewals/{renewal.id}/delete", {}),
+    ):
+        response = anonymous.post(path, data=data)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == "/login", path
     from finances import store
 
     document, _etag = store.load()
