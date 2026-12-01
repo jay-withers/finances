@@ -124,3 +124,22 @@ def test_a_rendered_script_carries_this_responses_nonce(client):
     nonce = re.search(r"'nonce-([^']+)'", response.headers["content-security-policy"])
     assert nonce is not None
     assert f'<script nonce="{nonce.group(1)}">' in response.text
+
+
+def _renewal_pages(client) -> list[str]:
+    from finances import store
+
+    document, _etag = store.load()
+    return ["/renewals", *(f"/renewals/{r.id}" for r in document.renewals)]
+
+
+def test_the_renewal_pages_keep_to_the_csp(client):
+    """The list and each renewal's own page: no `on*=` handler, and any
+    inline script carries the response's nonce."""
+    for path in _renewal_pages(client):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert not re.search(r"<[^>]+\son[a-z]+=", response.text), path
+        nonce = _nonce(response)
+        scripts = re.findall(r"<script\b[^>]*>", response.text, re.IGNORECASE)
+        assert scripts == [s for s in scripts if f'nonce="{nonce}"' in s], path

@@ -1012,6 +1012,11 @@ def renewal_add(
     rolling: str = Form(default=""),
     comment: str = Form(default=""),
 ) -> Any:
+    # The name is the only way into a renewal's page, so an unnamed one could
+    # never be opened again. `required` lets whitespace through.
+    if not kind.strip():
+        raise InvalidInput("A renewal needs a name.")
+
     def change(doc: Document) -> Document:
         doc.renewals.append(
             Renewal(
@@ -1028,6 +1033,23 @@ def renewal_add(
     return _back("/renewals")
 
 
+def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
+    return next((r for r in doc.renewals if r.id == renewal_id), None)
+
+
+@router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
+def renewal_page(request: Request, renewal_id: str) -> Any:
+    """One renewal, open for editing: its name in the list links here, as a
+    line's does on In / Out."""
+    doc, _etag = store.load()
+    renewal = _find_renewal(doc, renewal_id)
+    if renewal is None:
+        return _back("/renewals")
+    return templates.TemplateResponse(
+        request, "renewal.html", {"doc": doc, "today": _today(), "renewal": renewal}
+    )
+
+
 @router.post("/renewals/{renewal_id}", include_in_schema=False)
 def renewal_edit(
     renewal_id: str,
@@ -1039,17 +1061,21 @@ def renewal_edit(
     comment: str = Form(default=""),
 ) -> Any:
     def change(doc: Document) -> Document:
-        for renewal in doc.renewals:
-            if renewal.id != renewal_id:
-                continue
+        renewal = _find_renewal(doc, renewal_id)
+        if renewal is None:
+            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        # A whitespace-only name keeps the stored one, as a line's edit does:
+        # the name is the link that opens the renewal. (An empty field never
+        # gets here: FastAPI reads "" as missing and answers 422.)
+        if kind.strip():
             renewal.kind = kind.strip()
-            renewal.company = company.strip()
-            renewal.rolling = bool(rolling)
-            renewal.expires_on = (
-                None if renewal.rolling or not expires_on else _date(expires_on, _today())
-            )
-            renewal.notice_days = int(notice_days) if notice_days.strip().isdigit() else None
-            renewal.comment = comment.strip()
+        renewal.company = company.strip()
+        renewal.rolling = bool(rolling)
+        renewal.expires_on = (
+            None if renewal.rolling or not expires_on else _date(expires_on, _today())
+        )
+        renewal.notice_days = int(notice_days) if notice_days.strip().isdigit() else None
+        renewal.comment = comment.strip()
         return doc
 
     _apply(change)
@@ -1059,7 +1085,10 @@ def renewal_edit(
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
 def renewal_delete(renewal_id: str) -> Any:
     def change(doc: Document) -> Document:
-        doc.renewals = [r for r in doc.renewals if r.id != renewal_id]
+        renewal = _find_renewal(doc, renewal_id)
+        if renewal is None:
+            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        doc.renewals.remove(renewal)
         return doc
 
     _apply(change)
