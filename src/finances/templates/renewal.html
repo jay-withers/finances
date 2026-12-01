@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ renewal.kind }} &middot; finances{% endblock %}
+{% block title %}{{ renewal.kind or 'Unnamed renewal' }} &middot; finances{% endblock %}
 {% block subtitle %}<a href="/renewals">&larr; renewals</a>{% endblock %}
 {% block body %}
 
@@ -42,7 +42,7 @@
 <details>
   <summary>Delete this renewal</summary>
   <form method="post" action="/renewals/{{ renewal.id }}/delete" class="inline-form">
-    <button class="tiny" type="submit">Yes, delete {{ renewal.kind }}</button>
+    <button class="tiny" type="submit">Yes, delete {{ renewal.kind or 'Unnamed renewal' }}</button>
   </form>
 </details>
 {% endblock %}

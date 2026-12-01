@@ -961,6 +961,29 @@ def test_editing_a_deleted_renewal_says_so(client, stored):
     assert reload() == stored
 
 
+def test_deleting_a_deleted_renewal_says_so(client, stored):
+    """As for a save: a page left open after another tab deleted the renewal
+    must not look as if its delete worked."""
+    response = client.post("/renewals/nosuchid/delete")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "That renewal no longer exists."}
+    assert reload() == stored
+
+
+def test_a_stored_unnamed_renewal_can_still_be_opened(client, stored):
+    """A renewal saved with no name before names were required still gets a
+    link with text, a title and a delete button that say what it is."""
+    unnamed = stored.renewals[0]
+    unnamed.kind = ""
+    store.save(stored)
+    html = client.get("/renewals").text
+    match = re.search(rf'<a href="/renewals/{unnamed.id}"[^>]*>(.*?)</a>', html, re.S)
+    assert match and match.group(1).strip() == "Unnamed renewal"
+    page = client.get(f"/renewals/{unnamed.id}").text
+    assert "<title>Unnamed renewal &middot; finances</title>" in page
+    assert "Yes, delete Unnamed renewal" in page
+
+
 def test_a_blank_renewal_name_is_refused_on_add(client, stored):
     response = client.post("/renewals/add", data={"kind": "   "})
     assert response.status_code == 422

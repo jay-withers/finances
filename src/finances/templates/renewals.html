@@ -3,7 +3,8 @@
 {% block body %}
 
 {# Read only, like In / Out: a renewal's name opens it on its own page,
-   already in edit mode. #}
+   already in edit mode. A name is required now, but one stored blank before
+   that still needs text to click. #}
 <table>
   <thead>
     <tr><th>What</th><th>Company</th><th class="num">When</th></tr>
@@ -11,7 +12,7 @@
   <tbody>
   {% for renewal, days, due in renewals %}
     <tr class="{{ '' if due else 'dim' }}">
-      <td><a href="/renewals/{{ renewal.id }}" style="text-decoration:none">{{ renewal.kind }}</a>
+      <td><a href="/renewals/{{ renewal.id }}" style="text-decoration:none">{{ renewal.kind or 'Unnamed renewal' }}</a>
         {% if renewal.comment %}<br><span class="muted">{{ renewal.comment }}</span>{% endif %}
       </td>
       <td class="muted">{{ renewal.company or '—' }}</td>
