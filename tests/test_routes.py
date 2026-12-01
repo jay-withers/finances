@@ -913,6 +913,44 @@ def test_add_edit_and_delete_a_renewal(client):
     assert renewal.id not in [r.id for r in reload().renewals]
 
 
+def test_the_renewals_page_lists_renewals_as_links(client, stored):
+    """Each name opens that renewal; there is no edit-everything toggle."""
+    html = client.get("/renewals").text
+    for renewal in stored.renewals:
+        assert f'href="/renewals/{renewal.id}"' in html
+        assert f'action="/renewals/{renewal.id}"' not in html
+        assert f'action="/renewals/{renewal.id}/delete"' not in html
+    assert "<summary>Edit</summary>" not in html
+    assert 'action="/renewals/add"' in html
+
+
+def test_a_renewal_opens_in_edit_mode(client, stored):
+    mot = next(r for r in stored.renewals if r.kind == "Car MOT")
+    html = client.get(f"/renewals/{mot.id}").text
+    assert f'action="/renewals/{mot.id}"' in html
+    assert 'value="Car MOT"' in html
+    assert f'value="{mot.expires_on.isoformat()}"' in html
+    assert f'action="/renewals/{mot.id}/delete"' in html
+    assert 'href="/renewals"' in html  # the way back
+
+
+def test_saving_from_a_renewal_page_returns_to_the_list(client, stored):
+    mot = next(r for r in stored.renewals if r.kind == "Car MOT")
+    response = client.post(
+        f"/renewals/{mot.id}",
+        data={"kind": "Car MOT", "expires_on": "2027-11-06"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/renewals"
+
+
+def test_an_unknown_renewal_goes_back_to_the_list(client, stored):
+    response = client.get("/renewals/nosuchid", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/renewals"
+
+
 def test_marking_a_renewal_rolling_clears_its_date(client, stored):
     """A rolling contract has no expiry, so it can never be due."""
     mot = next(r for r in stored.renewals if r.kind == "Car MOT")

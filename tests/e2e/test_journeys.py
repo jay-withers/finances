@@ -83,6 +83,17 @@ def test_a_line_opens_in_edit_mode_from_in_out(signed_in: Page) -> None:
     assert page.locator(f'form[action="{href}/edit"]').is_visible()
 
 
+def test_a_renewal_opens_in_edit_mode_from_its_name(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/renewals")
+    link = page.locator('a[href^="/renewals/"]').first
+    href = link.get_attribute("href")
+    link.click()
+    page.wait_for_load_state("load")
+    assert urlparse(page.url).path == href
+    assert page.locator(f'form[action="{href}"]').is_visible()
+
+
 def test_a_recorded_payday_shows_as_already_run(signed_in: Page) -> None:
     page = signed_in
     page.goto("/payday")

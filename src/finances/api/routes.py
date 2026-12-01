@@ -1028,6 +1028,19 @@ def renewal_add(
     return _back("/renewals")
 
 
+@router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
+def renewal_page(request: Request, renewal_id: str) -> Any:
+    """One renewal, open for editing: its name in the list links here, as a
+    line's does on In / Out."""
+    doc, _etag = store.load()
+    renewal = next((r for r in doc.renewals if r.id == renewal_id), None)
+    if renewal is None:
+        return _back("/renewals")
+    return templates.TemplateResponse(
+        request, "renewal.html", {"doc": doc, "today": _today(), "renewal": renewal}
+    )
+
+
 @router.post("/renewals/{renewal_id}", include_in_schema=False)
 def renewal_edit(
     renewal_id: str,
