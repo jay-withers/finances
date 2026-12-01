@@ -31,7 +31,7 @@ jobs:
     #
     # Deliberately not path filtered: a required check skipped by a path filter
     # never reports, which blocks a pull request rather than passing it.
-    uses: jay-withers/workflows/.github/workflows/python.yml@93bff29fb7e15a3669a1f120ab0c3a2940a413d6 # v1.34.0
+    uses: jay-withers/workflows/.github/workflows/python.yml@a454075618f4acd82a353df25c3322bc335cc337 # v1.41.2
     with:
       # The package is at the repository root; there is one deliverable and no
       # apps/ nesting to point at.
