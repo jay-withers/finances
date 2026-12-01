@@ -2061,11 +2061,8 @@ def test_a_plan_with_only_a_remainder_step_shows_income_less_outgoings(client):
     assert "£1,800" in _remainder_text(client, document)
 
 
-@pytest.mark.xfail(
-    reason="ambiguous: two remainder steps each show the whole spare, which sums to double",
-    strict=False,
-)
 def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
+    """Only the last step is what is left; an earlier one keeps the word."""
     client.post("/payday/transfers/add", data={"label": "Second remainder", "amount": ""})
     page = client.get("/payday").text
     shown = [
@@ -2074,4 +2071,50 @@ def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
         if not t.tracks_pots and t.amount_pence is None
     ]
     assert len(shown) == 2
-    assert sum("£2,400" in s for s in shown) <= 1
+    assert "£2,400" not in shown[0] and "Remainder" in shown[0]
+    assert "£2,400" in shown[1] and "Remainder" not in shown[1]
+
+
+# --- limits on what a transfer can be called ----------------------------------
+
+
+def test_the_transfer_inputs_carry_their_limits(client, stored):
+    fixed = _fixed(stored)
+    row = _row_for(client.get("/payday").text, fixed.id)
+    label = re.search(rf'<input[^>]*name="label_{fixed.id}"[^>]*>', row)
+    note = re.search(rf'<input[^>]*name="note_{fixed.id}"[^>]*>', row)
+    assert label and "required" in label.group(0) and 'maxlength="80"' in label.group(0)
+    assert note and 'maxlength="200"' in note.group(0)
+
+
+def test_an_overlong_label_or_note_is_refused(client, stored):
+    fixed = _fixed(stored)
+    response = client.post("/payday/transfers", data={f"label_{fixed.id}": "x" * 81})
+    assert response.status_code == 422
+    response = client.post("/payday/transfers", data={f"note_{fixed.id}": "x" * 201})
+    assert response.status_code == 422
+    after = next(t for t in reload().transfers if t.id == fixed.id)
+    assert (after.label, after.note) == (fixed.label, fixed.note)
+
+
+def test_labels_and_notes_at_the_limit_are_kept(client, stored):
+    fixed = _fixed(stored)
+    client.post(
+        "/payday/transfers", data={f"label_{fixed.id}": "x" * 80, f"note_{fixed.id}": "y" * 200}
+    )
+    after = next(t for t in reload().transfers if t.id == fixed.id)
+    assert (after.label, after.note) == ("x" * 80, "y" * 200)
+
+
+def test_adding_a_transfer_with_a_blank_name_is_refused(client, stored):
+    response = client.post("/payday/transfers/add", data={"label": "   ", "amount": "10"})
+    assert response.status_code == 422
+    assert len(reload().transfers) == len(stored.transfers)
+
+
+def test_adding_a_transfer_with_an_overlong_name_or_note_is_refused(client, stored):
+    response = client.post("/payday/transfers/add", data={"label": "x" * 81})
+    assert response.status_code == 422
+    response = client.post("/payday/transfers/add", data={"label": "Plum", "note": "y" * 201})
+    assert response.status_code == 422
+    assert len(reload().transfers) == len(stored.transfers)

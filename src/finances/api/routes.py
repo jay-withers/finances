@@ -92,6 +92,20 @@ def _amount(raw: str) -> int:
         raise InvalidInput("That amount isn't a number.") from exc
 
 
+# What a payday transfer's name and note may run to. The form says the same
+# (`maxlength` in payday.html), so only a crafted post meets these.
+TRANSFER_LABEL_MAX = 80
+TRANSFER_NOTE_MAX = 200
+
+
+def _text(raw: object, what: str, limit: int) -> str:
+    """A form's free text, trimmed, refused when longer than `limit`."""
+    text = str(raw).strip()
+    if len(text) > limit:
+        raise InvalidInput(f"A {what} can be at most {limit} characters.")
+    return text
+
+
 def _purpose(raw: str) -> Purpose:
     """A pot's purpose, from its form."""
     for purpose in PURPOSES:
@@ -506,6 +520,7 @@ def payday_form(request: Request) -> Any:
     doc, _etag = store.load()
     today = _today()
     month = calc.current_month(today)
+    transfers = [(t, calc.transfer_amount(doc, t.id)) for t in doc.transfers]
     return templates.TemplateResponse(
         request,
         "payday.html",
@@ -517,8 +532,13 @@ def payday_form(request: Request) -> Any:
             "balances": calc.pot_balances(doc),
             "existing": doc.payday_run_for(month),
             "monthly_total": calc.pots_monthly_total(doc),
-            "transfers": [(t, calc.transfer_amount(doc, t.id)) for t in doc.transfers],
+            "transfers": transfers,
             "remainder": calc.summary(doc).spare,
+            # Only the last remainder step is what is left; showing the spare
+            # on each of two would claim it twice.
+            "remainder_id": next(
+                (t.id for t, amount in reversed(transfers) if amount is None), None
+            ),
         },
     )
 
@@ -588,12 +608,12 @@ async def payday_transfers_save(request: Request) -> Any:
 
     def change(doc: Document) -> Document:
         for transfer in doc.transfers:
-            label = str(form.get(f"label_{transfer.id}", "")).strip()
+            label = _text(form.get(f"label_{transfer.id}", ""), "name", TRANSFER_LABEL_MAX)
             if label:
                 transfer.label = label
             note = form.get(f"note_{transfer.id}")
             if note is not None:
-                transfer.note = str(note).strip()
+                transfer.note = _text(note, "note", TRANSFER_NOTE_MAX)
             raw = form.get(f"transfer_{transfer.id}")
             if raw is not None and not transfer.tracks_pots:
                 text = str(raw).strip()
@@ -608,13 +628,18 @@ async def payday_transfers_save(request: Request) -> Any:
 def payday_transfer_add(
     label: str = Form(...), amount: str = Form(default=""), note: str = Form(default="")
 ) -> Any:
+    name = _text(label, "name", TRANSFER_LABEL_MAX)
+    if not name:
+        raise InvalidInput("A transfer needs a name.")
+    detail = _text(note, "note", TRANSFER_NOTE_MAX)
+
     def change(doc: Document) -> Document:
         text = amount.strip()
         doc.transfers.append(
             Transfer(
-                label=label.strip(),
+                label=name,
                 amount_pence=_amount(text) if text else None,
-                note=note.strip(),
+                note=detail,
             )
         )
         return doc
