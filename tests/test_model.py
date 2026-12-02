@@ -14,6 +14,7 @@ from appkit import integrity
 from hypothesis import given
 from hypothesis import strategies as st
 
+from finances.integrity import parse as document_parse
 from finances.model import (
     CATEGORIES,
     CATEGORY_LABELS,
@@ -258,15 +259,11 @@ def test_a_rollback_reads_a_document_with_every_source_on():
     doc.income[1].set_funds_payday(False)
     doc.income[1].set_funds_payday(True)
     raw = doc.to_json().encode()
-    assert integrity.roundtrip(raw, integrity_parse, _before_the_payday_toggle) == []
+    assert integrity.roundtrip(raw, document_parse, _before_the_payday_toggle) == []
 
     doc.income[0].set_funds_payday(False)
     raw = doc.to_json().encode()
-    assert integrity.roundtrip(raw, integrity_parse, _before_the_payday_toggle) != []
-
-
-def integrity_parse(raw: bytes) -> Document:
-    return Document.from_json(raw.decode())
+    assert integrity.roundtrip(raw, document_parse, _before_the_payday_toggle) != []
 
 
 def test_a_document_from_before_the_payday_toggle_funds_payday():
