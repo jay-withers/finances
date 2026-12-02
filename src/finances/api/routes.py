@@ -987,8 +987,12 @@ def line_edit(
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
-        elif category is not None or old is not None:
-            line.set_group(group)
+        else:
+            # Money in only: on money out nothing shows or clears it, a stored
+            # one blocks a rollback, and the line would come back switched off.
+            line.set_funds_payday(True)
+            if category is not None or old is not None:
+                line.set_group(group)
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]

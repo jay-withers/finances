@@ -636,6 +636,18 @@ def test_a_debt_moved_to_money_in_loses_its_purpose(client, stored):
     assert (line.category, line.debt) == (None, False)
 
 
+def test_a_source_switched_off_for_payday_loses_the_switch_in_money_out(client, stored):
+    """The switch means nothing on money out, where nothing shows or clears
+    it: kept, it would block a rollback and bring the line back off."""
+    salary = next(line for line in stored.income if line.name == "Salary")
+    client.post("/payday/income", data={f"income_{salary.id}": "1"})
+    edit_line(client, salary, side="outgoing")
+    moved = next(x for x in reload().outgoings if x.id == salary.id)
+    assert moved.skips_payday is None
+    edit_line(client, moved, side="income")
+    assert next(x for x in reload().income if x.id == salary.id).funds_payday
+
+
 def test_a_line_moved_to_money_out_starts_as_bills(client, stored):
     """Its page showed the money-in default, so nothing was chosen."""
     salary = next(line for line in stored.income if line.name == "Salary")

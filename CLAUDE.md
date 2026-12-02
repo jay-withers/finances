@@ -69,7 +69,8 @@ with its own identity, Key Vault and storage account. Shaped like
   None for on (read `funds_payday`, write `set_funds_payday`), because
   appkit's round trip lets an older release drop an empty value but not a
   `true` or `false`: a rollback to a release from before it fails the
-  selfcheck only once a source is switched off, as for `group`.
+  selfcheck only once a source is switched off, as for `group`. So a
+  stored `false` reads as None, and a line moved to money out loses it.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 
