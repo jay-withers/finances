@@ -355,6 +355,41 @@ def test_transfer_amount_is_none_for_an_unknown_transfer(doc: Document):
     assert calc.transfer_amount(doc, "does-not-exist") is None
 
 
+# --- the payday remainder ------------------------------------------------------
+#
+# "payday transfers to allow toggle on/off for money in sources, which then the
+# totals are taken away by the transfers with the remainder being whats in the
+# final transfer". So the remainder step is the money in that funds payday less
+# every transfer with an amount: not the plan's spare, which takes the
+# outgoings too.
+
+
+def test_payday_income_is_the_active_lines_switched_on(doc: Document):
+    assert calc.payday_income(doc) == 500_000
+    doc.income[1].set_funds_payday(False)
+    assert calc.payday_income(doc) == 400_000
+    # An inactive line counts for nothing, switched on or not.
+    assert not doc.income[2].active and doc.income[2].funds_payday
+    doc.income[2].active = True
+    doc.income[2].set_funds_payday(False)
+    assert calc.payday_income(doc) == 400_000
+
+
+def test_payday_remainder_is_income_switched_on_less_the_transfers(doc: Document):
+    # 5,000 in; transfers 500 (the pots) + 1,100. The outgoings don't come into it.
+    assert calc.payday_remainder(doc) == 500_000 - 160_000
+    doc.income[0].set_funds_payday(False)
+    assert calc.payday_remainder(doc) == 100_000 - 160_000
+
+
+def test_switching_income_off_leaves_the_plan_alone(doc: Document):
+    """Only the payday page's remainder follows the toggles."""
+    before = calc.summary(doc)
+    for line in doc.income:
+        line.set_funds_payday(False)
+    assert calc.summary(doc) == before
+
+
 def test_days_until_and_rolling(doc: Document, today: date):
     mot = next(r for r in doc.renewals if r.kind == "Car MOT")
     sim = next(r for r in doc.renewals if r.kind == "SIM")
@@ -889,6 +924,29 @@ def test_spare_is_always_what_is_left(
     for part in calc.PLAN_PARTS:
         listed = sum(i.amount_pence for i in calc.plan_breakdown(doc, part))
         assert listed == result.parts[part], part
+
+
+@given(ledgers(), st.lists(st.tuples(AMOUNT, st.booleans(), st.booleans()), max_size=10), st.data())
+def test_payday_income_is_the_transfers_plus_the_remainder(
+    doc: Document, incomes: list[tuple[int, bool, bool]], data: st.DataObject
+):
+    """Switched-on income == every transfer with an amount + the remainder."""
+    doc.income = [
+        Line(name="in", amount_pence=a, active=active, skips_payday=None if on else True)
+        for a, active, on in incomes
+    ]
+    doc.outgoings = [Line(name="out", amount_pence=data.draw(AMOUNT))]
+    doc.transfers = [
+        Transfer(label=str(i), amount_pence=data.draw(st.none() | AMOUNT), tracks_pots=tracks)
+        for i, tracks in enumerate(data.draw(st.lists(st.booleans(), max_size=5)))
+    ]
+    switched_on = sum(a for a, active, on in incomes if active and on)
+    moved = sum(a for t in doc.transfers if (a := calc.transfer_amount(doc, t.id)) is not None)
+    assert calc.payday_income(doc) == switched_on
+    assert calc.payday_remainder(doc) + moved == switched_on
+    # The outgoings never reach it.
+    doc.outgoings = []
+    assert calc.payday_income(doc) - calc.payday_remainder(doc) == moved
 
 
 # Both found by this test: a 7x jump in a day overflowed, and a negative

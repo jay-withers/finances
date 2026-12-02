@@ -6,9 +6,11 @@ a value that doesn't round-trip is lost on the next save, silently.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
+from appkit import integrity
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -46,6 +48,7 @@ LINES = st.builds(
     category=st.none() | st.sampled_from(PURPOSES),
     debt=st.booleans(),
     group=st.none() | st.sampled_from(CATEGORIES),
+    skips_payday=st.none() | st.booleans(),
 )
 
 documents = st.builds(
@@ -236,3 +239,37 @@ def test_a_document_from_before_categories_reads_as_none():
     """A line saved before `group` existed loads with nothing chosen."""
     doc = Document.from_json('{"outgoings": [{"name": "Mortgage", "amount_pence": 1}]}')
     assert (doc.outgoings[0].group, doc.outgoings[0].spent_on) == (None, "housing")
+
+
+def _before_the_payday_toggle(document: Document) -> str:
+    """What a release from before the toggle writes back: the same document,
+    without the field it doesn't know."""
+    data = json.loads(document.to_json())
+    for line in data["income"] + data["outgoings"]:
+        line.pop("skips_payday", None)
+    return json.dumps(data)
+
+
+def test_a_rollback_reads_a_document_with_every_source_on():
+    """Only switching a source off stores anything the previous release would
+    drop, so a deploy's rollback stays safe until someone uses the toggle (the
+    smoke test's selfcheck runs appkit's round trip)."""
+    doc = Document(income=[Line(name="Salary"), Line(name="Other")])
+    doc.income[1].set_funds_payday(False)
+    doc.income[1].set_funds_payday(True)
+    raw = doc.to_json().encode()
+    assert integrity.roundtrip(raw, integrity_parse, _before_the_payday_toggle) == []
+
+    doc.income[0].set_funds_payday(False)
+    raw = doc.to_json().encode()
+    assert integrity.roundtrip(raw, integrity_parse, _before_the_payday_toggle) != []
+
+
+def integrity_parse(raw: bytes) -> Document:
+    return Document.from_json(raw.decode())
+
+
+def test_a_document_from_before_the_payday_toggle_funds_payday():
+    """Money in saved before `skips_payday` existed still counts toward payday."""
+    doc = Document.from_json('{"income": [{"name": "Salary", "amount_pence": 1}]}')
+    assert doc.income[0].funds_payday is True

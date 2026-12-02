@@ -281,12 +281,39 @@ def transfer_amount(doc: Document, transfer_id: str) -> int | None:
     return transfer.amount_pence
 
 
+def transfers_total(doc: Document) -> int:
+    """What the payday transfers with an amount move, the pots' one included.
+
+    The remainder steps aren't counted: they are what is left, so counting
+    them would subtract the same money twice.
+    """
+    amounts = (transfer_amount(doc, t.id) for t in doc.transfers)
+    return sum(a for a in amounts if a is not None)
+
+
+def payday_income(doc: Document) -> int:
+    """The money in the payday transfers go out from: every active income
+    line switched on for payday (`Line.funds_payday`)."""
+    return sum(line.amount_pence for line in doc.income if line.active and line.funds_payday)
+
+
+def payday_remainder(doc: Document) -> int:
+    """What the last remainder step moves: the payday's money in less every
+    transfer with an amount. Negative when the transfers move more than that.
+
+    Not `summary().spare`, which takes the outgoings off every source of
+    income: the outgoings are paid from where the transfers send the money,
+    and a source switched off doesn't land where the transfers start.
+    """
+    return payday_income(doc) - transfers_total(doc)
+
+
 def summary(doc: Document) -> Summary:
     """Money in, money out, what is committed, and what is left.
 
-    `savings_and_spends` is every transfer with an amount — the remainder step
-    is by definition what is left, so counting it would subtract the same money
-    twice and always produce a spare of zero.
+    `savings_and_spends` is every transfer with an amount (`transfers_total`).
+    Every active income line counts here, switched on for payday or not: the
+    payday page's toggles change only its remainder step.
     """
     income = sum(line.amount_pence for line in doc.income if line.active)
     active_out = [line for line in doc.outgoings if line.active]
@@ -303,11 +330,7 @@ def summary(doc: Document) -> Summary:
         parts[pot_part(pot)] += pot.monthly_pence * tracking
         pots += pot.monthly_pence * tracking
 
-    committed = 0
-    for transfer in doc.transfers:
-        amount = transfer_amount(doc, transfer.id)
-        if amount is not None:
-            committed += amount
+    committed = transfers_total(doc)
     spare = income - outgoings - committed
     # What the payday transfers move besides the pots, and what is left.
     parts["spends"] += committed - pots + spare
