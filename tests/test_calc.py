@@ -945,8 +945,9 @@ def test_payday_income_is_the_transfers_plus_the_remainder(
     assert calc.payday_income(doc) == switched_on
     assert calc.payday_remainder(doc) + moved == switched_on
     # The outgoings never reach it.
+    before = calc.payday_remainder(doc)
     doc.outgoings = []
-    assert calc.payday_income(doc) - calc.payday_remainder(doc) == moved
+    assert calc.payday_remainder(doc) == before
 
 
 # Both found by this test: a 7x jump in a day overflowed, and a negative
