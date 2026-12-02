@@ -636,6 +636,18 @@ def test_a_debt_moved_to_money_in_loses_its_purpose(client, stored):
     assert (line.category, line.debt) == (None, False)
 
 
+def test_a_source_switched_off_for_payday_loses_the_switch_in_money_out(client, stored):
+    """The switch means nothing on money out, where nothing shows or clears
+    it: kept, it would block a rollback and bring the line back off."""
+    salary = next(line for line in stored.income if line.name == "Salary")
+    client.post("/payday/income", data={f"income_{salary.id}": "1"})
+    edit_line(client, salary, side="outgoing")
+    moved = next(x for x in reload().outgoings if x.id == salary.id)
+    assert moved.skips_payday is None
+    edit_line(client, moved, side="income")
+    assert next(x for x in reload().income if x.id == salary.id).funds_payday
+
+
 def test_a_line_moved_to_money_out_starts_as_bills(client, stored):
     """Its page showed the money-in default, so nothing was chosen."""
     salary = next(line for line in stored.income if line.name == "Salary")
@@ -1939,17 +1951,17 @@ def _remainder_text(client, document: Document) -> str:
 
 
 def test_the_remainder_shows_the_amount_left(client, stored):
-    # Income 4,000 + 1,000 (the inactive 500 excluded); outgoings 900 + 100
-    # (the inactive 50 excluded); transfers 500 (pots) + 1,100.
+    # Income 4,000 + 1,000 (the inactive 500 excluded), less the transfers
+    # 500 (pots) + 1,100. The outgoings are paid from what the transfers move.
     remainder = _remainder(stored)
     text = _remainder_text(client, stored).replace(remainder.note, "")
-    assert "£2,400" in text
+    assert "£3,400" in text
     assert "remainder" not in text.lower()
 
 
 def test_the_remainder_drops_when_another_transfer_grows(client, stored):
     client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "1500"})
-    assert "£2,000" in _remainder_text(client, stored)
+    assert "£3,000" in _remainder_text(client, stored)
 
 
 def test_the_remainder_follows_a_pot_change(client, stored):
@@ -1957,14 +1969,14 @@ def test_the_remainder_follows_a_pot_change(client, stored):
     client.post(
         f"/pots/{holidays.id}/edit", data={"name": "Holidays", "monthly": "250", "counts": "1"}
     )
-    assert "£2,600" in _remainder_text(client, stored)
+    assert "£3,600" in _remainder_text(client, stored)
 
 
-def test_the_remainder_follows_income_and_outgoings(client, stored):
+def test_the_remainder_follows_income_but_not_outgoings(client, stored):
     client.post("/monthly/add", data={"kind": "outgoing", "name": "Gym", "amount": "40"})
-    assert "£2,360" in _remainder_text(client, stored)
+    assert "£3,400" in _remainder_text(client, stored)
     client.post("/monthly/add", data={"kind": "income", "name": "Bonus", "amount": "100.25"})
-    assert "£2,460.25" in _remainder_text(client, stored)
+    assert "£3,500.25" in _remainder_text(client, stored)
 
 
 def test_a_cleared_fixed_amount_becomes_a_remainder_step(client, stored):
@@ -1975,14 +1987,14 @@ def test_a_cleared_fixed_amount_becomes_a_remainder_step(client, stored):
 
 
 def test_an_overspent_plan_shows_a_negative_remainder(client, stored):
-    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "4000.01"})
+    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "5000.01"})
     assert "-£500.01" in _remainder_text(client, stored)
     row = _row_for(client.get("/payday").text, _remainder(stored).id)
     assert 'class="neg"' in row
 
 
 def test_a_zero_remainder_shows_zero(client, stored):
-    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "3500"})
+    client.post("/payday/transfers", data={f"transfer_{_fixed(stored).id}": "4500"})
     text = _remainder_text(client, stored)
     assert re.search(r"£0(\.00)?\b", text), text
 
@@ -1994,24 +2006,24 @@ def test_the_remainder_can_be_renamed_lloyds_and_keeps_being_the_remainder(clien
     assert after.label == "Lloyds" and after.amount_pence is None
     row = _row_for(client.get("/payday").text, remainder.id)
     assert 'value="Lloyds"' in row
-    assert "£2,400" in _text(row)
+    assert "£3,400" in _text(row)
 
 
 def test_the_remainder_counts_the_savings_step_only_once(client, doc):
     """Without a pot-tracking step the pots aren't moved, so they aren't subtracted."""
     doc.transfers = [t for t in doc.transfers if not t.tracks_pots]
     store.save(doc)
-    assert "£2,900" in _remainder_text(client, doc)
+    assert "£3,900" in _remainder_text(client, doc)
 
 
-def test_a_plan_with_only_a_remainder_step_shows_income_less_outgoings(client):
+def test_a_plan_with_only_a_remainder_step_shows_all_the_income(client):
     document = Document()
     document.income = [Line(name="Pay", amount_pence=300_000)]
     document.outgoings = [Line(name="Rent", amount_pence=120_000)]
     document.pots = [Pot(name="Rainy day", monthly_pence=10_000)]
     document.transfers = [Transfer(label="Lloyds")]
     store.save(document)
-    assert "£1,800" in _remainder_text(client, document)
+    assert "£3,000" in _remainder_text(client, document)
 
 
 def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
@@ -2024,8 +2036,93 @@ def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
         if not t.tracks_pots and t.amount_pence is None
     ]
     assert len(shown) == 2
-    assert "£2,400" not in shown[0] and "Remainder" in shown[0]
-    assert "£2,400" in shown[1] and "Remainder" not in shown[1]
+    assert "£3,400" not in shown[0] and "Remainder" in shown[0]
+    assert "£3,400" in shown[1] and "Remainder" not in shown[1]
+
+
+# --- money in: which sources fund the payday transfers ------------------------
+#
+# "payday transfers to allow toggle on/off for money in sources, which then the
+# totals are taken away by the transfers with the remainder being whats in the
+# final transfer"
+
+
+def _money_in(page: str) -> str:
+    """The "Money in" form only."""
+    start = page.index('action="/payday/income"')
+    return page[start : page.index("</form>", start)]
+
+
+def _income_row(page: str, line_id: str) -> str:
+    rows = [
+        r
+        for r in re.findall(r"<tr>.*?</tr>", _money_in(page), flags=re.S)
+        if f'name="funds_{line_id}"' in r
+    ]
+    assert len(rows) == 1, f"expected one row for {line_id}, got {len(rows)}"
+    return rows[0]
+
+
+def _income(doc: Document, name: str) -> Line:
+    return next(line for line in doc.income if line.name == name)
+
+
+def test_money_in_lists_each_active_source_switched_on(client, stored):
+    page = client.get("/payday").text
+    section = _money_in(page)
+    for line in stored.income:
+        if line.active:
+            row = _income_row(page, line.id)
+            assert line.name in row and "checked" in row
+        else:
+            assert f"funds_{line.id}" not in section
+    # Salary 4,000 + Other 1,000, the inactive 500 left out.
+    assert "£5,000" in htmllib.unescape(section)
+
+
+def test_switching_a_source_off_and_on_again_is_remembered(client, stored):
+    salary, other = _income(stored, "Salary"), _income(stored, "Other")
+    # Unchecked: the box posts nothing, only its row's marker.
+    form = {f"income_{salary.id}": "1", f"income_{other.id}": "1", f"funds_{other.id}": "1"}
+    client.post("/payday/income", data=form)
+    assert not _income(reload(), "Salary").funds_payday
+    assert _income(reload(), "Other").funds_payday
+
+    page = client.get("/payday").text
+    assert "checked" not in _income_row(page, salary.id)
+    assert "£1,000" in htmllib.unescape(_money_in(page))
+    # 1,000 in, less 500 + 1,100 moved: overdrawn, so red.
+    assert "-£600" in _remainder_text(client, stored)
+    assert 'class="neg"' in _row_for(page, _remainder(stored).id)
+
+    form[f"funds_{salary.id}"] = "1"
+    client.post("/payday/income", data=form)
+    assert _income(reload(), "Salary").funds_payday
+    assert "£3,400" in _remainder_text(client, stored)
+
+
+def test_a_source_not_on_the_posted_form_keeps_its_switch(client, stored):
+    """A line added in another tab, or an inactive one, posts no marker."""
+    other = _income(stored, "Other")
+    cancelled = _income(stored, "Cancelled")
+    client.post("/payday/income", data={f"income_{other.id}": "1"})
+    after = reload()
+    assert not _income(after, "Other").funds_payday
+    assert _income(after, "Salary").funds_payday
+    assert _income(after, "Cancelled").funds_payday is cancelled.funds_payday
+
+
+def test_switching_money_in_off_leaves_the_monthly_spare_alone(client, stored):
+    before = calc.summary(reload()).spare
+    salary = _income(stored, "Salary")
+    client.post("/payday/income", data={f"income_{salary.id}": "1"})
+    assert calc.summary(reload()).spare == before
+
+
+def test_money_in_says_so_when_there_is_none(client):
+    store.save(Document(transfers=[Transfer(label="Lloyds")]))
+    page = client.get("/payday").text
+    assert "No money in" in _money_in(page)
 
 
 # --- limits on what a transfer can be called ----------------------------------

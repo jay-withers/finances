@@ -57,6 +57,20 @@ with its own identity, Key Vault and storage account. Shaped like
   have colours and the rest fold into one grey "Everything else". The list
   and the email name every part. A fifth colour needs the dataviz palette
   validator run on the new order.
+- **The payday remainder is not the plan's spare.** The last transfer
+  without an amount shows `calc.payday_remainder`: the active money-in
+  lines switched on for payday (`Line.funds_payday`, set on the payday
+  page) less every transfer with an amount. The outgoings don't come into
+  it, since they are paid from where the transfers send the money.
+  `summary().spare` (Monthly, Insights, the digest) counts every active
+  income line and the outgoings, and ignores the toggles. The toggle form
+  posts an `income_<id>` marker per row beside the checkbox, since an
+  unticked box posts nothing. The stored field is `Line.skips_payday`,
+  None for on (read `funds_payday`, write `set_funds_payday`), because
+  appkit's round trip lets an older release drop an empty value but not a
+  `true` or `false`: a rollback to a release from before it fails the
+  selfcheck only once a source is switched off, as for `group`. So a
+  stored `false` reads as None, and a line moved to money out loses it.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 

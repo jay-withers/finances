@@ -51,6 +51,39 @@
 </form>
 
 <h2>Payday transfers</h2>
+<form method="post" action="/payday/income">
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>Money in</th><th class="num">Amount</th><th>Payday</th></tr>
+      </thead>
+      <tbody>
+      {% for line in income %}
+        <tr>
+          <td{% if not line.funds_payday %} class="muted"{% endif %}>{{ line.name }}</td>
+          <td class="num{% if not line.funds_payday %} muted{% endif %}">{{ line.amount_pence | money }}</td>
+          <td class="shrink">
+            {# An unticked box posts nothing, so the marker says this row was
+               on the form and a missing box means off. #}
+            <input type="hidden" name="income_{{ line.id }}" value="1">
+            <input type="checkbox" name="funds_{{ line.id }}" value="1"
+                   aria-label="{{ line.name }} funds payday"{% if line.funds_payday %} checked{% endif %}>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3" class="muted">No money in. Add it on the In / Out page.</td></tr>
+      {% endfor %}
+      </tbody>
+      {% if income %}
+      <tfoot>
+        <tr><th>Switched on</th><th class="num">{{ payday_income | money }}</th><th></th></tr>
+      </tfoot>
+      {% endif %}
+    </table>
+    {% if income %}<button type="submit">Save money in</button>{% endif %}
+  </div>
+</form>
+
 <form method="post" action="/payday/transfers">
   <div class="card">
     <table>
@@ -75,13 +108,13 @@
                  drifted £28 apart. Change it by changing a pot. #}
               {{ amount | money }}
             {% elif transfer.id == remainder_id %}
-              {# The last step is whatever is left, which is the Spare figure:
-                 shown as the amount itself, and red when the plan spends
-                 more than comes in. #}
+              {# The last step is whatever is left: the money in switched on
+                 above less every transfer with an amount, shown as the
+                 amount itself, and red when the transfers move more. #}
               <span{% if remainder < 0 %} class="neg"{% endif %}>{{ remainder | money }}</span>
             {% elif amount is none %}
-              {# An earlier step with no amount: the spare belongs to the last
-                 one, so this one can't claim it too. #}
+              {# An earlier step with no amount: what is left belongs to the
+                 last one, so this one can't claim it too. #}
               <span class="muted">Remainder</span>
             {% else %}
               <input class="inline" type="number" step="0.01" inputmode="decimal"

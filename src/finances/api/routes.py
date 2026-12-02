@@ -532,10 +532,12 @@ def payday_form(request: Request) -> Any:
             "balances": calc.pot_balances(doc),
             "existing": doc.payday_run_for(month),
             "monthly_total": calc.pots_monthly_total(doc),
+            "income": [line for line in doc.income if line.active],
+            "payday_income": calc.payday_income(doc),
             "transfers": transfers,
-            "remainder": calc.summary(doc).spare,
-            # Only the last remainder step is what is left; showing the spare
-            # on each of two would claim it twice.
+            "remainder": calc.payday_remainder(doc),
+            # Only the last remainder step is what is left; showing it on
+            # each of two would claim it twice.
             "remainder_id": next(
                 (t.id for t, amount in reversed(transfers) if amount is None), None
             ),
@@ -618,6 +620,27 @@ async def payday_transfers_save(request: Request) -> Any:
             if raw is not None and not transfer.tracks_pots:
                 text = str(raw).strip()
                 transfer.amount_pence = _amount(text) if text else None
+        return doc
+
+    _apply(change)
+    return _back("/payday")
+
+
+@router.post("/payday/income", include_in_schema=False)
+async def payday_income_save(request: Request) -> Any:
+    """Switch each money-in line on or off for payday, in one write.
+
+    An unticked box posts nothing, so each row also posts an `income_<id>`
+    marker: a marked line is on exactly when its `funds_<id>` box came back.
+    A line with no marker (added in another tab, or inactive and so not
+    shown) keeps what is stored.
+    """
+    form = await request.form()
+
+    def change(doc: Document) -> Document:
+        for line in doc.income:
+            if f"income_{line.id}" in form:
+                line.set_funds_payday(f"funds_{line.id}" in form)
         return doc
 
     _apply(change)
@@ -964,8 +987,12 @@ def line_edit(
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
-        elif category is not None or old is not None:
-            line.set_group(group)
+        else:
+            # Money in only: on money out nothing shows or clears it, a stored
+            # one blocks a rollback, and the line would come back switched off.
+            line.set_funds_payday(True)
+            if category is not None or old is not None:
+                line.set_group(group)
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]

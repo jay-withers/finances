@@ -7,7 +7,9 @@ spreadsheet it was migrated from.
 It exists to make three recurring jobs quicker and harder to forget:
 
 - **Payday** — top up every savings pot in one click, then work through the
-  transfer checklist.
+  transfer checklist. Each source of money in is switched on or off for
+  payday (remembered month to month); the last step without an amount is
+  what is left: the money switched on less every transfer with an amount.
 - **Renewals** — see what is coming up for renewal without opening anything.
 - **Wealth** — record a valuation each quarter, and be told when the figures
   have gone stale.
