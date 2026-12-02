@@ -49,7 +49,7 @@ LINES = st.builds(
     category=st.none() | st.sampled_from(PURPOSES),
     debt=st.booleans(),
     group=st.none() | st.sampled_from(CATEGORIES),
-    skips_payday=st.none() | st.booleans(),
+    skips_payday=st.none() | st.just(True),
 )
 
 documents = st.builds(
@@ -240,6 +240,16 @@ def test_a_document_from_before_categories_reads_as_none():
     """A line saved before `group` existed loads with nothing chosen."""
     doc = Document.from_json('{"outgoings": [{"name": "Mortgage", "amount_pence": 1}]}')
     assert (doc.outgoings[0].group, doc.outgoings[0].spent_on) == (None, "housing")
+
+
+@pytest.mark.parametrize("stored", ["false", "null"])
+def test_a_source_switched_on_is_stored_as_nothing(stored: str):
+    """A stored `false` would be dropped by a release from before the switch,
+    so it reads, and is written back, as None."""
+    raw = f'{{"income": [{{"name": "Salary", "skips_payday": {stored}}}]}}'
+    line = Document.from_json(raw).income[0]
+    assert line.funds_payday and line.skips_payday is None
+    assert '"skips_payday": null' in Document.from_json(raw).to_json()
 
 
 def _before_the_payday_toggle(document: Document) -> str:

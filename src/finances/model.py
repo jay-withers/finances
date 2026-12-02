@@ -21,7 +21,7 @@ import secrets
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
@@ -164,8 +164,14 @@ class Line(BaseModel):
     # means nothing on money out. "On" is stored as None, not False, because
     # appkit's round trip lets a release from before this field drop an empty
     # value but not a False: a rollback stays safe until a source is switched
-    # off. Read `funds_payday`, write `set_funds_payday`.
-    skips_payday: bool | None = None
+    # off. Read `funds_payday`, write `set_funds_payday`. A stored `false`
+    # reads as None for the same reason, so it is never written back.
+    skips_payday: Literal[True] | None = None
+
+    @field_validator("skips_payday", mode="before")
+    @classmethod
+    def _on_is_none(cls, value: object) -> object:
+        return None if value is False else value
 
     @property
     def funds_payday(self) -> bool:
