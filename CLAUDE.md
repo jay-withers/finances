@@ -71,6 +71,13 @@ with its own identity, Key Vault and storage account. Shaped like
   `true` or `false`: a rollback to a release from before it fails the
   selfcheck only once a source is switched off, as for `group`. So a
   stored `false` reads as None, and a line moved to money out loses it.
+- **The payday page is one form**, so no button drops what was typed elsewhere on
+  it. Its first button is the one Enter presses, so it must stay the harmless
+  one (it saves settings and never records a payday).
+- **Input is checked in `api/forms.py`, not in the model**, so a stored document
+  with an odd value still loads.
+- **`calc`'s savings total includes archived pots that hold money**, so it agrees
+  with "By month" and Insights. New ones can't be archived until empty.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 
