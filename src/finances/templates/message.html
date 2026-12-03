@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{# Shown outside the gate too, where there is nowhere to go and no release to
+   show: see login.html. #}
+{% block nav %}{% if signed_in %}{{ super() }}{% endif %}{% endblock %}
+{% block version %}{% if signed_in %}{{ super() }}{% endif %}{% endblock %}
+{% block body %}
+<div class="card">
+  <p role="alert" style="margin-top:0">{{ message }}</p>
+  <a class="btn" href="{{ back }}">Back to {{ label }}</a>
+</div>
+{% endblock %}

@@ -13,6 +13,7 @@ from datetime import date
 import pytest
 
 from finances import calc, store
+from finances.api import routes
 from finances.model import (
     Document,
     Line,
@@ -238,7 +239,12 @@ def test_rerunning_payday_replaces_rather_than_doubles(client, stored):
 def test_rerunning_with_a_different_amount_corrects_it(client, stored):
     holidays = pot_named(stored, "Holidays")
     client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "450"})
-    client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "500"})
+    # As the page opened on the recorded payday sends it.
+    seen = routes._seen(_run(reload(), "2026-09"))
+    client.post(
+        "/payday/run",
+        data={"on": "2026-09-25", f"amount_{holidays.id}": "500", "seen": seen},
+    )
     assert calc.pot_balances(reload())[holidays.id] == 127_500 + 50_000
 
 
@@ -270,10 +276,11 @@ def test_payday_transfer_can_be_renamed(client, stored):
     assert updated.amount_pence == 110_000
 
 
-def test_a_blank_transfer_label_keeps_the_old_one(client, stored):
+def test_a_blank_transfer_label_is_refused(client, stored):
     fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
-    client.post("/payday/transfers", data={f"label_{fixed.id}": "   "})
-    assert next(t for t in reload().transfers if t.id == fixed.id).label == fixed.label
+    response = client.post("/payday/transfers", data={f"label_{fixed.id}": "   "})
+    assert response.status_code == 422
+    assert reload() == stored
 
 
 def test_the_payday_form_offers_each_transfer_label_for_editing(client, stored):
@@ -364,8 +371,15 @@ def test_deleting_a_payday_entry_detaches_it_from_the_run(client, stored):
     client.post(f"/pots/{holidays.id}/entry/{entry_id}/delete")
     assert _run(reload(), "2026-09").entry_ids == []
 
-    # And re-running still works.
-    client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "450"})
+    # And re-running still works, from a page showing what is left of it.
+    client.post(
+        "/payday/run",
+        data={
+            "on": "2026-09-25",
+            f"amount_{holidays.id}": "450",
+            "seen": routes._seen(_run(reload(), "2026-09")),
+        },
+    )
     assert calc.pot_balances(reload())[holidays.id] == 127_500 + 45_000
 
 
@@ -675,7 +689,9 @@ def test_a_page_from_before_categories_still_marks_a_debt_or_savings(client, sto
     assert saved().group == "debt"
     client.post(f"/monthly/{mortgage.id}/edit", data={**old_page, "purpose": "savings"})
     assert saved().group == "savings"
-    client.post("/monthly/add", data={"kind": "outgoing", "name": "Loan", "debt": "1"})
+    client.post(
+        "/monthly/add", data={"kind": "outgoing", "name": "Loan", "amount": "1", "debt": "1"}
+    )
     assert next(x for x in reload().outgoings if x.name == "Loan").group == "debt"
 
 
@@ -1253,12 +1269,10 @@ def test_recording_a_valuation_appends_rather_than_replaces(client, stored):
         # A digit too many, the day after the last reading: annualising a 10x
         # day overflowed a float.
         ("10000", 1_000_000),
-        # An account that's gone negative: the growth came out complex.
-        ("-50", -5_000),
     ],
 )
 def test_a_valuation_whose_growth_means_nothing_still_saves(client, current, pence):
-    """Both used to be a 500, so the reading couldn't be recorded at all."""
+    """It used to be a 500, so the reading couldn't be recorded at all."""
 
     def one_reading(document: Document) -> Document:
         account = WealthAccount(company="Fresh")
@@ -1307,7 +1321,7 @@ def test_a_fresh_valuation_clears_the_stale_warning(client):
     for account in reload().wealth_accounts:
         client.post(
             f"/wealth/{account.id}/snapshot",
-            data={"as_of": "2026-09-20", "current": "1000"},
+            data={"as_of": "2026-09-20", "current": "1000", "projection": "0"},
         )
     assert "out of date" not in client.get("/today").text
 
@@ -1537,19 +1551,22 @@ def test_a_conflicting_write_is_reported_as_409(client, stored, monkeypatch):
         raise store.ConflictError("the document changed while this change was being written")
 
     monkeypatch.setattr(store, "update", always_conflicts)
-    response = client.post("/monthly/add", data={"kind": "outgoing", "name": "Water", "amount": ""})
+    response = client.post(
+        "/monthly/add", data={"kind": "outgoing", "name": "Water", "amount": "1"}
+    )
     assert response.status_code == 409
     assert "changed" in response.json()["detail"]
 
 
-def test_a_blank_date_falls_back_to_today_rather_than_500ing(client, stored):
-    """`<input type="date">` submits an empty string when left blank."""
+def test_a_blank_date_is_refused_rather_than_500ing(client, stored):
+    """`<input type="date">` submits an empty string when left blank. It used
+    to be read as today, which is a guess."""
     car = pot_named(stored, "Car")
     response = client.post(
         f"/pots/{car.id}/entry", data={"amount": "10", "kind": "deposit", "on": ""}
     )
-    assert response.status_code == 200
-    assert reload().entries_for(car.id)[0].amount_pence == 1_000
+    assert response.status_code == 422
+    assert reload() == stored
 
 
 def test_every_write_redirects(client, stored):
@@ -1557,7 +1574,7 @@ def test_every_write_redirects(client, stored):
     car = pot_named(stored, "Car")
     response = client.post(
         f"/pots/{car.id}/entry",
-        data={"amount": "1", "kind": "deposit"},
+        data={"amount": "1", "kind": "deposit", "on": "2026-09-20"},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -1625,7 +1642,7 @@ def test_a_zero_entry_is_refused_and_nothing_written(client, stored, amount):
 
 def test_an_entry_for_a_pot_that_no_longer_exists_says_so(client, stored):
     """Was a silent no-op that redirected back as if it had saved."""
-    response = client.post("/pots/nopot000/entry", data={"amount": "10", "kind": "deposit"})
+    response = client.post("/pots/nopot000/entry", data={"amount": "10", "on": "2026-09-20"})
     assert response.status_code == 404
     assert response.json() == {"detail": "That pot no longer exists."}
     assert reload() == stored
@@ -1659,7 +1676,7 @@ def test_a_write_the_store_refuses_is_a_422_naming_no_amounts(client, stored, mo
         ),
     )
     car = pot_named(stored, "Car")
-    response = client.post(f"/pots/{car.id}/entry", data={"amount": "25", "kind": "deposit"})
+    response = client.post(f"/pots/{car.id}/entry", data={"amount": "25", "on": "2026-09-20"})
     assert response.status_code == 422
     assert response.json()["detail"].startswith(
         "Not saved: 1 problem(s): pot_entries (id abcd1234)"
@@ -1682,7 +1699,9 @@ def test_a_typo_in_any_money_box_is_refused_not_a_500(client, stored, path, data
 
 
 def test_a_valuation_for_an_account_that_no_longer_exists_says_so(client, stored):
-    response = client.post("/wealth/noacct00/snapshot", data={"current": "100"})
+    response = client.post(
+        "/wealth/noacct00/snapshot", data={"as_of": "2026-09-20", "current": "100"}
+    )
     assert response.status_code == 404
     assert response.json() == {"detail": "That account no longer exists."}
     assert reload() == stored
@@ -1782,8 +1801,8 @@ def test_no_release_is_shown_when_none_is_deployed(client, monkeypatch, tag):
 
 def _section(page: str) -> str:
     """The "Payday transfers" form only, so the pots table can't satisfy an assertion."""
-    start = page.index('action="/payday/transfers"')
-    return page[start : page.index("</form>", start)]
+    start = page.index('id="transfers"')
+    return page[start : page.index("<details", start)]
 
 
 def _rows(page: str) -> list[str]:
@@ -2049,8 +2068,8 @@ def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
 
 def _money_in(page: str) -> str:
     """The "Money in" form only."""
-    start = page.index('action="/payday/income"')
-    return page[start : page.index("</form>", start)]
+    start = page.index('id="money-in"')
+    return page[start : page.index('id="transfers"', start)]
 
 
 def _income_row(page: str, line_id: str) -> str:

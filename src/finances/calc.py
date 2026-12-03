@@ -22,6 +22,7 @@ from .model import (
     Category,
     Document,
     Line,
+    PaydayRun,
     Pot,
     PotEntry,
     Renewal,
@@ -64,10 +65,28 @@ def pot_balances(doc: Document) -> dict[str, int]:
     return balances
 
 
-def pots_total(doc: Document) -> int:
-    """The combined balance of every live pot."""
+def held_pots(doc: Document) -> list[Pot]:
+    """The pots that hold the savings: every live one, and any archived with
+    money in it. Only an empty pot can be archived now, but one archived before
+    that rule still holds its money."""
     balances = pot_balances(doc)
-    return sum(balances[p.id] for p in doc.pots if not p.archived)
+    return [p for p in doc.pots if not p.archived or balances[p.id]]
+
+
+def pots_total(doc: Document) -> int:
+    """The combined balance of every pot, archived ones too, so it is always
+    the newest closing of `pots_ledger_months` and the insights chart."""
+    return sum(pot_balances(doc).values())
+
+
+def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
+    """What a payday run put in each pot, by pot id. A pot it skipped, or whose
+    entry was deleted since, isn't there."""
+    amounts: dict[str, int] = {}
+    for entry in doc.pot_entries:
+        if entry.id in run.entry_ids:
+            amounts[entry.pot_id] = amounts.get(entry.pot_id, 0) + entry.amount_pence
+    return amounts
 
 
 def payday_pots(doc: Document) -> list[Pot]:
@@ -144,9 +163,8 @@ def pots_ledger_months(doc: Document) -> list[LedgerMonth]:
 
     Archived pots stay in: archiving is about what happens next, and taking
     their entries out would rewrite the totals of months they were live in.
-    So the newest closing is every pot's balance, which is `pots_total` plus
-    whatever an archived pot still holds (normally nothing). Entries for a pot
-    that no longer exists are left out, as `pot_balances` leaves them out.
+    So the newest closing is every pot's balance, `pots_total`. Entries for a
+    pot that no longer exists are left out, as `pot_balances` leaves them out.
     """
     known = {p.id for p in doc.pots}
     return ledger_months([e for e in doc.pot_entries if e.pot_id in known])
@@ -561,16 +579,28 @@ def due_renewals(doc: Document, today: date) -> list[Renewal]:
 # --- wealth -------------------------------------------------------------------
 
 
-def wealth_total(doc: Document) -> int:
-    """The household's current valuation: the newest snapshot of each account.
+def last_valued(history: list[WealthSnapshot]) -> WealthSnapshot | None:
+    """The newest valuation with a current figure. `history` is newest first
+    (`Document.snapshots_for`). One recorded for the projection alone, or
+    cleared before that was refused, doesn't make an account worth nothing."""
+    return next((s for s in history if s.current_pence is not None), None)
 
-    Accounts with no snapshot contribute nothing rather than breaking the sum —
+
+def last_projected(history: list[WealthSnapshot]) -> WealthSnapshot | None:
+    """`last_valued`, for the yearly projection."""
+    return next((s for s in history if s.yearly_projection_pence is not None), None)
+
+
+def wealth_total(doc: Document) -> int:
+    """The household's current valuation: the last known one of each account.
+
+    Accounts never valued contribute nothing rather than breaking the sum —
     the Army and State pensions have a projection but no current value, which
     is exactly the spreadsheet's own `C6 = SUM(C2:C5)` over two blank cells.
     """
     total = 0
     for account in doc.wealth_accounts:
-        snapshot = doc.latest_snapshot(account.id)
+        snapshot = last_valued(doc.snapshots_for(account.id))
         if snapshot and snapshot.current_pence is not None:
             total += snapshot.current_pence
     return total
@@ -584,7 +614,7 @@ def projection_total(doc: Document) -> int:
     """
     total = 0
     for account in doc.wealth_accounts:
-        snapshot = doc.latest_snapshot(account.id)
+        snapshot = last_projected(doc.snapshots_for(account.id))
         if snapshot and snapshot.yearly_projection_pence is not None:
             total += snapshot.yearly_projection_pence
     return total
@@ -604,10 +634,12 @@ def valued_readings(snapshots: list[WealthSnapshot]) -> list[tuple[date, int]]:
     """(as_of, current_pence) for the snapshots that have a current figure, oldest first.
 
     `snapshots_for` includes rows recorded for the projection alone, with no
-    current figure; anything plotting or comparing valuations skips those.
+    current figure; anything plotting or comparing valuations skips those. It is
+    newest first, so it is turned round before the sort: two on one day then
+    stay in the order they were recorded, the correction last.
     """
     return sorted(
-        ((s.as_of, s.current_pence) for s in snapshots if s.current_pence is not None),
+        ((s.as_of, s.current_pence) for s in snapshots[::-1] if s.current_pence is not None),
         key=lambda pair: pair[0],
     )
 
@@ -728,7 +760,8 @@ def retirement_estimate_total(doc: Document, today: date) -> int:
     """
     total = 0
     for account in doc.wealth_accounts:
-        estimate = projected_retirement_value(account, doc.latest_snapshot(account.id), today)
+        valued = last_valued(doc.snapshots_for(account.id))
+        estimate = projected_retirement_value(account, valued, today)
         if estimate is not None:
             total += estimate
     return total

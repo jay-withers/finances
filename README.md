@@ -10,9 +10,15 @@ It exists to make three recurring jobs quicker and harder to forget:
   transfer checklist. Each source of money in is switched on or off for
   payday (remembered month to month); the last step without an amount is
   what is left: the money switched on less every transfer with an amount.
+  Reopening a month already recorded shows what was recorded, so one pot can be
+  corrected without touching the rest.
 - **Renewals** — see what is coming up for renewal without opening anything.
 - **Wealth** — record a valuation each quarter, and be told when the figures
   have gone stale.
+
+A form that is half-filled or holds an unlikely value is refused, with the reason
+beside it and what was typed kept. Deletes take a second tap, and a pot has to be
+empty before it can be archived.
 
 The home screen is a tile for each area, each saying whether it needs
 opening. **Today** lists what needs attention right now. **Insights** opens

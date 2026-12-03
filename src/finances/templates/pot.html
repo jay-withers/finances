@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_ledger.html" import ledger_month %}
 {% from "_purpose.html" import purpose_field %}
-{% block title %}{{ pot.name }} &middot; finances{% endblock %}
+{% from "_form.html" import problem %}
+{% block title %}{{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
 {% block subtitle %}<a href="/pots">&larr; pots</a>{% endblock %}
 {% block body %}
 
@@ -19,34 +20,39 @@
 </div>
 
 {# Opens in edit mode, as a line on In / Out does. #}
+{% set form = form_at(request, '/pots/' ~ pot.id ~ '/edit') %}
 <form method="post" action="/pots/{{ pot.id }}/edit" class="card">
+  {{ problem(form.error) }}
   <div class="field">
     <label for="name">Name</label>
-    <input type="text" id="name" name="name" value="{{ pot.name }}" required>
+    <input type="text" id="name" name="name" value="{{ form.value('name', pot.name) }}" required>
   </div>
   <div class="field">
     <label for="monthly">Monthly amount</label>
     <input type="number" id="monthly" name="monthly" step="0.01" inputmode="decimal"
-           value="{{ pot.monthly_pence | pounds }}">
+           value="{{ form.value('monthly', pot.monthly_pence | pounds) }}">
   </div>
   <div class="field">
     <label><input type="checkbox" name="counts" value="1" style="width:auto"
-           {{ 'checked' if pot.counts_toward_payday }}> Top up on payday</label>
+           {{ 'checked' if form.ticked('counts', pot.counts_toward_payday) }}> Top up on payday</label>
   </div>
   <div class="field">
     <label><input type="checkbox" name="archived" value="1" style="width:auto"
-           {{ 'checked' if pot.archived }}> Archived</label>
+           {{ 'checked' if form.ticked('archived', pot.archived) }}> Archived</label>
   </div>
-  {{ purpose_field(pot.purpose) }}
+  {{ purpose_field(form.value('purpose', pot.purpose)) }}
   <button type="submit">Save</button>
 </form>
 
 <h2>Record</h2>
+{% set form = form_at(request, '/pots/' ~ pot.id ~ '/entry') %}
 <form method="post" action="/pots/{{ pot.id }}/entry" class="card">
+  {{ problem(form.error) }}
   <div class="row">
     <div class="field">
       <label for="amount">Amount</label>
-      <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal" required>
+      <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
+             value="{{ form.value('amount') }}" required>
     </div>
     <div class="field">
       <label for="kind">Direction</label>
@@ -54,18 +60,18 @@
          so typing "-100" into a spend does not cancel out into a deposit. #}
       <select id="kind" name="kind">
         <option value="spend">Spent from the pot</option>
-        <option value="deposit">Added to the pot</option>
+        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added to the pot</option>
       </select>
     </div>
   </div>
   <div class="row">
     <div class="field">
       <label for="on">Date</label>
-      <input type="date" id="on" name="on" value="{{ today.isoformat() }}">
+      <input type="date" id="on" name="on" value="{{ form.value('on', today.isoformat()) }}" required>
     </div>
     <div class="field">
       <label for="note">What for</label>
-      <input type="text" id="note" name="note" placeholder="optional">
+      <input type="text" id="note" name="note" value="{{ form.value('note') }}" placeholder="optional">
     </div>
   </div>
   <button type="submit">Record</button>

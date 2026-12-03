@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form.html" import problem %}
 {% block subtitle %}{{ doc.renewals | length }} tracked{% endblock %}
 {% block body %}
 
@@ -37,30 +38,33 @@
   </tbody>
 </table>
 
-<details>
+{% set form = form_at(request, '/renewals/add') %}
+<details{% if form.error %} open{% endif %}>
   <summary>Add a renewal</summary>
   <form method="post" action="/renewals/add" class="card">
+    {{ problem(form.error) }}
     <div class="row">
       <div class="field">
         <label for="kind">What</label>
-        <input type="text" id="kind" name="kind" required>
+        <input type="text" id="kind" name="kind" value="{{ form.value('kind') }}" required>
       </div>
       <div class="field">
         <label for="company">Company</label>
-        <input type="text" id="company" name="company">
+        <input type="text" id="company" name="company" value="{{ form.value('company') }}">
       </div>
     </div>
     <div class="field">
       <label for="expires_on">Expires</label>
-      <input type="date" id="expires_on" name="expires_on">
+      <input type="date" id="expires_on" name="expires_on" value="{{ form.value('expires_on') }}">
     </div>
     <div class="field">
-      <label><input type="checkbox" name="rolling" value="1" style="width:auto">
+      <label><input type="checkbox" name="rolling" value="1" style="width:auto"
+             {{ 'checked' if form.ticked('rolling') }}>
         Rolling — no end date, never chase it</label>
     </div>
     <div class="field">
       <label for="comment">Note</label>
-      <input type="text" id="comment" name="comment">
+      <input type="text" id="comment" name="comment" value="{{ form.value('comment') }}">
     </div>
     <button type="submit">Add</button>
   </form>

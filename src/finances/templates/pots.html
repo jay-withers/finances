@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_ledger.html" import ledger_month %}
 {% from "_purpose.html" import purpose_field %}
-{% block subtitle %}{{ pots_total | money }} across {{ doc.pots | length }}{% endblock %}
+{% from "_form.html" import problem %}
+{% block subtitle %}{{ pots_total | money }} across {{ held_pots | length }}{% endblock %}
 {% block body %}
 
 <table>
@@ -9,12 +10,15 @@
     <tr><th>Pot</th><th class="num">Monthly</th><th class="num">Balance</th></tr>
   </thead>
   <tbody>
-  {% for pot in active_pots %}
+  {# An archived pot with money in it is listed too, so the rows add up to the
+     total. #}
+  {% for pot in held_pots %}
     <tr>
-      <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name }}</a>
+      <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name or 'Unnamed pot' }}</a>
+        {% if pot.archived %}<span class="muted">&middot; archived</span>{% endif %}
         {% if pot.purpose != 'savings' %}<span class="muted">&middot; {{ pot.purpose }}</span>{% endif %}</td>
       <td class="num muted">
-        {% if pot.counts_toward_payday %}{{ pot.monthly_pence | money }}{% else %}&mdash;{% endif %}
+        {% if pot.counts_toward_payday and not pot.archived %}{{ pot.monthly_pence | money }}{% else %}&mdash;{% endif %}
       </td>
       <td class="num {{ 'neg' if balances[pot.id] < 0 }}">{{ balances[pot.id] | money }}</td>
     </tr>
@@ -27,14 +31,13 @@
   </tfoot>
 </table>
 
-{% set archived = doc.pots | selectattr('archived') | list %}
-{% if archived %}
+{% if empty_pots %}
   <details>
-    <summary>{{ archived | length }} archived</summary>
+    <summary>{{ empty_pots | length }} archived</summary>
     <table><tbody>
-    {% for pot in archived %}
+    {% for pot in empty_pots %}
       <tr class="dim">
-        <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name }}</a></td>
+        <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name or 'Unnamed pot' }}</a></td>
         <td class="num">{{ balances[pot.id] | money }}</td>
       </tr>
     {% endfor %}
@@ -42,21 +45,24 @@
   </details>
 {% endif %}
 
-<details>
+{% set form = form_at(request, '/pots/add') %}
+<details{% if form.error %} open{% endif %}>
   <summary>Add a pot</summary>
   <form method="post" action="/pots/add" class="card">
+    {{ problem(form.error) }}
     <div class="field">
       <label for="name">Name</label>
-      <input type="text" id="name" name="name" required>
+      <input type="text" id="name" name="name" value="{{ form.value('name') }}" required>
     </div>
     <div class="field">
       <label for="monthly">Monthly amount</label>
       {# Blank or zero means the pot is not topped up on payday — that is how
          the general savings pot works. #}
       <input type="number" id="monthly" name="monthly" step="0.01" inputmode="decimal"
+             value="{{ form.value('monthly') }}"
              placeholder="0 for a pot that is not topped up monthly">
     </div>
-    {{ purpose_field('savings') }}
+    {{ purpose_field(form.value('purpose', 'savings')) }}
     <button type="submit">Add</button>
   </form>
 </details>

@@ -126,6 +126,15 @@
   .month-totals .closing { color: var(--text); font-weight: 600; }
   .month-totals .neg, .month-totals .closing.neg { color: var(--bad); }
   .inline-form { display: inline; }
+  /* Why a form was refused. Focused so the page opens on it, so no outline. */
+  .problem { border-left: 3px solid var(--bad); padding: 6px 12px; margin: 0 0 12px; outline: 0; }
+  .problem.saved { border-left-color: var(--dim); }
+  /* Off the page but still pressed by Enter (see payday.html). */
+  button.first { position: absolute; left: -9999px; }
+  /* A delete's two steps: clear of the Save above it, small in a table row. */
+  details.delete { margin-top: 28px; }
+  td details.delete { margin: 0; text-align: right; }
+  td details.delete summary { font-size: 12px; padding: 4px 0; }
 </style>
 </head>
 <body>

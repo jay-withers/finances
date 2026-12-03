@@ -1,48 +1,45 @@
 {% extends "base.html" %}
+{% from "_form.html" import problem, delete_step %}
 {% block title %}{{ renewal.kind or 'Unnamed renewal' }} &middot; finances{% endblock %}
 {% block subtitle %}<a href="/renewals">&larr; renewals</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a renewal is to change it. #}
+{% set form = form_at(request, '/renewals/' ~ renewal.id) %}
 <form method="post" action="/renewals/{{ renewal.id }}" class="card">
+  {{ problem(form.error) }}
   <div class="row">
     <div class="field">
       <label for="kind">What</label>
-      <input type="text" id="kind" name="kind" value="{{ renewal.kind }}" required>
+      <input type="text" id="kind" name="kind" value="{{ form.value('kind', renewal.kind) }}" required>
     </div>
     <div class="field">
       <label for="company">Company</label>
-      <input type="text" id="company" name="company" value="{{ renewal.company }}">
+      <input type="text" id="company" name="company" value="{{ form.value('company', renewal.company) }}">
     </div>
   </div>
   <div class="row">
     <div class="field">
       <label for="expires_on">Expires</label>
       <input type="date" id="expires_on" name="expires_on"
-             value="{{ renewal.expires_on.isoformat() if renewal.expires_on else '' }}">
+             value="{{ form.value('expires_on', renewal.expires_on.isoformat() if renewal.expires_on else '') }}">
     </div>
     <div class="field">
       <label for="notice_days">Warn me this many days ahead</label>
       <input type="number" id="notice_days" name="notice_days" min="0"
-             value="{{ '' if renewal.notice_days is none else renewal.notice_days }}" placeholder="default">
+             value="{{ form.value('notice_days', '' if renewal.notice_days is none else renewal.notice_days) }}" placeholder="default">
     </div>
   </div>
   <div class="field">
     <label><input type="checkbox" name="rolling" value="1" style="width:auto"
-           {{ 'checked' if renewal.rolling }}> Rolling — no end date, never chase it</label>
+           {{ 'checked' if form.ticked('rolling', renewal.rolling) }}> Rolling — no end date, never chase it</label>
   </div>
   <div class="field">
     <label for="comment">Note</label>
-    <input type="text" id="comment" name="comment" value="{{ renewal.comment }}">
+    <input type="text" id="comment" name="comment" value="{{ form.value('comment', renewal.comment) }}">
   </div>
   <button type="submit">Save</button>
 </form>
 
-{# Behind a toggle, so a slip aimed at Save can't delete the renewal. #}
-<details>
-  <summary>Delete this renewal</summary>
-  <form method="post" action="/renewals/{{ renewal.id }}/delete" class="inline-form">
-    <button class="tiny" type="submit">Yes, delete {{ renewal.kind or 'Unnamed renewal' }}</button>
-  </form>
-</details>
+{{ delete_step(renewal.kind or 'Unnamed renewal', action='/renewals/' ~ renewal.id ~ '/delete', summary='Delete this renewal') }}
 {% endblock %}

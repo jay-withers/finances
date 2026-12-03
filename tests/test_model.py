@@ -35,7 +35,7 @@ TEXT = st.text(max_size=30)
 PENCE = st.integers(min_value=-(10**12), max_value=10**12)
 DAY = st.dates(min_value=date(1990, 1, 1), max_value=date(2100, 12, 31))
 # Finite only: a NaN rate is saved as null, the same "no override" an
-# unparseable form value gets (see routes._parse_rate).
+# unparseable form value gets (see forms.rate).
 RATE = st.none() | st.floats(allow_nan=False, allow_infinity=False)
 IDS = st.text(alphabet="0123456789abcdef", min_size=8, max_size=8)
 

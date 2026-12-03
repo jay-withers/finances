@@ -97,11 +97,29 @@ def test_a_renewal_opens_in_edit_mode_from_its_name(signed_in: Page) -> None:
 def test_a_recorded_payday_shows_as_already_run(signed_in: Page) -> None:
     page = signed_in
     page.goto("/payday")
-    page.click('form[action="/payday/run"] [type="submit"]')
+    page.get_by_role("button", name="Record payday").click()
     page.wait_for_url("**/pots*")
 
     page.goto("/payday")
     expect(page.get_by_text("Payday already run for")).to_be_visible()
+
+
+def test_a_bad_amount_in_a_closed_section_never_stops_a_button(
+    signed_in: Page, console_errors: list[str]
+) -> None:
+    """A browser blocks a form over a box it can't show the fault in, so the
+    button did nothing at all."""
+    page = signed_in
+    page.goto("/payday")
+    section = page.get_by_text("Add a transfer", exact=True)
+    section.click()
+    page.locator('input[name="amount"]').press_sequentially("1.234e")
+    section.click()
+    with page.expect_console_message(lambda message: "422" in message.text):
+        page.get_by_role("button", name="Save transfers").click()
+    expect(page.get_by_role("alert")).to_be_visible()
+    expect(page.locator('input[name="amount"]')).to_have_value("1.234e")
+    console_errors.clear()
 
 
 def test_a_new_pot_is_listed_after_a_reload(signed_in: Page) -> None:

@@ -408,9 +408,10 @@ class Document(BaseModel):
         return next((a for a in self.wealth_accounts if a.id == account_id), None)
 
     def snapshots_for(self, account_id: str) -> list[WealthSnapshot]:
-        """An account's valuations, newest first."""
+        """An account's valuations, newest first. Of two on one day, the one
+        recorded last, which is how a mistyped one is corrected."""
         snapshots = [s for s in self.wealth_snapshots if s.account_id == account_id]
-        return sorted(snapshots, key=lambda s: (s.as_of, s.id), reverse=True)
+        return sorted(snapshots[::-1], key=lambda s: s.as_of, reverse=True)
 
     def latest_snapshot(self, account_id: str) -> WealthSnapshot | None:
         return next(iter(self.snapshots_for(account_id)), None)
