@@ -56,7 +56,7 @@
 
   .parts a.part { color: inherit; }
   .parts a.part:hover, .parts a.part:focus { color: var(--text); text-decoration: underline; }
-  .verdict { white-space: nowrap; font-size: 13px; }
+  .verdict { font-size: 13px; }
   .verdict.warn { color: var(--warn); }
   .verdict.bad { color: var(--bad); }
   .verdict.good { color: var(--accent); }
@@ -150,7 +150,7 @@
   <tbody>
   {% for h in health %}
     <tr>
-      <td class="tap"><a href="/pots/{{ h.pot.id }}">{{ h.pot.name }}</a></td>
+      <td class="tap"><a href="/pots/{{ h.pot.id }}">{{ h.pot.name or 'Unnamed pot' }}</a></td>
       <td class="num {{ 'neg' if h.average_net < 0 }}">{{ h.average_net | money }}</td>
       <td class="num {{ 'neg' if h.balance < 0 }}">{{ h.balance | money }}</td>
       <td>

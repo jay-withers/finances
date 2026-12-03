@@ -90,10 +90,12 @@ def test_every_box_has_a_name_and_every_tap_target_is_big_enough(
     )
     assert unnamed == []
 
-    # What a finger can hit: the height over which the middle of a list's link,
-    # or of a checkbox, is what a tap would press.
+    # What a finger can hit: the height over which the middle of a link, a
+    # toggle, a button or a checkbox is what a tap would press.
     small = page.evaluate(
-        """() => [...document.querySelectorAll("td a, input[type=checkbox]")].map((target) => {
+        """() => [...document.querySelectorAll(
+          "td a, .back, summary, button:not(.first), input[type=checkbox]"
+        )].map((target) => {
           target.scrollIntoView({ block: "center" });
           const box = target.getBoundingClientRect();
           const x = box.left + Math.min(box.width / 2, 10), y = box.top + box.height / 2;
@@ -126,6 +128,24 @@ def test_the_payday_total_follows_what_is_typed(signed_in: Page) -> None:
     expect(total).to_have_text("£2,000")
     page.get_by_label("Christmas", exact=True).fill("-5")
     expect(total).to_have_text("—")
+
+
+def test_the_payday_transfers_follow_the_boxes(signed_in: Page) -> None:
+    """The money in is added up live. What is left is calc.py's to say, so it
+    is a dash until saved rather than a figure the boxes have moved on from."""
+    page = signed_in
+    page.goto("/payday")
+    money_in, left = page.locator("#money-in-total"), page.locator("#remainder")
+    was_in, was_left = money_in.inner_text(), left.inner_text()
+    salary = page.get_by_role("checkbox", name="Second salary funds payday")
+    salary.uncheck()
+    expect(money_in).to_have_text("£3,200")
+    expect(left).to_have_text("—")
+    salary.check()
+    expect(money_in).to_have_text(was_in)
+    expect(left).to_have_text(was_left)
+    page.get_by_label("Bills account amount").fill("1")
+    expect(left).to_have_text("—")
 
 
 def test_a_pot_opens_from_the_pots_list(signed_in: Page) -> None:

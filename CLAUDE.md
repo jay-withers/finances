@@ -74,6 +74,10 @@ with its own identity, Key Vault and storage account. Shaped like
 - **The payday page is one form**, so no button drops what was typed elsewhere on
   it. Its first button is the one Enter presses, so it must stay the harmless
   one (it saves settings and never records a payday).
+- **The payday page's script only displays totals**, added up from the boxes in
+  whole pence. The server's sum is the one that counts. What is left
+  (`calc.payday_remainder`) is never repeated in the script: it shows "—" from
+  when a box it depends on changes until the page is saved.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

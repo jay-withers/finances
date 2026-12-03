@@ -31,10 +31,11 @@
   }
   a { color: var(--accent); }
   header { padding: 20px 0 10px; display: flex; align-items: baseline; gap: 12px; }
-  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  /* The name and version stay on one line; a long subtitle wraps beside them. */
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; white-space: nowrap; }
   h2 { font-size: 15px; margin: 22px 0 8px; color: var(--dim);
        text-transform: uppercase; letter-spacing: .08em; font-weight: 500; }
-  .sub { color: var(--dim); font-size: 14px; }
+  .sub { color: var(--dim); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
   /* The release tag beside the name: there to check, not to read. */
   h1 .version { color: var(--dim); font-size: 12px; font-weight: normal; margin-left: 6px; }
   .card {
@@ -46,7 +47,7 @@
   .back {
     display: inline-flex; align-items: center; gap: 8px;
     color: var(--dim); text-decoration: none; font-size: 14px; font-weight: 600;
-    margin-bottom: 16px; padding: 6px 14px 6px 8px;
+    margin-bottom: 16px; padding: 6px 14px 6px 8px; min-height: 44px;
     border-radius: 999px; border: 1px solid var(--line); background: var(--card);
     transition: color .15s ease, border-color .15s ease, transform .1s ease;
   }
@@ -75,7 +76,7 @@
   .figure { background: var(--card); border: 1px solid var(--line);
             border-radius: var(--radius); padding: 12px 14px; }
   .figure .label { color: var(--dim); font-size: 12px; text-transform: uppercase;
-                   letter-spacing: .08em; }
+                   letter-spacing: .08em; overflow-wrap: anywhere; }
   .figure .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums;
                    letter-spacing: -0.02em; }
   .figure .value.tight { color: var(--warn); }
@@ -86,6 +87,9 @@
   th { color: var(--dim); font-weight: 500; font-size: 12px; text-transform: uppercase;
        letter-spacing: .05em; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* An amount never breaks, not even after its minus. Words under it may. */
+  td.num { white-space: nowrap; }
+  td.num .muted { white-space: normal; }
   td.shrink { width: 1%; white-space: nowrap; }
   tr.dim td { color: var(--dim); }
   /* A category heading in In / Out's money out, spaced from the group above. */
@@ -95,8 +99,11 @@
      row: a browser that can't position a row would let one link cover the page. */
   td.tap { position: relative; height: 44px; }
   td.tap a { text-decoration: none; }
+  /* A name too long for its column breaks, but an ordinary word never does. */
+  td.name, td.tap:not(.shrink) { overflow-wrap: anywhere; min-width: 100px; }
   td.tap label { display: inline; margin: 0; font-size: inherit; color: inherit; }
   td.tap a::after, td.tap label::after { content: ""; position: absolute; inset: 0; }
+  td.tap input { position: relative; z-index: 1; }
 
   /* 16px minimum on inputs: anything smaller makes iOS Safari zoom the page on
      focus, and it never zooms back out. */
@@ -112,7 +119,7 @@
   label.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; }
   .field { margin-bottom: 10px; }
   button, .btn {
-    display: inline-block; width: auto; padding: 10px 18px; font-size: 14px; font-weight: 600;
+    display: inline-block; width: auto; padding: 13px 18px; font-size: 14px; font-weight: 600;
     border: 0; border-radius: 8px; background: var(--accent); color: #06130c;
     text-align: center; text-decoration: none; cursor: pointer; margin-top: 8px;
   }
@@ -120,7 +127,8 @@
     background: transparent; color: var(--text); border: 1px solid var(--line);
   }
   button.tiny {
-    width: auto; margin: 0; padding: 5px 9px; font-size: 12px; font-weight: 500;
+    width: max-content; max-width: 100%; min-height: 44px; margin: 8px 0 0; padding: 5px 9px;
+    font-size: 12px; font-weight: 500; white-space: normal; overflow-wrap: anywhere;
     background: transparent; color: var(--dim); border: 1px solid var(--line);
   }
   button:disabled {
@@ -130,7 +138,7 @@
   .row > * { flex: 1; }
   .row > .shrink { flex: 0 0 auto; }
   details { margin-bottom: 12px; }
-  summary { cursor: pointer; color: var(--dim); font-size: 14px; padding: 6px 0; }
+  summary { cursor: pointer; color: var(--dim); font-size: 14px; padding: 12px 0; }
   .muted { color: var(--dim); font-size: 14px; }
   /* A ledger month: the name on the left, its totals wrapping on the right. */
   details.month { margin-bottom: 4px; border-bottom: 1px solid var(--line); }
@@ -154,8 +162,11 @@
   button.first { position: absolute; left: -9999px; }
   /* A delete's two steps: clear of the Save above it, small in a table row. */
   details.delete { margin-top: 28px; }
-  td details.delete { margin: 0; text-align: right; }
-  td details.delete summary { font-size: 12px; padding: 4px 0; }
+  /* The cell's own padding is part of the toggle's 44px, so the row stays short. */
+  td details.delete { margin: -9px 0; text-align: right; }
+  td details.delete[open] { margin-bottom: 0; }
+  td details.delete button { max-width: 130px; }
+  td details.delete summary { font-size: 12px; padding: 13px 0; }
 </style>
 </head>
 <body>

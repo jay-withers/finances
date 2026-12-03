@@ -596,7 +596,16 @@ def payday_form(request: Request, on: str = "") -> Any:
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
         rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
 
-    transfers = [(t, calc.transfer_amount(doc, t.id)) for t in doc.transfers]
+    # The money in and what is left, as the boxes say: what saving them would
+    # make of a copy. Nothing is said to be left while they can't be saved.
+    planned = doc.model_copy(deep=True)
+    remainder: int | None
+    try:
+        _save_settings(planned, post)
+        remainder = calc.payday_remainder(planned)
+    except InvalidInput:
+        remainder = None
+    transfers = [(t, calc.transfer_amount(planned, t.id)) for t in doc.transfers]
     return templates.TemplateResponse(
         request,
         "payday.html",
@@ -613,15 +622,11 @@ def payday_form(request: Request, on: str = "") -> Any:
             "moving": None if existing else run,
             "seen": _seen(run),
             "top_up_total": _top_up_total(rows),
-            "income": [
-                (line, line.funds_payday if (new := post.switched(line.id)) is None else new)
-                for line in doc.income
-                if line.active
-            ],
-            "payday_income": calc.payday_income(doc),
+            "income": [(line, line.funds_payday) for line in planned.income if line.active],
+            "payday_income": calc.payday_income(planned),
             "transfers": transfers,
             "new_transfer": new_id(),
-            "remainder": calc.payday_remainder(doc),
+            "remainder": remainder,
             # Only the last remainder step is what is left; showing it on
             # each of two would claim it twice.
             "remainder_id": next(

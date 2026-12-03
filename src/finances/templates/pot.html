@@ -9,7 +9,7 @@
 
 <div class="figures">
   <div class="figure">
-    <div class="label">{{ pot.name }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
+    <div class="label">{{ pot.name or 'Unnamed pot' }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
     <div class="value {{ 'over' if balance < 0 }}">{{ balance | money }}</div>
   </div>
   <div class="figure">
@@ -60,8 +60,8 @@
       {# The handler takes the absolute value and applies the sign from this,
          so typing "-100" into a spend does not cancel out into a deposit. #}
       <select id="kind" name="kind">
-        <option value="spend">Spent from the pot</option>
-        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added to the pot</option>
+        <option value="spend">Spent</option>
+        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added</option>
       </select>
     </div>
   </div>
