@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
 {% from "_form.html" import problem, delete_step %}
-{% block title %}{{ line.name }} &middot; finances{% endblock %}
-{% block subtitle %}<a href="/monthly">&larr; in / out</a>{% endblock %}
+{% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
+{% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
+{% block back %}<a class="back" href="/monthly"><span class="arrow">&larr;</span> In / Out</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a line is to change it. #}
@@ -30,7 +31,7 @@
     </div>
   </div>
   <div class="field">
-    <label><input type="checkbox" name="active" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="active" value="1"
            {{ 'checked' if form.ticked('active', line.active) }}> Active (counts toward the totals)</label>
   </div>
   {# Money out only: a money-in line ignores it. #}

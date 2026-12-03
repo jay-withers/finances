@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {# Shown outside the gate too, where there is nowhere to go and no release to
-   show: see login.html. #}
-{% block nav %}{% if signed_in %}{{ super() }}{% endif %}{% endblock %}
+   show: see login.html. Nor a second link Home above a button that goes there. #}
+{% block back %}{% if signed_in and back != "/" %}{{ super() }}{% endif %}{% endblock %}
 {% block version %}{% if signed_in %}{{ super() }}{% endif %}{% endblock %}
 {% block body %}
 <div class="card">

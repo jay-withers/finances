@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
-{% block subtitle %}{{ today.strftime('%B %Y') }}{% endblock %}
+{% block title %}Payday &middot; finances{% endblock %}
+{% block subtitle %}Payday &middot; {{ today.strftime('%B %Y') }}{% endblock %}
 {% block body %}
 
 {% set start = 'The boxes start from what was recorded.' if recorded else 'Nothing is recorded for it now, so the boxes start from the usual amounts.' %}
@@ -54,23 +55,26 @@
       <tbody>
       {% for row in rows %}
         <tr>
-          <td>{{ row.pot.name or 'Unnamed pot' }}
+          <td class="tap"><label for="amount_{{ row.pot.id }}">{{ row.pot.name or 'Unnamed pot' }}</label>
             {% if row.recorded %}<br><span class="muted">recorded {{ row.recorded }}</span>{% endif %}</td>
           <td class="num muted">{{ row.balance | money }}</td>
           <td class="num">
             {# Pre-filled with what was recorded, else the usual amount. Editable
                for an unusual month, and clearable to skip a pot entirely. #}
             <input class="inline" type="number" step="0.01" inputmode="decimal"
-                   name="amount_{{ row.pot.id }}" value="{{ row.value }}">
+                   id="amount_{{ row.pot.id }}" name="amount_{{ row.pot.id }}" value="{{ row.value }}">
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="3" class="muted">No pots to top up. Add one on the Savings page.</td></tr>
+        <tr><td colspan="3" class="muted">No pots to top up. Add one in <a href="/pots">Savings</a>.</td></tr>
       {% endfor %}
       </tbody>
-      {% if rows and top_up_total is not none %}
+      {% if rows %}
       <tfoot>
-        <tr><th>Total</th><th></th><th class="num">{{ top_up_total | money }}</th></tr>
+        <tr><th>Total</th><th></th><th class="num">
+          {#- The script below keeps it up as they change. No total while a box
+              holds something that can't be recorded. -#}
+          <output id="top-up-total">{{ '—' if top_up_total is none else top_up_total | money }}</output></th></tr>
       </tfoot>
       {% endif %}
     </table>
@@ -93,23 +97,24 @@
       <tbody>
       {% for line, on in income %}
         <tr>
-          <td{% if not on %} class="muted"{% endif %}>{{ line.name }}</td>
+          <td class="tap{% if not on %} muted{% endif %}"><label for="funds_{{ line.id }}">{{ line.name or 'Unnamed line' }}</label></td>
           <td class="num{% if not on %} muted{% endif %}">{{ line.amount_pence | money }}</td>
-          <td class="shrink">
+          <td class="shrink tap">
             {# An unticked box posts nothing, so the marker says this row was
                on the form and a missing box means off. #}
             <input type="hidden" name="income_{{ line.id }}" value="1">
-            <input type="checkbox" name="funds_{{ line.id }}" value="1"
-                   aria-label="{{ line.name }} funds payday"{% if on %} checked{% endif %}>
+            <label><input type="checkbox" id="funds_{{ line.id }}" name="funds_{{ line.id }}" value="1"
+                          data-pence="{{ line.amount_pence }}"
+                          aria-label="{{ line.name or 'Unnamed line' }} funds payday"{% if on %} checked{% endif %}></label>
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="3" class="muted">No money in. Add it on the In / Out page.</td></tr>
+        <tr><td colspan="3" class="muted">No money in. Add it in <a href="/monthly">In / Out</a>.</td></tr>
       {% endfor %}
       </tbody>
       {% if income %}
       <tfoot>
-        <tr><th>Switched on</th><th class="num">{{ payday_income | money }}</th><th></th></tr>
+        <tr><th>Switched on</th><th class="num"><output id="money-in-total">{{ payday_income | money }}</output></th><th></th></tr>
       </tfoot>
       {% endif %}
     </table>
@@ -127,10 +132,10 @@
                refused, a blank note clears it. The limits match the
                route's TRANSFER_LABEL_MAX and TRANSFER_NOTE_MAX. #}
             <input class="inline" type="text" name="label_{{ transfer.id }}"
-                   value="{{ boxes['label_' ~ transfer.id] }}" aria-label="Transfer name"
+                   value="{{ boxes['label_' ~ transfer.id] }}" aria-label="{{ transfer.label }} name"
                    required maxlength="80"><br>
             <input class="inline" type="text" name="note_{{ transfer.id }}"
-                   value="{{ boxes['note_' ~ transfer.id] }}" aria-label="Transfer note" placeholder="note"
+                   value="{{ boxes['note_' ~ transfer.id] }}" aria-label="{{ transfer.label }} note" placeholder="note"
                    maxlength="200">
           </td>
           <td class="num" style="width:36%">
@@ -143,12 +148,15 @@
               {% if transfer.id == remainder_id %}
                 {# The last step is whatever is left: the money in switched on
                    above less every transfer with an amount, shown as the
-                   amount itself, and red when the transfers move more. #}
-                <span{% if remainder < 0 %} class="neg"{% endif %}>{{ remainder | money }}</span>
+                   amount itself, and red when the transfers move more. A dash
+                   while the boxes have changed, or can't be saved. #}
+                <output id="remainder"{% if remainder is not none and remainder < 0 %} class="neg"{% endif %}>
+                  {{- '—' if remainder is none else remainder | money -}}
+                </output><br>
               {% elif amount is none %}
                 {# An earlier step with no amount: what is left belongs to the
                    last one, so this one can't claim it too. #}
-                <span class="muted">Remainder</span>
+                <span class="muted">Remainder</span><br>
               {% endif %}
               {# A box on a remainder step too, so a cleared amount can be
                  typed back in. #}
@@ -199,7 +207,7 @@
     <table><tbody>
     {% for transfer, amount in transfers %}
       <tr>
-        <td>{{ transfer.label }}</td>
+        <td class="name">{{ transfer.label }}</td>
         <td class="shrink">
           {{ delete_step(transfer.label, formaction='/payday/transfers/' ~ transfer.id ~ '/delete') }}
         </td>
@@ -209,4 +217,37 @@
   </details>
   {% endif %}
 </form>
+
+<script nonce="{{ request.state.csp_nonce }}">
+  // The totals as typed. Only shown: what is posted is the boxes, and the server
+  // adds them up itself. Whole pence, written as `format_money` writes them.
+  const form = document.querySelector('form[action="/payday/transfers"]');
+  const all = (selector) => [...form.querySelectorAll(selector)];
+  const output = (id) => document.getElementById(id) || {};
+  const money = (pence) => "£" + Math.trunc(pence / 100).toLocaleString("en-GB")
+    + (pence % 100 ? "." + String(pence % 100).padStart(2, "0") : "");
+  // NaN for anything but a plain amount, which shows as a dash.
+  const typed = (box) => {
+    const digits = box.validity.valid && box.value.match(/^(\d*)\.?(\d{0,2})0*$/);
+    return digits ? Number(digits[1] + digits[2].padEnd(2, "0")) : NaN;
+  };
+  const show = (id, amounts) => {
+    const pence = amounts.reduce((sum, amount) => sum + amount, 0);
+    output(id).value = Number.isNaN(pence) ? "—" : money(pence);
+  };
+  // What is left is worked out by `calc.payday_remainder` alone, so it is a dash
+  // from the moment a box it depends on changes until the page is saved.
+  const left = output("remainder"), saved = left.value;
+  const follow = () => {
+    show("top-up-total", all('[name^="amount_"]').map(typed));
+    show("money-in-total", all("[data-pence]:checked").map((box) => Number(box.dataset.pence)));
+    const changed = all('[data-pence], [name^="transfer_"], [name="amount"]').some(
+      (box) => box.checked !== box.defaultChecked || box.value !== box.defaultValue
+    );
+    left.value = changed ? "—" : saved;
+  };
+  form.addEventListener("input", follow);
+  // The browser's Back button puts typed values back without an `input` event.
+  window.addEventListener("pageshow", follow);
+</script>
 {% endblock %}

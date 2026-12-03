@@ -513,6 +513,14 @@ class TopUp:
     recorded: str = ""
 
 
+def _top_up_total(rows: list[TopUp]) -> int | None:
+    """What the boxes add up to, or None while one can't be recorded."""
+    try:
+        return sum(forms.amount_out(r.value, r.pot.name) for r in rows if r.value.strip())
+    except InvalidInput:
+        return None
+
+
 def _seen(run: PaydayRun | None) -> str:
     """Which payday's figures a page was showing. A correction writes every
     entry again and one can be deleted but never changed, so the count and the
@@ -588,7 +596,16 @@ def payday_form(request: Request, on: str = "") -> Any:
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
         rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
 
-    transfers = [(t, calc.transfer_amount(doc, t.id)) for t in doc.transfers]
+    # The money in and what is left, as the boxes say: what saving them would
+    # make of a copy. Nothing is said to be left while they can't be saved.
+    planned = doc.model_copy(deep=True)
+    remainder: int | None
+    try:
+        _save_settings(planned, post)
+        remainder = calc.payday_remainder(planned)
+    except InvalidInput:
+        remainder = None
+    transfers = [(t, calc.transfer_amount(planned, t.id)) for t in doc.transfers]
     return templates.TemplateResponse(
         request,
         "payday.html",
@@ -604,21 +621,12 @@ def payday_form(request: Request, on: str = "") -> Any:
             "recorded": recorded,
             "moving": None if existing else run,
             "seen": _seen(run),
-            # Only for the figures as opened: nothing here adds up typed ones.
-            "top_up_total": None
-            if post.posted
-            else sum(recorded.values())
-            if recorded
-            else calc.pots_monthly_total(doc),
-            "income": [
-                (line, line.funds_payday if (new := post.switched(line.id)) is None else new)
-                for line in doc.income
-                if line.active
-            ],
-            "payday_income": calc.payday_income(doc),
+            "top_up_total": _top_up_total(rows),
+            "income": [(line, line.funds_payday) for line in planned.income if line.active],
+            "payday_income": calc.payday_income(planned),
             "transfers": transfers,
             "new_transfer": new_id(),
-            "remainder": calc.payday_remainder(doc),
+            "remainder": remainder,
             # Only the last remainder step is what is left; showing it on
             # each of two would claim it twice.
             "remainder_id": next(

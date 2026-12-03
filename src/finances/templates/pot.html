@@ -3,12 +3,13 @@
 {% from "_purpose.html" import purpose_field %}
 {% from "_form.html" import problem %}
 {% block title %}{{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
-{% block subtitle %}<a href="/pots">&larr; pots</a>{% endblock %}
+{% block subtitle %}{{ pot.name or 'Unnamed pot' }}{% endblock %}
+{% block back %}<a class="back" href="/pots"><span class="arrow">&larr;</span> Savings</a>{% endblock %}
 {% block body %}
 
 <div class="figures">
   <div class="figure">
-    <div class="label">{{ pot.name }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
+    <div class="label">{{ pot.name or 'Unnamed pot' }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
     <div class="value {{ 'over' if balance < 0 }}">{{ balance | money }}</div>
   </div>
   <div class="figure">
@@ -33,11 +34,11 @@
            value="{{ form.value('monthly', pot.monthly_pence | pounds) }}">
   </div>
   <div class="field">
-    <label><input type="checkbox" name="counts" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="counts" value="1"
            {{ 'checked' if form.ticked('counts', pot.counts_toward_payday) }}> Top up on payday</label>
   </div>
   <div class="field">
-    <label><input type="checkbox" name="archived" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="archived" value="1"
            {{ 'checked' if form.ticked('archived', pot.archived) }}> Archived</label>
   </div>
   {{ purpose_field(form.value('purpose', pot.purpose)) }}
@@ -59,8 +60,8 @@
       {# The handler takes the absolute value and applies the sign from this,
          so typing "-100" into a spend does not cancel out into a deposit. #}
       <select id="kind" name="kind">
-        <option value="spend">Spent from the pot</option>
-        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added to the pot</option>
+        <option value="spend">Spent</option>
+        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added</option>
       </select>
     </div>
   </div>

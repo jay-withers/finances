@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Today &middot; finances{% endblock %}
-{% block subtitle %}{{ today.strftime('%-d %B %Y') }}{% endblock %}
+{% block subtitle %}Today &middot; {{ today.strftime('%-d %B %Y') }}{% endblock %}
 {% block body %}
 
 <h2>Needs attention</h2>
@@ -33,7 +33,7 @@
   {% for m in recent %}
     <tr>
       <td class="shrink muted">{{ m.on.strftime('%-d %b') }}</td>
-      <td><a href="{{ m.href }}" style="color:inherit;text-decoration:none">{{ m.label }}</a></td>
+      <td class="tap"><a href="{{ m.href }}" style="color:inherit">{{ m.label }}</a></td>
       <td class="num {{ 'neg' if m.amount_pence < 0 }}">{{ m.amount_pence | money }}</td>
     </tr>
   {% else %}

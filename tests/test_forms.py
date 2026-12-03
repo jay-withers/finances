@@ -175,6 +175,33 @@ def test_correcting_one_pot_keeps_the_others_as_recorded(client, paid):
     assert payday_amounts(reload(), "2026-12") == {"Holidays": 90_000, "Car": 6_000}
 
 
+def top_up_total(html: str) -> str:
+    match = re.search(r'<output id="top-up-total"[^>]*>(.*?)</output>', html, re.S)
+    assert match, "no total"
+    return match[1].strip()
+
+
+def test_the_payday_total_is_what_the_boxes_add_up_to(client, stored):
+    holidays, car = (f"amount_{pot(stored, name)}" for name in ("Holidays", "Car"))
+    page = client.get("/payday").text
+    assert top_up_total(page) == "£500"
+
+    # Refused for its date, then saved without recording: both keep the boxes.
+    refused = submit(client, page, "/payday/run", on="", **{holidays: "800.50"})
+    assert refused.status_code == 422 and top_up_total(refused.text) == "£850.50"
+    saved = submit(client, page, "/payday/transfers", **{holidays: "800", car: ""})
+    assert saved.status_code == 200 and top_up_total(saved.text) == "£800"
+
+    # No total to give while a box holds something that can't be recorded.
+    for bad in ("12x", "-5"):
+        refused = submit(client, page, "/payday/run", **{holidays: bad})
+        assert refused.status_code == 422 and top_up_total(refused.text) == "—"
+
+
+def test_a_recorded_payday_opens_on_the_total_recorded(client, paid):
+    assert top_up_total(client.get("/payday").text) == "£900"
+
+
 def test_a_date_in_a_month_already_run_asks_first_showing_its_figures(client, paid):
     holidays, car = pot(paid, "Holidays"), pot(paid, "Car")
     typed = {"on": "2026-11-27", f"amount_{car}": "33"}
@@ -672,15 +699,23 @@ def test_an_unknown_address_is_a_page_with_a_way_back(client, monkeypatch):
     monkeypatch.setenv("IMAGE_TAG", "v1.2.3")
     response = client.get("/nope", headers=HTML)
     assert response.status_code == 404
-    assert "<nav>" in response.text and "v1.2.3" in response.text
-    assert 'class="btn" href="/"' in response.text
+    assert "v1.2.3" in response.text
+    # The button is the one link back, with no second one above it.
+    assert 'class="btn" href="/"' in response.text and 'class="back"' not in response.text
 
 
-def test_an_unknown_address_signed_out_shows_neither_nav_nor_release(anonymous, monkeypatch):
+def test_an_address_that_isnt_there_in_a_section_also_offers_home(client):
+    response = client.get("/pots/a/b", headers=HTML)
+    assert response.status_code == 404
+    assert 'class="btn" href="/pots"' in response.text
+    assert 'class="back" href="/"' in response.text
+
+
+def test_an_unknown_address_signed_out_shows_neither_back_link_nor_release(anonymous, monkeypatch):
     monkeypatch.setenv("IMAGE_TAG", "v1.2.3")
     response = anonymous.get("/nope", headers=HTML)
     assert response.status_code == 404
-    assert "<nav>" not in response.text and "v1.2.3" not in response.text
+    assert 'class="back"' not in response.text and "v1.2.3" not in response.text
 
 
 def test_a_forms_own_address_opened_by_hand_goes_to_its_page(client, stored):

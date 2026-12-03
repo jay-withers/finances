@@ -2,7 +2,8 @@
 {% from "_ledger.html" import ledger_month %}
 {% from "_purpose.html" import purpose_field %}
 {% from "_form.html" import problem %}
-{% block subtitle %}{{ pots_total | money }} across {{ held_pots | length }}{% endblock %}
+{% block title %}Savings &middot; finances{% endblock %}
+{% block subtitle %}Savings &middot; {{ pots_total | money }} across {{ held_pots | length }}{% endblock %}
 {% block body %}
 
 <table>
@@ -14,7 +15,7 @@
      total. #}
   {% for pot in held_pots %}
     <tr>
-      <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name or 'Unnamed pot' }}</a>
+      <td class="tap"><a href="/pots/{{ pot.id }}">{{ pot.name or 'Unnamed pot' }}</a>
         {% if pot.archived %}<span class="muted">&middot; archived</span>{% endif %}
         {% if pot.purpose != 'savings' %}<span class="muted">&middot; {{ pot.purpose }}</span>{% endif %}</td>
       <td class="num muted">
@@ -37,7 +38,7 @@
     <table><tbody>
     {% for pot in empty_pots %}
       <tr class="dim">
-        <td><a href="/pots/{{ pot.id }}" style="text-decoration:none">{{ pot.name or 'Unnamed pot' }}</a></td>
+        <td class="tap"><a href="/pots/{{ pot.id }}">{{ pot.name or 'Unnamed pot' }}</a></td>
         <td class="num">{{ balances[pot.id] | money }}</td>
       </tr>
     {% endfor %}

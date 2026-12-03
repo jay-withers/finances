@@ -114,7 +114,8 @@ def test_every_template_script_carries_the_nonce(template):
 def test_the_scripts_are_where_they_are_expected():
     """The nonce tests above check every script; this keeps track of where they
     are, so a new one is added deliberately rather than slipped in."""
-    assert [p.name for p in TEMPLATES if "<script" in p.read_text().lower()] == ["insights.html"]
+    found = [p.name for p in TEMPLATES if "<script" in p.read_text().lower()]
+    assert found == ["insights.html", "payday.html"]
 
 
 def test_a_rendered_script_carries_this_responses_nonce(client):

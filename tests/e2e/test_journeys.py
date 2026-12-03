@@ -11,7 +11,7 @@ from playwright.sync_api import Page, expect
 
 from .conftest import PASSCODE
 
-# Every screen in the nav, with the seeded document behind it. A page that
+# Every screen on Home, with the seeded document behind it. A page that
 # renders but trips the CSP, or throws in its script, fails the autouse
 # console check.
 PAGES = [
@@ -60,6 +60,92 @@ def test_every_page_renders_cleanly(signed_in: Page, path: str) -> None:
     # goto follows redirects: a screen that bounced elsewhere would pass on
     # the page it landed on.
     assert urlparse(signed_in.url).path == path
+
+
+# One of each page below a section: the first link on a section's page into it.
+BELOW = ["/pots", "/monthly", "/renewals"]
+
+
+def _open_first(page: Page, section: str) -> None:
+    page.goto(section)
+    page.goto(page.locator(f'a[href^="{section}/"]').first.get_attribute("href") or "")
+
+
+@pytest.mark.parametrize("path", [*PAGES, *(f"{section}/*" for section in BELOW)])
+def test_every_box_has_a_name_and_every_tap_target_is_big_enough(
+    signed_in: Page, path: str
+) -> None:
+    page = signed_in
+    if path.endswith("/*"):
+        _open_first(page, path.removesuffix("/*"))
+    else:
+        page.goto(path)
+    # Open every toggle, or what is inside has no size.
+    page.evaluate("document.querySelectorAll('details').forEach((d) => { d.open = true; })")
+
+    unnamed = page.evaluate(
+        """() => [...document.querySelectorAll("input:not([type=hidden]), select")]
+          .filter((box) => !box.labels.length && !box.getAttribute("aria-label"))
+          .map((box) => box.outerHTML)"""
+    )
+    assert unnamed == []
+
+    # What a finger can hit: the height over which the middle of a link, a
+    # toggle, a button or a checkbox is what a tap would press.
+    small = page.evaluate(
+        """() => [...document.querySelectorAll(
+          "td a, .back, summary, button:not(.first), input[type=checkbox]"
+        )].map((target) => {
+          target.scrollIntoView({ block: "center" });
+          const box = target.getBoundingClientRect();
+          const x = box.left + Math.min(box.width / 2, 10), y = box.top + box.height / 2;
+          const hits = (at) => {
+            const hit = document.elementFromPoint(x, at);
+            const label = hit && hit.closest("label");
+            return hit === target || target.contains(hit) || (label && label.control === target);
+          };
+          let top = y, bottom = y;
+          while (hits(top - 1)) top -= 1;
+          while (hits(bottom + 1)) bottom += 1;
+          return [target.outerHTML, bottom - top];
+        }).filter(([, height]) => height < 38)"""
+    )
+    assert small == []
+
+
+def test_the_payday_total_follows_what_is_typed(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/payday")
+    total = page.locator("#top-up-total")
+    boxes = page.locator('input[name^="amount_"]')
+    for i in range(boxes.count()):
+        boxes.nth(i).fill("")
+    expect(total).to_have_text("£0")
+    page.get_by_label("Holidays", exact=True).fill("1800.10")
+    page.get_by_label("Christmas", exact=True).fill("0.20")
+    expect(total).to_have_text("£1,800.30")
+    page.get_by_label("Christmas", exact=True).fill("199.90")
+    expect(total).to_have_text("£2,000")
+    page.get_by_label("Christmas", exact=True).fill("-5")
+    expect(total).to_have_text("—")
+
+
+def test_the_payday_transfers_follow_the_boxes(signed_in: Page) -> None:
+    """The money in is added up live. What is left is calc.py's to say, so it
+    is a dash until saved rather than a figure the boxes have moved on from."""
+    page = signed_in
+    page.goto("/payday")
+    money_in, left = page.locator("#money-in-total"), page.locator("#remainder")
+    was_in, was_left = money_in.inner_text(), left.inner_text()
+    salary = page.get_by_role("checkbox", name="Second salary funds payday")
+    salary.uncheck()
+    expect(money_in).to_have_text("£3,200")
+    expect(left).to_have_text("—")
+    salary.check()
+    expect(money_in).to_have_text(was_in)
+    expect(left).to_have_text(was_left)
+    page.get_by_label("Bills account amount").fill("1")
+    expect(left).to_have_text("—")
 
 
 def test_a_pot_opens_from_the_pots_list(signed_in: Page) -> None:

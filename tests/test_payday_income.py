@@ -361,3 +361,44 @@ def test_an_unused_pot_does_not_count(client, stored):
     document.pots.append(Pot(name="Archived", monthly_pence=99_900, archived=True))
     store.save(document)
     assert _final_amount(client, document) == "£3,400"
+
+
+# --- a refused page shows what its boxes say --------------------------------------
+
+
+def _refused(client, doc: Document, **changes: str) -> str:
+    """The page a payday with no date comes back on, with "Other" switched off."""
+    data = {f"income_{x.id}": "1" for x in doc.income if x.active}
+    data |= {f"funds_{_line(doc, 'Salary').id}": "1"} | changes
+    response = client.post("/payday/run", data=data, headers={"accept": "text/html"})
+    assert response.status_code == 422
+    assert _load() == doc
+    return response.text
+
+
+def test_a_refused_page_adds_up_what_is_switched_on_and_left(client, stored):
+    bills = next(t for t in stored.transfers if t.label == "Bills account")
+    page = _refused(client, stored, **{f"transfer_{bills.id}": "1000.50"})
+    assert "Switched on £4,000" in _visible(_money_in_form(page))
+    # 4,000 switched on, less 500 to the pots and the 1,000.50 typed.
+    assert "£2,499.50" in _visible(_final_row(page, stored))
+
+
+def test_nothing_is_said_to_be_left_while_a_transfer_cant_be_saved(client, stored):
+    bills = next(t for t in stored.transfers if t.label == "Bills account")
+    page = _refused(client, stored, **{f"transfer_{bills.id}": "-5"})
+    assert "Switched on £4,000" in _visible(_money_in_form(page))
+    assert "£" not in _visible(_final_row(page, stored))
+    assert "—" in _visible(_final_row(page, stored))
+
+
+def test_names_stored_blank_still_say_something(client, stored):
+    """From before a name was required."""
+    stored.income[0].name = stored.outgoings[0].name = stored.pots[0].name = ""
+    store.save(stored, store.load()[1])
+    payday = client.get("/payday").text
+    assert "Unnamed line" in _visible(_money_in_form(payday))
+    assert 'aria-label="Unnamed line funds payday"' in payday
+    assert "Unnamed pot" in _visible(client.get("/insights").text)
+    assert "Unnamed line" in _visible(client.get("/insights/other").text)
+    assert '<div class="label">Unnamed pot' in client.get(f"/pots/{stored.pots[0].id}").text

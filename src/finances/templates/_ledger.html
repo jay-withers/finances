@@ -27,9 +27,9 @@
     {% for entry in m.entries %}
       <tr>
         <td class="shrink muted">{{ entry.on.strftime('%-d %b') }}</td>
-        <td>
+        <td{% if pot_names %} class="tap"{% endif %}>
           {% if pot_names %}
-            <a href="/pots/{{ entry.pot_id }}" style="text-decoration:none">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
+            <a href="/pots/{{ entry.pot_id }}">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
             {% if entry.note or entry.kind == 'opening' %}
               <br><span class="muted">{{ entry.note or 'imported' }}</span>
             {% endif %}
@@ -43,8 +43,9 @@
         </td>
         {% if pot_id %}
         <td class="shrink">
-          {# The month, so the page comes back with it still open. #}
-          {{ delete_step(entry.amount_pence | money, action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete', hidden={'month': key}) }}
+          {# The month, so the page comes back with it still open. The word joiner
+             keeps a minus with its amount when the button wraps. #}
+          {{ delete_step(entry.amount_pence | money | replace('-', '-\u2060'), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete', hidden={'month': key}) }}
         </td>
         {% endif %}
       </tr>
