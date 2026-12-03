@@ -146,7 +146,12 @@ def create_app() -> FastAPI:
         if exc.status_code < status.HTTP_400_BAD_REQUEST or not _wants_page(request):
             return await http_exception_handler(request, exc)
         section = request.url.path.split("/")[1]
-        if exc.status_code == status.HTTP_405_METHOD_NOT_ALLOWED and section in routes.SECTIONS:
+        if (
+            exc.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+            # Not HEAD, which the section's own page refuses too.
+            and request.method == "GET"
+            and section in routes.SECTIONS
+        ):
             # A form's own address, opened by hand or by reopening a tab that
             # was left on a refused form.
             return RedirectResponse(f"/{section}", status_code=status.HTTP_303_SEE_OTHER)

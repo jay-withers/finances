@@ -104,6 +104,8 @@ def day(raw: str, latest: date) -> date:
         value = date.fromisoformat(raw)
     except ValueError as exc:
         raise InvalidInput("That isn't a date.") from exc
+    if value > latest and value.year == latest.year:
+        raise InvalidInput(f"That date can't be after {latest:%-d %b %Y}.")
     if value.year < FIRST_YEAR or value > latest:
         raise InvalidInput(f"Check the year: {value:%-d %b} {value.year:04d} can't be right.")
     return value

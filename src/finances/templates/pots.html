@@ -2,7 +2,7 @@
 {% from "_ledger.html" import ledger_month %}
 {% from "_purpose.html" import purpose_field %}
 {% from "_form.html" import problem %}
-{% block subtitle %}{{ pots_total | money }} across {{ doc.pots | length }}{% endblock %}
+{% block subtitle %}{{ pots_total | money }} across {{ held_pots | length }}{% endblock %}
 {% block body %}
 
 <table>

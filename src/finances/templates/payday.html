@@ -13,6 +13,14 @@
       Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.
     </span>
   </div>
+{% elif moving %}
+  <div class="item urgent">
+    <span class="what">This date is outside {{ moving.run_on.strftime('%B') }}</span><br>
+    <span class="why">
+      The boxes start from the payday recorded {{ moving.run_on.strftime('%-d %b') }}.
+      Move it to the new date, or keep it and record another.
+    </span>
+  </div>
 {% endif %}
 
 {# One form, so that no button can drop what was typed beside another: every
@@ -29,7 +37,7 @@
   <div class="card">
     {{ problem(refusal.message if refusal and not refusal.part) }}
     {% if unrecorded and not refusal %}
-      <p class="problem" role="status" tabindex="-1" autofocus>
+      <p class="problem saved" role="status" tabindex="-1" autofocus>
         Saved. The top-ups you typed are still here, not recorded yet.
       </p>
     {% endif %}
@@ -64,7 +72,10 @@
       </tfoot>
       {% endif %}
     </table>
-    {% if rows %}
+    {% if rows and moving %}
+    <button type="submit" formaction="/payday/run" name="as" value="move">Move {{ moving.run_on.strftime('%B') }}'s payday</button>
+    <button class="ghost" type="submit" formaction="/payday/run" name="as" value="separate">Record a separate payday</button>
+    {% elif rows %}
     <button type="submit" formaction="/payday/run">
       {%- if existing %}Replace {{ existing.run_on.strftime('%B') }}'s payday{% else %}Record payday{% endif -%}
     </button>
@@ -110,8 +121,8 @@
       {% for transfer, amount in transfers %}
         <tr>
           <td>
-            {# Editable because where a step goes changes; a blank label keeps
-               the stored one, a blank note clears it. The limits match the
+            {# Editable because where a step goes changes; a blank label is
+               refused, a blank note clears it. The limits match the
                route's TRANSFER_LABEL_MAX and TRANSFER_NOTE_MAX. #}
             <input class="inline" type="text" name="label_{{ transfer.id }}"
                    value="{{ boxes['label_' ~ transfer.id] }}" aria-label="Transfer name"
@@ -166,7 +177,9 @@
         </div>
         <div class="field">
           <label for="tamount">Amount</label>
-          <input type="number" id="tamount" name="amount" step="0.01" inputmode="decimal"
+          {# Text, so the browser never blocks a submit over a box in a closed
+             toggle, where it can't show why. The route checks it. #}
+          <input type="text" id="tamount" name="amount" inputmode="decimal"
                  value="{{ boxes.amount }}" placeholder="blank = remainder">
         </div>
       </div>

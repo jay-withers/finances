@@ -13,12 +13,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from html import unescape
 from html.parser import HTMLParser
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from finances import calc, store
-from finances.model import Document, PotEntry, Transfer, WealthSnapshot
+from finances import calc, digest, store
+from finances.model import Document, Pot, PotEntry, Transfer, WealthSnapshot
 
 if TYPE_CHECKING:
     from httpx import Response
@@ -102,9 +102,10 @@ def form(html: str, action: str) -> Form:
     return found[0]
 
 
-def submit(client, page: str, action: str, **changes: str | None) -> Response:
+def submit(client, page: str, action: str, button: Any = None, **changes: str | None) -> Response:
     """Press the button that posts to `action`, with `changes` typed first.
-    `page` is the URL or the HTML already open. None unticks a checkbox."""
+    `page` is the URL or the HTML already open. None unticks a checkbox.
+    `button` is the pressed button's own name and value, if it has one."""
     html = page if "<" in page else client.get(page, headers=HTML).text
     data: dict[str, str] = dict(form(html, action).fields)
     for name, value in changes.items():
@@ -113,6 +114,7 @@ def submit(client, page: str, action: str, **changes: str | None) -> Response:
             data.pop(name, None)
         else:
             data[name] = value
+    data |= button or {}
     response: Response = client.post(action, data=data, headers=HTML)
     return response
 
@@ -216,6 +218,83 @@ def test_a_correction_keeps_a_pot_that_is_no_longer_topped_up(client, stored):
     client.post(f"/pots/{car}/edit", data={"name": "Car", "monthly": "50"})
     submit(client, "/payday", "/payday/run", **{f"amount_{pot(stored, 'Holidays')}": "1"})
     assert payday_amounts(reload(), "2026-12") == {"Holidays": 100, "Car": 5_000}
+
+
+MOVE, SEPARATE = {"as": "move"}, {"as": "separate"}
+
+
+def test_a_recorded_paydays_date_moved_to_another_month_asks_which_is_meant(client, paid):
+    """It said "Replace December's payday" and topped every pot up twice."""
+    car = f"amount_{pot(paid, 'Car')}"
+    response = submit(client, "/payday", "/payday/run", on="2026-10-28", **{car: "5"})
+    assert response.status_code == 409
+    assert reload() == paid
+    assert "Move December's payday" in visible(response.text)
+    assert "Record a separate payday" in visible(response.text)
+    fields = form(response.text, "/payday/run").fields
+    assert (fields["on"], fields[car]) == ("2026-10-28", "5")
+    # Saving something else from there doesn't settle it either.
+    page = submit(client, response.text, "/payday/transfers").text
+    assert submit(client, page, "/payday/run").status_code == 409
+
+    submit(client, page, "/payday/run", MOVE)
+    after = reload()
+    assert after.payday_run_for("2026-12") is None
+    assert payday_amounts(after, "2026-10") == {"Holidays": 90_000, "Car": 500}
+    assert len([e for e in after.pot_entries if e.kind == "payday"]) == 4
+
+
+def test_a_moved_date_can_record_a_separate_payday(client, paid):
+    page = submit(client, "/payday", "/payday/run", on="2026-10-28").text
+    submit(client, page, "/payday/run", SEPARATE)
+    after = reload()
+    assert payday_amounts(after, "2026-12") == payday_amounts(after, "2026-10")
+    assert len(after.payday_runs) == 3
+
+
+def test_a_separate_payday_never_replaces_one_already_there(client, paid):
+    """The date can be changed again once the choices are on the page."""
+    page = submit(client, "/payday", "/payday/run", on="2026-10-28").text
+    for on in ("2026-12-01", "2026-11-01"):
+        assert submit(client, page, "/payday/run", SEPARATE, on=on).status_code == 409
+    assert submit(client, page, "/payday/run", MOVE, on="2026-11-01").status_code == 409
+    assert reload() == paid
+
+
+def test_a_payday_corrected_elsewhere_is_not_moved_unseen(client, paid):
+    page = submit(client, "/payday", "/payday/run", on="2026-10-28").text
+    submit(client, "/payday", "/payday/run", **{f"amount_{pot(paid, 'Holidays')}": "1"})
+    response = submit(client, page, "/payday/run", MOVE)
+    assert response.status_code == 409
+    fields = form(response.text, "/payday/run").fields
+    assert fields[f"amount_{pot(paid, 'Holidays')}"] == "1.00"
+    assert payday_amounts(reload(), "2026-12") == {"Holidays": 100}
+
+
+def test_a_payday_moved_elsewhere_is_not_recorded_again_by_an_open_page(client, paid):
+    page = client.get("/payday").text
+    moving = submit(client, page, "/payday/run", on="2026-10-28").text
+    submit(client, moving, "/payday/run", MOVE)
+    assert submit(client, page, "/payday/run").status_code == 409
+    assert reload().payday_run_for("2026-12") is None
+
+
+def test_a_page_left_open_cannot_top_up_a_pot_archived_since(client, stored):
+    page = client.get("/payday").text
+    stored.pots[1].archived = True  # Car
+    store.save(stored)
+    response = submit(client, page, "/payday/run")
+    assert response.status_code == 422
+    assert "Car isn't topped up on payday any more" in visible(response.text)
+    assert reload() == stored
+    submit(client, response.text, "/payday/run")
+    assert payday_amounts(reload(), "2026-12") == {"Holidays": 45_000}
+
+
+def test_a_payday_refused_for_a_transfer_says_it_was_not_recorded(client, stored):
+    name = f"transfer_{next(t.id for t in stored.transfers if t.amount_pence)}"
+    response = submit(client, "/payday", "/payday/run", **{name: "-5"})
+    assert "Payday not recorded. Bills account can't be negative." in visible(response.text)
 
 
 def test_a_payday_with_every_box_blank_is_refused(client, stored):
@@ -356,6 +435,23 @@ def test_a_valuation_missing_a_figure_is_refused(client, stored, company, typed)
     assert reload() == stored
 
 
+def test_an_older_valuation_needs_only_the_figures_it_has(client, stored):
+    """Filling in history doesn't change the newest, which the totals read."""
+    army = next(a.id for a in stored.wealth_accounts if a.company == "Army")
+    older = {"current": "100", "projection": ""}
+    action = f"/wealth/{army}/snapshot"
+    assert submit(client, "/wealth", action, as_of="2026-07-17", **older).status_code == 422
+    assert submit(client, "/wealth", action, as_of="2026-07-16", **older).status_code == 200
+    assert calc.projection_total(reload()) == calc.projection_total(stored)
+
+
+def test_a_valuation_cannot_be_dated_after_today(client, stored):
+    """It would be the newest until then, hiding every real one."""
+    action = f"/wealth/{stored.wealth_accounts[0].id}/snapshot"
+    assert submit(client, "/wealth", action, as_of="2026-12-04").status_code == 422
+    assert submit(client, "/wealth", action, as_of="2026-12-03").status_code == 200
+
+
 def test_a_valuation_of_zero_is_a_figure(client, stored):
     pension = stored.wealth_accounts[0]
     submit(client, "/wealth", f"/wealth/{pension.id}/snapshot", current="0")
@@ -413,10 +509,18 @@ def test_a_pot_archived_with_money_before_still_counts_everywhere(client, stored
     # The rows above the total include it, so they add up.
     assert "Holidays</a>" in page[: page.index("<tfoot>")]
     assert total in client.get("/").text
+    assert "across 3" in visible(page)
     # It can still be edited while it stays archived.
     path = f"/pots/{stored.pots[0].id}"
     submit(client, path, f"{path}/edit", name="Old holidays")
     assert reload().pots[0].name == "Old holidays"
+
+
+def test_an_empty_archived_pot_is_counted_nowhere(client, stored):
+    stored.pots.append(Pot(name="Old", archived=True))
+    store.save(stored)
+    assert "£7,475 across 3 " in visible(client.get("/pots").text)
+    assert "across 3 pot(s)" in digest.compose(stored, date(2026, 12, 3)).text
 
 
 # --- refused input comes back on its form -------------------------------------
@@ -558,6 +662,10 @@ def test_a_forms_own_address_opened_by_hand_goes_to_its_page(client, stored):
     for path, page in (("/payday/run", "/payday"), ("/wealth/accounts/add", "/wealth")):
         response = client.get(path, headers=HTML, follow_redirects=False)
         assert (response.status_code, response.headers["location"]) == (303, page)
+
+
+def test_a_head_request_is_not_redirected_to_itself(client):
+    assert client.head("/payday", headers=HTML, follow_redirects=False).status_code == 405
 
 
 def test_what_is_not_a_browser_still_gets_json(client):

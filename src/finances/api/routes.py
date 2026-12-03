@@ -491,6 +491,7 @@ def today_page(request: Request) -> Any:
         "today.html",
         {
             "doc": doc,
+            "pots": len(calc.held_pots(doc)),
             "today": today,
             "attention": calc.attention(doc, today),
             "recent": calc.recent_movements(doc, today),
@@ -513,9 +514,17 @@ class TopUp:
 
 
 def _seen(run: PaydayRun | None) -> str:
-    """Which payday's figures a page was showing. An entry can be deleted but
-    never changed, and a re-run is a new run, so these two say it exactly."""
-    return f"{run.id}.{len(run.entry_ids)}" if run else ""
+    """Which payday's figures a page was showing. A correction writes every
+    entry again and one can be deleted but never changed, so the count and the
+    last one say whether they are still the figures."""
+    return ".".join([run.id, str(len(run.entry_ids)), *run.entry_ids[-1:]]) if run else ""
+
+
+def _opened(doc: Document, post: PaydayPost) -> PaydayRun | None:
+    """The payday the page was showing, whichever month it is in now: a
+    correction or a move keeps its id."""
+    run_id = post.posted.get("seen", "").partition(".")[0]
+    return next((r for r in doc.payday_runs if r.id == run_id), None)
 
 
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
@@ -526,13 +535,15 @@ def payday_form(request: Request) -> Any:
     today = _today()
     post: PaydayPost = getattr(request.state, "payday", None) or PaydayPost({})
 
-    # The month being recorded: the date typed, else today's.
-    on = post.posted.get("on", "")
+    # The payday being corrected: the one in the month typed, else the one the
+    # page was showing, whose date is then being moved out of its month.
+    opened = _opened(doc, post)
     try:
-        month = calc.current_month(date.fromisoformat(on))
-    except ValueError:
-        month = calc.current_month(today)
-    run = doc.payday_run_for(month)
+        month = calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
+    except InvalidInput:
+        month = opened.month if opened else calc.current_month(today)
+    existing = doc.payday_run_for(month)
+    run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
 
     # What each box holds before anything is typed. The page carries these too
@@ -543,7 +554,9 @@ def payday_form(request: Request) -> Any:
     pots = calc.payday_pots(doc)
     pots += [p for p in doc.pots if p.id in recorded and p not in pots]
     for pot in pots:
-        usual = pot.monthly_pence if run is None else recorded.get(pot.id)
+        # A pot the run skipped is blank, but a run that put nothing anywhere
+        # was typed as 0, and all blanks couldn't be saved again.
+        usual = recorded.get(pot.id, None if recorded else 0) if run else pot.monthly_pence
         loaded[f"amount_{pot.id}"] = "" if usual is None else format_pounds(usual)
     for line in doc.income:
         loaded[f"funds_{line.id}"] = "1" if line.funds_payday else ""
@@ -579,7 +592,8 @@ def payday_form(request: Request) -> Any:
             "boxes": boxes,
             "loaded": json.dumps(loaded),
             "rows": rows,
-            "existing": run,
+            "existing": existing,
+            "moving": None if existing else run,
             "seen": _seen(run),
             # Only for the figures as opened: nothing here adds up typed ones.
             "top_up_total": None
@@ -609,9 +623,8 @@ def _save_settings(doc: Document, post: PaydayPost) -> None:
     """Everything on the payday page but the payday: the money-in switches, the
     transfers, and one being added. Every button there saves these.
 
-    A blank label keeps the one stored, so a cleared field can't leave a step
-    with no name; a blank note clears it, since a note is optional. The
-    `tracks_pots` transfer has no amount to save (it is derived from the pots),
+    A blank label is refused; a blank note clears it, since a note is optional.
+    The `tracks_pots` transfer has no amount to save (it is derived from the pots),
     and a blank amount is the remainder. A line or transfer not on the form
     keeps what is stored.
     """
@@ -622,9 +635,10 @@ def _save_settings(doc: Document, post: PaydayPost) -> None:
 
     with forms.part("transfers"):
         for transfer in doc.transfers:
-            label = _text(post.typed(f"label_{transfer.id}") or "", "name", TRANSFER_LABEL_MAX)
-            if label:
-                transfer.label = label
+            label = post.typed(f"label_{transfer.id}")
+            if label is not None:
+                named = forms.name(label, "A transfer")
+                transfer.label = _text(named, "name", TRANSFER_LABEL_MAX)
             note = post.typed(f"note_{transfer.id}")
             if note is not None:
                 transfer.note = _text(note, "note", TRANSFER_NOTE_MAX)
@@ -672,6 +686,37 @@ def _settings_saved(request: Request, post: PaydayPost) -> Any:
     return payday_form(request)
 
 
+def _run_to_replace(
+    doc: Document, post: PaydayPost, existing: PaydayRun | None, on: date
+) -> PaydayRun | None:
+    """The recorded payday this one replaces, or None for a new one.
+
+    Replaced rather than appended, because re-running is how a mistake gets
+    corrected, and two runs for one month would double every balance while
+    looking like history. `existing` is the one in the new date's month.
+
+    Asks, by refusing, rather than replace figures the page wasn't showing, or
+    guess what a recorded payday's date moved to another month means.
+    """
+    choice = post.posted.get("as")
+    run = existing or _opened(doc, post)
+    if run is None or (existing is None and choice == "separate"):
+        return None
+    if existing is None and choice != "move":
+        raise InvalidInput(
+            f"Not recorded yet: {on:%B %Y} is another month. Move the payday recorded on"
+            f" {run.run_on:%-d %b}, or record a separate one?",
+            status.HTTP_409_CONFLICT,
+        )
+    if choice == "separate" or post.posted.get("seen") != _seen(run):
+        raise InvalidInput(
+            f"Not recorded yet: {run.run_on:%B %Y} already has a payday. Check its figures"
+            " below first.",
+            status.HTTP_409_CONFLICT,
+        )
+    return run
+
+
 @router.post("/payday/run", include_in_schema=False)
 async def payday_run(request: Request) -> Any:
     """Top up every pot, in one write.
@@ -685,7 +730,12 @@ async def payday_run(request: Request) -> Any:
     month = calc.current_month(on)
 
     def change(doc: Document) -> Document:
-        _save_settings(doc, post)
+        try:
+            _save_settings(doc, post)
+        except InvalidInput as exc:
+            # Said beside the transfers, where it would read as only theirs.
+            message = f"Payday not recorded. {exc}"
+            raise InvalidInput(message, exc.status_code, exc.part) from exc
         amounts: dict[str, int] = {}
         blank = True
         for pot in doc.pots:
@@ -701,24 +751,31 @@ async def payday_run(request: Request) -> Any:
         if blank:
             raise InvalidInput("Every box is blank. Type 0 in one if nothing was put in.")
 
-        # Replace rather than append if this month was already run: re-running
-        # is how a mistake gets corrected, and two runs for one month would
-        # double every balance while looking like history. But never figures
-        # whoever is replacing them hasn't been shown.
         existing = doc.payday_run_for(month)
-        if existing is not None:
-            recorded = calc.run_amounts(doc, existing)
-            if existing.run_on == on and recorded == amounts:
-                return doc  # a double tap
-            if recorded and post.posted.get("seen") != _seen(existing):
-                raise InvalidInput(
-                    f"Not recorded yet: {on:%B %Y} already has a payday. Check the figures"
-                    " below, then replace it.",
-                    status.HTTP_409_CONFLICT,
-                )
-            doc.pot_entries = [e for e in doc.pot_entries if e.id not in set(existing.entry_ids)]
-            doc.payday_runs = [r for r in doc.payday_runs if r.id != existing.id]
+        if (
+            existing is not None
+            and existing.run_on == on
+            and calc.run_amounts(doc, existing) == amounts
+        ):
+            return doc  # a double tap
+        run = _run_to_replace(doc, post, existing, on)
 
+        # Only pots on the page now: one archived or switched off since it was
+        # opened is refused, not left out of what was just shown being paid in.
+        allowed = {p.id for p in calc.payday_pots(doc)}
+        if run is not None:
+            allowed |= calc.run_amounts(doc, run).keys()
+        for pot in doc.pots:
+            if pot.id in amounts and pot.id not in allowed:
+                raise InvalidInput(
+                    f"Payday not recorded. {pot.name} isn't topped up on payday any more:"
+                    " check the figures without it, then record it again."
+                )
+
+        if run is None:
+            run = PaydayRun(month=month, run_on=on)
+            doc.payday_runs.append(run)
+        replaced = set(run.entry_ids)
         entries = [
             PotEntry(
                 pot_id=pot_id,
@@ -729,8 +786,8 @@ async def payday_run(request: Request) -> Any:
             )
             for pot_id, amount in amounts.items()
         ]
-        doc.pot_entries += entries
-        doc.payday_runs.append(PaydayRun(month=month, run_on=on, entry_ids=[e.id for e in entries]))
+        doc.pot_entries = [e for e in doc.pot_entries if e.id not in replaced] + entries
+        run.month, run.run_on, run.entry_ids = month, on, [e.id for e in entries]
         return doc
 
     _apply(change)
@@ -1381,12 +1438,12 @@ def wealth_snapshot_add(
     against the account's history, inside `change` so a retry after a lost
     write compares against the same history the first attempt did.
 
-    Every figure the last valuation had must be in this one: the totals read
+    Every figure the last valuation had must be in a newer one: the totals read
     only the newest, so a box left blank would take the account out of them.
     """
-    when = forms.recorded_day(as_of, _today())
-    current_pence = forms.amount(current) if current.strip() else None
-    projection_pence = forms.amount(projection) if projection.strip() else None
+    when = forms.day(as_of, _today())
+    current_pence = forms.amount_out(current, "A valuation") if current.strip() else None
+    projection_pence = forms.amount_out(projection, "A projection") if projection.strip() else None
     if current_pence is None and projection_pence is None:
         raise InvalidInput("Type a figure, or 0 if it is worth nothing.")
 
@@ -1395,7 +1452,7 @@ def wealth_snapshot_add(
             # Was a silent no-op that redirected back as if it had saved.
             raise InvalidInput("That account no longer exists.", status.HTTP_404_NOT_FOUND)
         history = doc.snapshots_for(account_id)
-        last = history[0] if history else None
+        last = history[0] if history and history[0].as_of <= when else None
         for what, figure, before in (
             ("current figure", current_pence, last and last.current_pence),
             ("yearly projection", projection_pence, last and last.yearly_projection_pence),

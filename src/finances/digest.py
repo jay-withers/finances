@@ -108,7 +108,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
         # distinguishable from a broken one.
         lines.append("Nothing needs attention.")
         lines.append(
-            f"Checked {len(doc.renewals)} renewal(s), {len(doc.pots)} pot(s) "
+            f"Checked {len(doc.renewals)} renewal(s), {len(calc.held_pots(doc))} pot(s) "
             f"and {len(doc.wealth_accounts)} wealth account(s)."
         )
     lines.append("")
@@ -129,7 +129,8 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     lines.append(f"  Savings   {format_money(totals.savings_and_spends)}")
     lines.append(f"  Spare     {format_money(totals.spare)}")
     lines.append("")
-    lines.append(f"Pots hold {format_money(calc.pots_total(doc))} across {len(doc.pots)} pot(s).")
+    held = len(calc.held_pots(doc))
+    lines.append(f"Pots hold {format_money(calc.pots_total(doc))} across {held} pot(s).")
     lines.append("")
 
     lines.append("Where the income goes")

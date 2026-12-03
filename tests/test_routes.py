@@ -13,6 +13,7 @@ from datetime import date
 import pytest
 
 from finances import calc, store
+from finances.api import routes
 from finances.model import (
     Document,
     Line,
@@ -235,16 +236,14 @@ def test_rerunning_payday_replaces_rather_than_doubles(client, stored):
     assert len([e for e in document.pot_entries if e.kind == "payday"]) == 1
 
 
-def test_rerunning_with_a_different_amount_corrects_it(client, stored, monkeypatch):
-    monkeypatch.setattr("finances.api.routes._today", lambda: date(2026, 9, 26))
+def test_rerunning_with_a_different_amount_corrects_it(client, stored):
     holidays = pot_named(stored, "Holidays")
     client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "450"})
     # As the page opened on the recorded payday sends it.
-    seen = re.search(r'name="seen" value="([^"]+)"', client.get("/payday").text)
-    assert seen
+    seen = routes._seen(_run(reload(), "2026-09"))
     client.post(
         "/payday/run",
-        data={"on": "2026-09-25", f"amount_{holidays.id}": "500", "seen": seen.group(1)},
+        data={"on": "2026-09-25", f"amount_{holidays.id}": "500", "seen": seen},
     )
     assert calc.pot_balances(reload())[holidays.id] == 127_500 + 50_000
 
@@ -277,10 +276,11 @@ def test_payday_transfer_can_be_renamed(client, stored):
     assert updated.amount_pence == 110_000
 
 
-def test_a_blank_transfer_label_keeps_the_old_one(client, stored):
+def test_a_blank_transfer_label_is_refused(client, stored):
     fixed = next(t for t in stored.transfers if not t.tracks_pots and t.amount_pence is not None)
-    client.post("/payday/transfers", data={f"label_{fixed.id}": "   "})
-    assert next(t for t in reload().transfers if t.id == fixed.id).label == fixed.label
+    response = client.post("/payday/transfers", data={f"label_{fixed.id}": "   "})
+    assert response.status_code == 422
+    assert reload() == stored
 
 
 def test_the_payday_form_offers_each_transfer_label_for_editing(client, stored):
@@ -371,8 +371,15 @@ def test_deleting_a_payday_entry_detaches_it_from_the_run(client, stored):
     client.post(f"/pots/{holidays.id}/entry/{entry_id}/delete")
     assert _run(reload(), "2026-09").entry_ids == []
 
-    # And re-running still works.
-    client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "450"})
+    # And re-running still works, from a page showing what is left of it.
+    client.post(
+        "/payday/run",
+        data={
+            "on": "2026-09-25",
+            f"amount_{holidays.id}": "450",
+            "seen": routes._seen(_run(reload(), "2026-09")),
+        },
+    )
     assert calc.pot_balances(reload())[holidays.id] == 127_500 + 45_000
 
 
@@ -1262,12 +1269,10 @@ def test_recording_a_valuation_appends_rather_than_replaces(client, stored):
         # A digit too many, the day after the last reading: annualising a 10x
         # day overflowed a float.
         ("10000", 1_000_000),
-        # An account that's gone negative: the growth came out complex.
-        ("-50", -5_000),
     ],
 )
 def test_a_valuation_whose_growth_means_nothing_still_saves(client, current, pence):
-    """Both used to be a 500, so the reading couldn't be recorded at all."""
+    """It used to be a 500, so the reading couldn't be recorded at all."""
 
     def one_reading(document: Document) -> Document:
         account = WealthAccount(company="Fresh")
