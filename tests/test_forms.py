@@ -592,3 +592,20 @@ def test_odd_values_already_stored_still_load_and_show(client, stored):
     page = client.get("/pots").text
     link = re.search(rf'<a href="/pots/{stored.pots[0].id}"[^>]*>(.*?)</a>', page, re.S)
     assert link and link.group(1).strip() == "Unnamed pot"
+
+
+# --- found on the way ---------------------------------------------------------
+
+
+def test_the_last_of_two_valuations_on_one_day_is_the_one_that_counts(stored):
+    """A mistyped valuation is corrected by recording it again. Ids are random,
+    so ordering by them made it a coin toss which of the two was shown."""
+    account = stored.wealth_accounts[0].id
+    for snapshot_id, pence in (("ffffffff", 100), ("00000000", 200)):
+        stored.wealth_snapshots.append(
+            WealthSnapshot(
+                id=snapshot_id, account_id=account, as_of=date(2026, 12, 3), current_pence=pence
+            )
+        )
+    latest = stored.latest_snapshot(account)
+    assert latest is not None and latest.current_pence == 200
