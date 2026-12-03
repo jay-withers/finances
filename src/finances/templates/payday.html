@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_form.html" import problem, delete_step %}
 {% block subtitle %}{{ today.strftime('%B %Y') }}{% endblock %}
 {% block body %}
 
@@ -6,68 +7,87 @@
   {# Re-running is how a mistake gets corrected, so it is allowed — but it has
      to be obvious that it replaces rather than adds, or the balances double. #}
   <div class="item urgent">
-    <span class="what">Payday already run for {{ today.strftime('%B') }}</span><br>
+    <span class="what">Payday already run for {{ existing.run_on.strftime('%B') }}</span><br>
     <span class="why">
-      Recorded {{ existing.run_on.strftime('%-d %b') }}.
+      Recorded {{ existing.run_on.strftime('%-d %b') }}. The boxes start from what was recorded.
       Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.
     </span>
   </div>
 {% endif %}
 
-<form method="post" action="/payday/run">
+{# One form, so that no button can drop what was typed beside another: every
+   button saves the money in and the transfers, and "Record payday" the top-ups
+   too. `loaded` is how a page left open doesn't put back old values
+   (`forms.PaydayPost`), `seen` the payday whose figures are shown here. #}
+<form method="post" action="/payday/transfers">
+  {# Enter in any box presses a form's first button, so the first one must
+     never be the one that records a payday. #}
+  <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
+  <input type="hidden" name="loaded" value="{{ loaded }}">
+  <input type="hidden" name="seen" value="{{ seen }}">
+
   <div class="card">
+    {{ problem(refusal.message if refusal and not refusal.part) }}
+    {% if unrecorded and not refusal %}
+      <p class="problem" role="status" tabindex="-1" autofocus>
+        Saved. The top-ups you typed are still here, not recorded yet.
+      </p>
+    {% endif %}
     <div class="field">
       <label for="on">Date</label>
-      <input type="date" id="on" name="on" value="{{ today.isoformat() }}">
+      <input type="date" id="on" name="on" value="{{ boxes['on'] }}">
     </div>
     <table>
       <thead>
         <tr><th>Pot</th><th class="num">Balance</th><th class="num" style="width:36%">Top up</th></tr>
       </thead>
       <tbody>
-      {% for pot in pots %}
+      {% for row in rows %}
         <tr>
-          <td>{{ pot.name }}</td>
-          <td class="num muted">{{ balances[pot.id] | money }}</td>
+          <td>{{ row.pot.name or 'Unnamed pot' }}
+            {% if row.recorded %}<br><span class="muted">recorded {{ row.recorded }}</span>{% endif %}</td>
+          <td class="num muted">{{ row.balance | money }}</td>
           <td class="num">
-            {# Pre-filled with the usual amount, editable for an unusual month,
-               and clearable to skip a pot entirely. #}
+            {# Pre-filled with what was recorded, else the usual amount. Editable
+               for an unusual month, and clearable to skip a pot entirely. #}
             <input class="inline" type="number" step="0.01" inputmode="decimal"
-                   name="amount_{{ pot.id }}" value="{{ pot.monthly_pence | pounds }}">
+                   name="amount_{{ row.pot.id }}" value="{{ row.value }}">
           </td>
         </tr>
       {% else %}
         <tr><td colspan="3" class="muted">No pots to top up. Add one on the Savings page.</td></tr>
       {% endfor %}
       </tbody>
-      {% if pots %}
+      {% if rows and top_up_total is not none %}
       <tfoot>
-        <tr><th>Total</th><th></th><th class="num">{{ monthly_total | money }}</th></tr>
+        <tr><th>Total</th><th></th><th class="num">{{ top_up_total | money }}</th></tr>
       </tfoot>
       {% endif %}
     </table>
-    {% if pots %}<button type="submit">Record payday</button>{% endif %}
+    {% if rows %}
+    <button type="submit" formaction="/payday/run">
+      {%- if existing %}Replace {{ existing.run_on.strftime('%B') }}'s payday{% else %}Record payday{% endif -%}
+    </button>
+    {% endif %}
   </div>
-</form>
 
-<h2>Payday transfers</h2>
-<form method="post" action="/payday/income">
-  <div class="card">
+  <h2>Payday transfers</h2>
+  <div class="card" id="money-in">
     <table>
       <thead>
         <tr><th>Money in</th><th class="num">Amount</th><th>Payday</th></tr>
       </thead>
       <tbody>
-      {% for line in income %}
+      {% for line, on in income %}
         <tr>
-          <td{% if not line.funds_payday %} class="muted"{% endif %}>{{ line.name }}</td>
-          <td class="num{% if not line.funds_payday %} muted{% endif %}">{{ line.amount_pence | money }}</td>
+          <td{% if not on %} class="muted"{% endif %}>{{ line.name }}</td>
+          <td class="num{% if not on %} muted{% endif %}">{{ line.amount_pence | money }}</td>
           <td class="shrink">
             {# An unticked box posts nothing, so the marker says this row was
                on the form and a missing box means off. #}
             <input type="hidden" name="income_{{ line.id }}" value="1">
             <input type="checkbox" name="funds_{{ line.id }}" value="1"
-                   aria-label="{{ line.name }} funds payday"{% if line.funds_payday %} checked{% endif %}>
+                   aria-label="{{ line.name }} funds payday"{% if on %} checked{% endif %}>
           </td>
         </tr>
       {% else %}
@@ -80,12 +100,11 @@
       </tfoot>
       {% endif %}
     </table>
-    {% if income %}<button type="submit">Save money in</button>{% endif %}
+    {% if income %}<button type="submit" formaction="/payday/income">Save money in</button>{% endif %}
   </div>
-</form>
 
-<form method="post" action="/payday/transfers">
-  <div class="card">
+  <div class="card" id="transfers">
+    {{ problem(refusal.message if refusal and refusal.part == 'transfers') }}
     <table>
       <tbody>
       {% for transfer, amount in transfers %}
@@ -95,10 +114,10 @@
                the stored one, a blank note clears it. The limits match the
                route's TRANSFER_LABEL_MAX and TRANSFER_NOTE_MAX. #}
             <input class="inline" type="text" name="label_{{ transfer.id }}"
-                   value="{{ transfer.label }}" aria-label="Transfer name"
+                   value="{{ boxes['label_' ~ transfer.id] }}" aria-label="Transfer name"
                    required maxlength="80"><br>
             <input class="inline" type="text" name="note_{{ transfer.id }}"
-                   value="{{ transfer.note }}" aria-label="Transfer note" placeholder="note"
+                   value="{{ boxes['note_' ~ transfer.id] }}" aria-label="Transfer note" placeholder="note"
                    maxlength="200">
           </td>
           <td class="num" style="width:36%">
@@ -107,18 +126,22 @@
                  total; the spreadsheet kept a second copy of it and the two
                  drifted £28 apart. Change it by changing a pot. #}
               {{ amount | money }}
-            {% elif transfer.id == remainder_id %}
-              {# The last step is whatever is left: the money in switched on
-                 above less every transfer with an amount, shown as the
-                 amount itself, and red when the transfers move more. #}
-              <span{% if remainder < 0 %} class="neg"{% endif %}>{{ remainder | money }}</span>
-            {% elif amount is none %}
-              {# An earlier step with no amount: what is left belongs to the
-                 last one, so this one can't claim it too. #}
-              <span class="muted">Remainder</span>
             {% else %}
+              {% if transfer.id == remainder_id %}
+                {# The last step is whatever is left: the money in switched on
+                   above less every transfer with an amount, shown as the
+                   amount itself, and red when the transfers move more. #}
+                <span{% if remainder < 0 %} class="neg"{% endif %}>{{ remainder | money }}</span>
+              {% elif amount is none %}
+                {# An earlier step with no amount: what is left belongs to the
+                   last one, so this one can't claim it too. #}
+                <span class="muted">Remainder</span>
+              {% endif %}
+              {# A box on a remainder step too, so a cleared amount can be
+                 typed back in. #}
               <input class="inline" type="number" step="0.01" inputmode="decimal"
-                     name="transfer_{{ transfer.id }}" value="{{ amount | pounds }}">
+                     name="transfer_{{ transfer.id }}" value="{{ boxes['transfer_' ~ transfer.id] }}"
+                     aria-label="{{ transfer.label }} amount" placeholder="amount">
             {% endif %}
           </td>
         </tr>
@@ -129,45 +152,46 @@
     </table>
     {% if transfers %}<button type="submit">Save transfers</button>{% endif %}
   </div>
+
+  <details{% if boxes.label or boxes.amount or boxes.note or (refusal and refusal.part == 'add') %} open{% endif %}>
+    <summary>Add a transfer</summary>
+    <div class="card">
+      {{ problem(refusal.message if refusal and refusal.part == 'add') }}
+      <input type="hidden" name="new_transfer" value="{{ new_transfer }}">
+      <div class="row">
+        <div class="field">
+          {# Not `required`: this is every button's form. #}
+          <label for="label">Where to</label>
+          <input type="text" id="label" name="label" value="{{ boxes.label }}" maxlength="80">
+        </div>
+        <div class="field">
+          <label for="tamount">Amount</label>
+          <input type="number" id="tamount" name="amount" step="0.01" inputmode="decimal"
+                 value="{{ boxes.amount }}" placeholder="blank = remainder">
+        </div>
+      </div>
+      <div class="field">
+        <label for="tnote">Note</label>
+        <input type="text" id="tnote" name="note" value="{{ boxes.note }}" maxlength="200">
+      </div>
+      <button type="submit" formaction="/payday/transfers/add">Add</button>
+    </div>
+  </details>
+
+  {% if transfers %}
+  <details>
+    <summary>Remove a transfer</summary>
+    <table><tbody>
+    {% for transfer, amount in transfers %}
+      <tr>
+        <td>{{ transfer.label }}</td>
+        <td class="shrink">
+          {{ delete_step(transfer.label, formaction='/payday/transfers/' ~ transfer.id ~ '/delete') }}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody></table>
+  </details>
+  {% endif %}
 </form>
-
-<details>
-  <summary>Add a transfer</summary>
-  <form method="post" action="/payday/transfers/add" class="card">
-    <div class="row">
-      <div class="field">
-        <label for="label">Where to</label>
-        <input type="text" id="label" name="label" required maxlength="80">
-      </div>
-      <div class="field">
-        <label for="tamount">Amount</label>
-        <input type="number" id="tamount" name="amount" step="0.01" inputmode="decimal"
-               placeholder="blank = remainder">
-      </div>
-    </div>
-    <div class="field">
-      <label for="tnote">Note</label>
-      <input type="text" id="tnote" name="note" maxlength="200">
-    </div>
-    <button type="submit">Add</button>
-  </form>
-</details>
-
-{% if transfers %}
-<details>
-  <summary>Remove a transfer</summary>
-  <table><tbody>
-  {% for transfer, amount in transfers %}
-    <tr>
-      <td>{{ transfer.label }}</td>
-      <td class="shrink">
-        <form method="post" action="/payday/transfers/{{ transfer.id }}/delete" class="inline-form">
-          <button class="tiny" type="submit">delete</button>
-        </form>
-      </td>
-    </tr>
-  {% endfor %}
-  </tbody></table>
-</details>
-{% endif %}
 {% endblock %}

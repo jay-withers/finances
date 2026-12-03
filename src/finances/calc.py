@@ -22,6 +22,7 @@ from .model import (
     Category,
     Document,
     Line,
+    PaydayRun,
     Pot,
     PotEntry,
     Renewal,
@@ -64,10 +65,28 @@ def pot_balances(doc: Document) -> dict[str, int]:
     return balances
 
 
-def pots_total(doc: Document) -> int:
-    """The combined balance of every live pot."""
+def held_pots(doc: Document) -> list[Pot]:
+    """The pots that hold the savings: every live one, and any archived with
+    money in it. Only an empty pot can be archived now, but one archived before
+    that rule still holds its money."""
     balances = pot_balances(doc)
-    return sum(balances[p.id] for p in doc.pots if not p.archived)
+    return [p for p in doc.pots if not p.archived or balances[p.id]]
+
+
+def pots_total(doc: Document) -> int:
+    """The combined balance of every pot, archived ones too, so it is always
+    the newest closing of `pots_ledger_months` and the insights chart."""
+    return sum(pot_balances(doc).values())
+
+
+def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
+    """What a payday run put in each pot, by pot id. A pot it skipped, or whose
+    entry was deleted since, isn't there."""
+    amounts: dict[str, int] = {}
+    for entry in doc.pot_entries:
+        if entry.id in run.entry_ids:
+            amounts[entry.pot_id] = amounts.get(entry.pot_id, 0) + entry.amount_pence
+    return amounts
 
 
 def payday_pots(doc: Document) -> list[Pot]:
@@ -144,9 +163,8 @@ def pots_ledger_months(doc: Document) -> list[LedgerMonth]:
 
     Archived pots stay in: archiving is about what happens next, and taking
     their entries out would rewrite the totals of months they were live in.
-    So the newest closing is every pot's balance, which is `pots_total` plus
-    whatever an archived pot still holds (normally nothing). Entries for a pot
-    that no longer exists are left out, as `pot_balances` leaves them out.
+    So the newest closing is every pot's balance, `pots_total`. Entries for a
+    pot that no longer exists are left out, as `pot_balances` leaves them out.
     """
     known = {p.id for p in doc.pots}
     return ledger_months([e for e in doc.pot_entries if e.pot_id in known])

@@ -5,6 +5,7 @@
    `pot_names` is given only for the all-pots ledger: each entry is then
    labelled with, and links to, its pot, and there is no delete button (that
    lives on the pot's own page, beside the entry it removes). #}
+{% from "_form.html" import delete_step %}
 {% macro ledger_month(m, open=false, pot_id=none, pot_names=none) %}
 {% set key = m.month.strftime('%Y-%m') %}
 <details class="month" id="month-{{ key }}" {{ 'open' if open }}>
@@ -28,7 +29,7 @@
         <td class="shrink muted">{{ entry.on.strftime('%-d %b') }}</td>
         <td>
           {% if pot_names %}
-            <a href="/pots/{{ entry.pot_id }}" style="text-decoration:none">{{ pot_names[entry.pot_id] }}</a>
+            <a href="/pots/{{ entry.pot_id }}" style="text-decoration:none">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
             {% if entry.note or entry.kind == 'opening' %}
               <br><span class="muted">{{ entry.note or 'imported' }}</span>
             {% endif %}
@@ -42,11 +43,8 @@
         </td>
         {% if pot_id %}
         <td class="shrink">
-          <form method="post" action="/pots/{{ pot_id }}/entry/{{ entry.id }}/delete" class="inline-form">
-            {# So the page comes back with this month still open. #}
-            <input type="hidden" name="month" value="{{ key }}">
-            <button class="tiny" type="submit">delete</button>
-          </form>
+          {# The month, so the page comes back with it still open. #}
+          {{ delete_step(entry.amount_pence | money, action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete', hidden={'month': key}) }}
         </td>
         {% endif %}
       </tr>

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
+{% from "_form.html" import problem %}
 {% block subtitle %}spare {{ summary.spare | money }}{% endblock %}
 {% block body %}
 
@@ -27,7 +28,7 @@
 {% macro rows(lines) %}
   {% for line in lines %}
     <tr class="{{ '' if line.active else 'dim' }}">
-      <td><a href="/monthly/{{ line.id }}" style="text-decoration:none">{{ line.name }}</a>
+      <td><a href="/monthly/{{ line.id }}" style="text-decoration:none">{{ line.name or 'Unnamed line' }}</a>
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
       <td class="num">{{ line.amount_pence | money }}</td>
     </tr>
@@ -59,26 +60,29 @@
   </tfoot>
 </table>
 
-<details>
+{% set form = form_at(request, '/monthly/add') %}
+<details{% if form.error %} open{% endif %}>
   <summary>Add a line</summary>
   <form method="post" action="/monthly/add" class="card">
+    {{ problem(form.error) }}
     <div class="field">
       <label for="kind">Which side</label>
       <select id="kind" name="kind">
         <option value="outgoing">Money out</option>
-        <option value="income">Money in</option>
+        <option value="income" {{ 'selected' if form.value('kind') == 'income' }}>Money in</option>
       </select>
     </div>
     {# Money out only: a money-in line ignores it. #}
-    {{ category_field(none) }}
+    {{ category_field(form.value('category', none)) }}
     <div class="row">
       <div class="field">
         <label for="name">Name</label>
-        <input type="text" id="name" name="name" required>
+        <input type="text" id="name" name="name" value="{{ form.value('name') }}" required>
       </div>
       <div class="field">
         <label for="amount">Amount</label>
-        <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal">
+        <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
+               value="{{ form.value('amount') }}" required>
       </div>
     </div>
     <button type="submit">Add</button>

@@ -31,12 +31,12 @@ def _line(doc: Document, name: str) -> Line:
 
 
 def _money_in_form(page: str) -> str:
-    start = page.index('action="/payday/income"')
-    return page[start : page.index("</form>", start)]
+    start = page.index('id="money-in"')
+    return page[start : page.index('id="transfers"', start)]
 
 
 def _transfers_form(page: str) -> str:
-    start = page.index('action="/payday/transfers"')
+    start = page.index('id="transfers"')
     return page[start : page.index("</form>", start)]
 
 

@@ -97,7 +97,7 @@ def test_a_renewal_opens_in_edit_mode_from_its_name(signed_in: Page) -> None:
 def test_a_recorded_payday_shows_as_already_run(signed_in: Page) -> None:
     page = signed_in
     page.goto("/payday")
-    page.click('form[action="/payday/run"] [type="submit"]')
+    page.get_by_role("button", name="Record payday").click()
     page.wait_for_url("**/pots*")
 
     page.goto("/payday")

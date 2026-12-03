@@ -5,7 +5,7 @@
   <div class="field">
     <label for="{{ id }}">Category</label>
     <select id="{{ id }}" name="category">
-      <option value="guess" {{ 'selected' if not current }}>{% if guess %}Not chosen (looks like {{ category_labels[guess] }}){% else %}Guess from the name{% endif %}</option>
+      <option value="guess" {{ 'selected' if current in (none, '', 'guess') }}>{% if guess %}Not chosen (looks like {{ category_labels[guess] }}){% else %}Guess from the name{% endif %}</option>
       {% for value, label in category_labels.items() %}
       <option value="{{ value }}" {{ 'selected' if current == value }}>{{ label }}</option>
       {% endfor %}

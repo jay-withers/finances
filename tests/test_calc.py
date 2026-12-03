@@ -820,13 +820,16 @@ def ledgers(draw: st.DrawFn) -> Document:
 
 
 @given(ledgers())
-def test_every_balance_is_its_ledger_and_the_total_is_the_live_pots(doc: Document):
+def test_every_balance_is_its_ledger_and_every_total_is_the_same(doc: Document):
+    """The Savings total, the pots listed above it and the newest month agree,
+    archived pots or not."""
     balances = calc.pot_balances(doc)
     assert set(balances) == {p.id for p in doc.pots}
     for pot in doc.pots:
         assert balances[pot.id] == calc.pot_balance(doc, pot.id)
-    live = {p.id for p in doc.pots if not p.archived}
-    assert calc.pots_total(doc) == sum(e.amount_pence for e in doc.pot_entries if e.pot_id in live)
+    assert calc.pots_total(doc) == sum(balances[p.id] for p in calc.held_pots(doc))
+    months = calc.pots_ledger_months(doc)
+    assert calc.pots_total(doc) == (months[0].closing if months else 0)
 
 
 @given(ledgers())
