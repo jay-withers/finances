@@ -579,16 +579,28 @@ def due_renewals(doc: Document, today: date) -> list[Renewal]:
 # --- wealth -------------------------------------------------------------------
 
 
-def wealth_total(doc: Document) -> int:
-    """The household's current valuation: the newest snapshot of each account.
+def last_valued(history: list[WealthSnapshot]) -> WealthSnapshot | None:
+    """The newest valuation with a current figure. `history` is newest first
+    (`Document.snapshots_for`). One recorded for the projection alone, or
+    cleared before that was refused, doesn't make an account worth nothing."""
+    return next((s for s in history if s.current_pence is not None), None)
 
-    Accounts with no snapshot contribute nothing rather than breaking the sum —
+
+def last_projected(history: list[WealthSnapshot]) -> WealthSnapshot | None:
+    """`last_valued`, for the yearly projection."""
+    return next((s for s in history if s.yearly_projection_pence is not None), None)
+
+
+def wealth_total(doc: Document) -> int:
+    """The household's current valuation: the last known one of each account.
+
+    Accounts never valued contribute nothing rather than breaking the sum —
     the Army and State pensions have a projection but no current value, which
     is exactly the spreadsheet's own `C6 = SUM(C2:C5)` over two blank cells.
     """
     total = 0
     for account in doc.wealth_accounts:
-        snapshot = doc.latest_snapshot(account.id)
+        snapshot = last_valued(doc.snapshots_for(account.id))
         if snapshot and snapshot.current_pence is not None:
             total += snapshot.current_pence
     return total
@@ -602,7 +614,7 @@ def projection_total(doc: Document) -> int:
     """
     total = 0
     for account in doc.wealth_accounts:
-        snapshot = doc.latest_snapshot(account.id)
+        snapshot = last_projected(doc.snapshots_for(account.id))
         if snapshot and snapshot.yearly_projection_pence is not None:
             total += snapshot.yearly_projection_pence
     return total
@@ -622,10 +634,12 @@ def valued_readings(snapshots: list[WealthSnapshot]) -> list[tuple[date, int]]:
     """(as_of, current_pence) for the snapshots that have a current figure, oldest first.
 
     `snapshots_for` includes rows recorded for the projection alone, with no
-    current figure; anything plotting or comparing valuations skips those.
+    current figure; anything plotting or comparing valuations skips those. It is
+    newest first, so it is turned round before the sort: two on one day then
+    stay in the order they were recorded, the correction last.
     """
     return sorted(
-        ((s.as_of, s.current_pence) for s in snapshots if s.current_pence is not None),
+        ((s.as_of, s.current_pence) for s in snapshots[::-1] if s.current_pence is not None),
         key=lambda pair: pair[0],
     )
 
@@ -746,7 +760,8 @@ def retirement_estimate_total(doc: Document, today: date) -> int:
     """
     total = 0
     for account in doc.wealth_accounts:
-        estimate = projected_retirement_value(account, doc.latest_snapshot(account.id), today)
+        valued = last_valued(doc.snapshots_for(account.id))
+        estimate = projected_retirement_value(account, valued, today)
         if estimate is not None:
             total += estimate
     return total

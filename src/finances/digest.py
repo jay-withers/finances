@@ -206,7 +206,7 @@ def _html(
     else:
         body = (
             '<p style="color:#2e7d32">Nothing needs attention. Checked '
-            f"{len(doc.renewals)} renewal(s), {len(doc.pots)} pot(s) and "
+            f"{len(doc.renewals)} renewal(s), {len(calc.held_pots(doc))} pot(s) and "
             f"{len(doc.wealth_accounts)} wealth account(s).</p>"
         )
 

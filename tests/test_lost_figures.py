@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from finances import store
+from finances import calc, store
 from finances.model import (
     Document,
     Line,
@@ -56,6 +56,7 @@ class _Forms(HTMLParser):
         # Every button that deletes, and whether it sits in a closed toggle of
         # its own (a second tap) rather than only in a list that opens once.
         self.deletes: list[tuple[str, bool]] = []
+        self.choices: list[tuple[str, str]] = []  # each named button's name and value
         self.toggles: list[bool] = []  # each open <details>: starts closed?
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -82,6 +83,8 @@ class _Forms(HTMLParser):
         if tag == "button":
             action = a.get("formaction", self.form.action)
             self.form.actions.append(action)
+            if name:
+                self.choices.append((name, a.get("value", "")))
             if action.endswith("/delete"):
                 self.deletes.append((action, bool(self.toggles) and self.toggles[-1]))
 
@@ -110,6 +113,7 @@ class Screen:
         parser = _Forms()
         parser.feed(response.text)
         self.forms, self.deletes = parser.forms, parser.deletes
+        self.choices = parser.choices
         self.text = re.sub(r"\s+", " ", " ".join(parser.text))
 
     @property
@@ -119,8 +123,11 @@ class Screen:
     def form(self, action: str) -> Form:
         return next(f for f in self.forms if action in (f.action, *f.actions))
 
-    def press(self, action: str, *, tick: Any = (), untick: Any = (), **typed: str) -> Screen:
-        """Type into the form holding the button that posts to `action`, press it."""
+    def press(
+        self, action: str, *, tick: Any = (), untick: Any = (), choose: str = "", **typed: str
+    ) -> Screen:
+        """Type into the form holding the button that posts to `action`, press it.
+        `choose` is the value of the button pressed, where there are several."""
         fields = self.form(action).fields
         assert set(typed) <= {name for name, _, _ in fields}, "no such box"
         sent = [
@@ -128,6 +135,8 @@ class Screen:
             for name, value, on in fields
             if (on or name in tick) and name not in untick
         ]
+        if choose:
+            sent.append(next(c for c in self.choices if c[1] == choose))
         return Screen(
             self.client,
             self.client.post(
@@ -254,6 +263,174 @@ def test_a_payday_with_every_box_blank_is_refused(client):
     assert reload().payday_run_for("2026-09") is None
 
 
+# --- 1b. a recorded payday given a date in another month ----------------------
+
+# The doc's balances before any payday.
+HOLIDAYS, CAR = 127_500, -10_000
+
+
+def balances() -> tuple[int, int]:
+    document = reload()
+    held = calc.pot_balances(document)
+    return held[pot_id("Holidays")], held[pot_id("Car")]
+
+
+def months() -> list[str]:
+    return sorted(r.month for r in reload().payday_runs)
+
+
+def asked_about_october(client: Any) -> Screen:
+    """September's payday (5 and 6) given October's date, and Holidays changed."""
+    record(client, Holidays="5", Car="6")
+    screen = record(client, on="2026-10-01", Holidays="7")
+    assert screen.refused
+    return screen
+
+
+def settle(client: Any, asked: Screen, choice: str) -> tuple[Screen, str]:
+    """Where a choice is confirmed, and the button that does it: moving is a
+    button on the page, a separate payday a link to a page of its own."""
+    if choice == "move":
+        return asked, "move"
+    link = re.search(r'href="(/payday\?on=[^"]+)"', asked.response.text)
+    assert link
+    return open_page(client, link[1]), ""
+
+
+def test_a_new_month_asks_and_changes_nothing_yet(client):
+    screen = asked_about_october(client)
+    assert months() == ["2026-09"]
+    assert balances() == (HOLIDAYS + 500, CAR + 600)
+    assert screen.box("/payday/run", "on") == "2026-10-01"
+    assert screen.box("/payday/run", f"amount_{pot_id('Holidays')}") == "7"
+
+
+def test_moving_the_payday_counts_it_once(client):
+    assert not asked_about_october(client).press("/payday/run", choose="move").refused
+    assert months() == ["2026-10"]
+    assert topped_up("2026-10") == {"Holidays": 700, "Car": 600}
+    assert balances() == (HOLIDAYS + 700, CAR + 600)
+
+
+def test_a_separate_payday_leaves_the_first_one_alone(client):
+    page, _ = settle(client, asked_about_october(client), "separate")
+    assert months() == ["2026-09"], "opening it records nothing"
+    assert not page.press("/payday/run").refused
+    assert months() == ["2026-09", "2026-10"]
+    assert topped_up("2026-09") == {"Holidays": 500, "Car": 600}
+    # The usual amounts, not September's one-off ones.
+    assert topped_up("2026-10") == {"Holidays": 45_000, "Car": 5_000}
+    assert balances() == (HOLIDAYS + 45_500, CAR + 5_600)
+
+
+@pytest.mark.parametrize("choice", ["move", "separate"])
+def test_choosing_twice_counts_once(client, choice):
+    screen, button = settle(client, asked_about_october(client), choice)
+    screen.press("/payday/run", choose=button)
+    after = balances(), months()
+    screen.press("/payday/run", choose=button)
+    assert (balances(), months()) == after
+
+
+@pytest.mark.parametrize("choice", ["move", "separate"])
+def test_a_choice_never_replaces_the_month_another_tab_recorded(client, choice):
+    screen, button = settle(client, asked_about_october(client), choice)
+    document = reload()
+    entry = PotEntry(
+        pot_id=pot_id("Holidays"), on=date(2026, 10, 2), amount_pence=9900, kind="payday"
+    )
+    document.pot_entries.append(entry)
+    document.payday_runs.append(
+        PaydayRun(month="2026-10", run_on=date(2026, 10, 2), entry_ids=[entry.id])
+    )
+    store.save(document, store.load()[1])
+    assert screen.press("/payday/run", choose=button).refused
+    assert topped_up("2026-10") == {"Holidays": 9900}
+    assert topped_up("2026-09") == {"Holidays": 500, "Car": 600}
+
+
+def test_moving_keeps_a_correction_made_in_another_tab(client):
+    screen = asked_about_october(client)
+    record(client, Car="60")
+    screen.press("/payday/run", choose="move")
+    assert [topped_up(m)["Car"] for m in months()] == [6000]
+
+
+def test_moving_onto_a_recorded_month_never_replaces_it_silently(client):
+    record(client, on="2026-08-28", Holidays="1", Car="2")
+    record(client, Holidays="5", Car="6")
+    screen = record(client, on="2026-08-30", Holidays="7")
+    assert screen.refused
+    assert topped_up("2026-08") == {"Holidays": 100, "Car": 200}
+    assert topped_up("2026-09") == {"Holidays": 500, "Car": 600}
+
+
+@pytest.mark.parametrize("choice", ["move", "separate"])
+def test_putting_the_date_back_before_choosing_is_a_plain_correction(client, choice):
+    screen, button = settle(client, asked_about_october(client), choice)
+    screen.press("/payday/run", choose=button, on="2026-09-21")
+    assert months() == ["2026-09"]
+    assert balances() in ((HOLIDAYS + 700, CAR + 600), (HOLIDAYS + 500, CAR + 600))
+
+
+def test_saving_transfers_while_being_asked_still_asks(client):
+    saved = asked_about_october(client).press("/payday/transfers")
+    assert saved.box("/payday/run", f"amount_{pot_id('Holidays')}") == "7"
+    assert saved.press("/payday/run").refused
+    assert months() == ["2026-09"]
+
+
+# --- 1c. a page left open while a pot changes ---------------------------------
+
+
+@pytest.mark.parametrize("change", ["archived", "counts"])
+def test_an_open_page_puts_nothing_in_a_pot_that_left_payday(client, change):
+    document = reload()
+    document.pots.append(Pot(name="Gifts", monthly_pence=2500))
+    store.save(document, store.load()[1])
+    stale = open_page(client, "/payday")
+    path = f"/pots/{pot_id('Gifts')}"
+    flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
+    assert not open_page(client, path).press(f"{path}/edit", **flip).refused
+    done = stale.press("/payday/run")
+    assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
+    # Recorded for the others, or refused: never neither.
+    assert done.refused or topped_up("2026-09") == {"Holidays": 45_000, "Car": 5_000}
+
+
+@pytest.mark.parametrize("change", ["archived", "counts"])
+def test_an_open_correction_adds_nothing_to_a_pot_that_left_payday(client, change):
+    """The run's own figure stays, but a page opened before can't raise it."""
+    document = reload()
+    document.pots.append(Pot(name="Gifts", monthly_pence=2500))
+    store.save(document, store.load()[1])
+    record(client, Gifts="25")
+    path = f"/pots/{pot_id('Gifts')}"
+    open_page(client, path).press(f"{path}/entry", amount="25")  # spent, so it is empty
+    stale = open_page(client, "/payday")
+    flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
+    assert not open_page(client, path).press(f"{path}/edit", **flip).refused
+    stale.press("/payday/run", **{f"amount_{pot_id('Gifts')}": "50"})
+    assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
+
+
+def test_moving_onto_an_identical_payday_says_so(client):
+    """Most months' paydays are the same figures, so this is not a double tap."""
+    record(client, on="2026-08-28", Holidays="5", Car="6")
+    record(client, on="2026-09-20", Holidays="5", Car="6")
+    assert record(client, on="2026-08-28").refused
+
+
+def test_a_run_stored_with_no_entries_is_not_replaced_unseen(client):
+    """What an all-zero payday looked like before zeros were kept."""
+    stale = open_page(client, "/payday")
+    document = reload()
+    document.payday_runs.append(PaydayRun(month="2026-09", run_on=date(2026, 9, 18)))
+    store.save(document, store.load()[1])
+    assert stale.press("/payday/run").refused
+    assert balances() == (HOLIDAYS, CAR)
+
+
 # --- 2. valuations ------------------------------------------------------------
 
 
@@ -286,6 +463,43 @@ def test_a_pension_worth_nothing_can_say_so(client):
 def test_an_income_only_pension_still_takes_a_valuation(client):
     assert not value(client, "Army", current="", projection="9000").refused
     assert snapshots("Army")[0].yearly_projection_pence == 900_000
+
+
+@pytest.mark.parametrize("typed", [{"current": "-5"}, {"projection": "-5"}])
+def test_a_valuation_cannot_be_negative(client, typed):
+    assert value(client, "A Pension", **typed).refused
+    assert len(snapshots("A Pension")) == 1
+
+
+def test_a_valuation_is_dated_today_at_the_latest(client):
+    """By the server's clock, which is UTC: just after midnight in summer the
+    household is already on the next day, so one more is allowed."""
+    assert value(client, "A Pension", as_of="2026-09-22", current="5").refused
+    assert not value(client, "A Pension", as_of="2026-09-21", current="5").refused
+    assert not value(client, "A Pension", as_of="2026-09-20", current="5").refused
+
+
+def test_an_older_valuation_needs_only_the_figures_there_are(client):
+    added = value(client, "A Pension", as_of="2025-01-01", current="", projection="1000")
+    assert not added.refused, added.text
+    assert "£23,679" in open_page(client, "/").text
+    blank = value(client, "A Pension", as_of="2025-01-02", current="", projection="")
+    assert blank.refused
+
+
+def test_deleting_the_newest_valuation_falls_back_on_one_with_a_value(client):
+    """A partial older one can become the newest, which the totals read."""
+    value(client, "A Pension", as_of="2026-05-01", current="30000", projection="")
+    value(client, "A Pension", as_of="2026-04-30", current="", projection="1000")
+    newest = snapshots("A Pension")[0]
+    account = newest.account_id
+    open_page(client, "/wealth").press(f"/wealth/{account}/snapshot/{newest.id}/delete")
+    assert "£23,679" in open_page(client, "/").text
+
+
+def test_a_second_valuation_on_the_latest_day_needs_every_figure(client):
+    """The later of two on one day is the one the totals read."""
+    assert value(client, "A Pension", as_of="2026-04-29", current="", projection="1").refused
 
 
 # --- 3. deletes ---------------------------------------------------------------

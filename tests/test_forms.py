@@ -220,7 +220,7 @@ def test_a_correction_keeps_a_pot_that_is_no_longer_topped_up(client, stored):
     assert payday_amounts(reload(), "2026-12") == {"Holidays": 100, "Car": 5_000}
 
 
-MOVE, SEPARATE = {"as": "move"}, {"as": "separate"}
+MOVE = {"as": "move"}
 
 
 def test_a_recorded_paydays_date_moved_to_another_month_asks_which_is_meant(client, paid):
@@ -230,7 +230,7 @@ def test_a_recorded_paydays_date_moved_to_another_month_asks_which_is_meant(clie
     assert response.status_code == 409
     assert reload() == paid
     assert "Move December's payday" in visible(response.text)
-    assert "Record a separate payday" in visible(response.text)
+    assert 'href="/payday?on=2026-10-28"' in response.text
     fields = form(response.text, "/payday/run").fields
     assert (fields["on"], fields[car]) == ("2026-10-28", "5")
     # Saving something else from there doesn't settle it either.
@@ -244,21 +244,37 @@ def test_a_recorded_paydays_date_moved_to_another_month_asks_which_is_meant(clie
     assert len([e for e in after.pot_entries if e.kind == "payday"]) == 4
 
 
-def test_a_moved_date_can_record_a_separate_payday(client, paid):
+def test_a_moved_date_never_replaces_a_payday_already_there(client, paid):
+    """The date can be changed again once the choice is on the page."""
     page = submit(client, "/payday", "/payday/run", on="2026-10-28").text
-    submit(client, page, "/payday/run", SEPARATE)
-    after = reload()
-    assert payday_amounts(after, "2026-12") == payday_amounts(after, "2026-10")
-    assert len(after.payday_runs) == 3
-
-
-def test_a_separate_payday_never_replaces_one_already_there(client, paid):
-    """The date can be changed again once the choices are on the page."""
-    page = submit(client, "/payday", "/payday/run", on="2026-10-28").text
-    for on in ("2026-12-01", "2026-11-01"):
-        assert submit(client, page, "/payday/run", SEPARATE, on=on).status_code == 409
     assert submit(client, page, "/payday/run", MOVE, on="2026-11-01").status_code == 409
     assert reload() == paid
+
+
+def test_a_payday_page_opened_for_a_date_starts_from_that_month(client, paid):
+    holidays = f"amount_{pot(paid, 'Holidays')}"
+    fields = form(client.get("/payday?on=2026-10-28").text, "/payday/run").fields
+    assert (fields["on"], fields[holidays]) == ("2026-10-28", "450.00")
+    fields = form(client.get("/payday?on=2026-11-03").text, "/payday/run").fields
+    assert (fields["on"], fields[holidays]) == ("2026-11-28", "111.00")
+
+
+@pytest.mark.parametrize("on", ["0026-10-28", "2062-10-28", "soon"])
+def test_a_payday_page_for_a_date_that_cannot_be_right_is_refused(client, on):
+    response = client.get(f"/payday?on={on}", headers=HTML)
+    assert response.status_code == 422
+    assert 'class="btn" href="/payday"' in response.text
+
+
+def test_a_payday_whose_entries_were_deleted_opens_with_the_usual_amounts(client, paid):
+    """All zeros looks the same once stored, and Replace then did nothing."""
+    for entry in paid.pot_entries:
+        if entry.on == date(2026, 12, 2):
+            client.post(f"/pots/{entry.pot_id}/entry/{entry.id}/delete")
+    page = client.get("/payday").text
+    assert "Nothing is recorded for it now" in visible(page)
+    submit(client, page, "/payday/run")
+    assert payday_amounts(reload(), "2026-12") == {"Holidays": 45_000, "Car": 5_000}
 
 
 def test_a_payday_corrected_elsewhere_is_not_moved_unseen(client, paid):
@@ -275,8 +291,11 @@ def test_a_payday_moved_elsewhere_is_not_recorded_again_by_an_open_page(client, 
     page = client.get("/payday").text
     moving = submit(client, page, "/payday/run", on="2026-10-28").text
     submit(client, moving, "/payday/run", MOVE)
-    assert submit(client, page, "/payday/run").status_code == 409
+    response = submit(client, page, "/payday/run")
+    assert response.status_code == 409
     assert reload().payday_run_for("2026-12") is None
+    # The date that was posted, not the one it was moved to.
+    assert form(response.text, "/payday/run").fields["on"] == "2026-12-02"
 
 
 def test_a_page_left_open_cannot_top_up_a_pot_archived_since(client, stored):
@@ -448,7 +467,7 @@ def test_an_older_valuation_needs_only_the_figures_it_has(client, stored):
 def test_a_valuation_cannot_be_dated_after_today(client, stored):
     """It would be the newest until then, hiding every real one."""
     action = f"/wealth/{stored.wealth_accounts[0].id}/snapshot"
-    assert submit(client, "/wealth", action, as_of="2026-12-04").status_code == 422
+    assert submit(client, "/wealth", action, as_of="2026-12-05").status_code == 422
     assert submit(client, "/wealth", action, as_of="2026-12-03").status_code == 200
 
 
@@ -520,7 +539,14 @@ def test_an_empty_archived_pot_is_counted_nowhere(client, stored):
     stored.pots.append(Pot(name="Old", archived=True))
     store.save(stored)
     assert "£7,475 across 3 " in visible(client.get("/pots").text)
-    assert "across 3 pot(s)" in digest.compose(stored, date(2026, 12, 3)).text
+    stored.renewals, stored.wealth_accounts, stored.wealth_snapshots = [], [], []
+    stored.pot_entries.append(
+        PotEntry(pot_id=stored.pots[1].id, on=date(2026, 9, 3), amount_pence=10_000)
+    )
+    email = digest.compose(stored, date(2026, 9, 20))
+    assert "across 3 pot(s)" in email.text
+    assert "Nothing needs attention" in email.text and "3 pot(s)" in email.html
+    assert "4 pot(s)" not in email.text + email.html
 
 
 # --- refused input comes back on its form -------------------------------------
@@ -725,3 +751,29 @@ def test_a_growth_rate_shows_as_it_was_typed(client, stored):
     path = f"/wealth/accounts/{stored.wealth_accounts[0].id}"
     submit(client, "/wealth", path, assumed_growth_rate="7")
     assert form(client.get("/wealth").text, path).fields["assumed_growth_rate"] == "7"
+
+
+def test_a_figure_missing_from_the_latest_valuation_is_the_last_known(client, stored):
+    """One cleared before that was refused took the account out of the totals."""
+    pension, army = stored.wealth_accounts[:2]
+    for account in (pension, army):
+        stored.wealth_snapshots.append(
+            WealthSnapshot(account_id=account.id, as_of=date(2026, 12, 1))
+        )
+    store.save(stored)
+    assert calc.wealth_total(stored) == 2_367_900
+    assert calc.projection_total(stored) == 2_000_000
+    page = client.get("/wealth").text
+    # The account's own row says it too, and from when.
+    assert "£23,679 from 29 Apr 26" in visible(page)
+    assert form(page, f"/wealth/{pension.id}/snapshot").fields["current"] == "23679.00"
+
+
+def test_the_trend_ends_on_a_same_day_correction(stored):
+    account = stored.wealth_accounts[0].id
+    for pence in (99_999_900, 2_400_000):
+        stored.wealth_snapshots.append(
+            WealthSnapshot(account_id=account, as_of=date(2026, 12, 3), current_pence=pence)
+        )
+    history = stored.snapshots_for(account)
+    assert calc.valued_readings(history)[-1] == (date(2026, 12, 3), 2_400_000)

@@ -3,22 +3,24 @@
 {% block subtitle %}{{ today.strftime('%B %Y') }}{% endblock %}
 {% block body %}
 
+{% set start = 'The boxes start from what was recorded.' if recorded else 'Nothing is recorded for it now, so the boxes start from the usual amounts.' %}
 {% if existing %}
   {# Re-running is how a mistake gets corrected, so it is allowed — but it has
      to be obvious that it replaces rather than adds, or the balances double. #}
   <div class="item urgent">
     <span class="what">Payday already run for {{ existing.run_on.strftime('%B') }}</span><br>
     <span class="why">
-      Recorded {{ existing.run_on.strftime('%-d %b') }}. The boxes start from what was recorded.
-      Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.
+      Recorded {{ existing.run_on.strftime('%-d %b') }}. {{ start }}
+      {% if recorded %}Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.{% endif %}
     </span>
   </div>
 {% elif moving %}
   <div class="item urgent">
     <span class="what">This date is outside {{ moving.run_on.strftime('%B') }}</span><br>
     <span class="why">
-      The boxes start from the payday recorded {{ moving.run_on.strftime('%-d %b') }}.
-      Move it to the new date, or keep it and record another.
+      This is the payday recorded {{ moving.run_on.strftime('%-d %b') }}. {{ start }}
+      Move it to the new date, or record a separate one: that starts a new page
+      from the usual amounts, without anything typed on this one.
     </span>
   </div>
 {% endif %}
@@ -74,7 +76,7 @@
     </table>
     {% if rows and moving %}
     <button type="submit" formaction="/payday/run" name="as" value="move">Move {{ moving.run_on.strftime('%B') }}'s payday</button>
-    <button class="ghost" type="submit" formaction="/payday/run" name="as" value="separate">Record a separate payday</button>
+    <a class="btn ghost" href="/payday?on={{ boxes['on'] }}">Record a separate payday</a>
     {% elif rows %}
     <button type="submit" formaction="/payday/run">
       {%- if existing %}Replace {{ existing.run_on.strftime('%B') }}'s payday{% else %}Record payday{% endif -%}

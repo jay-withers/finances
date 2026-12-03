@@ -23,7 +23,7 @@ import pathlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from appkit import csrf
@@ -528,9 +528,10 @@ def _opened(doc: Document, post: PaydayPost) -> PaydayRun | None:
 
 
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
-def payday_form(request: Request) -> Any:
-    """The payday page. After a refusal, or a save that left a payday typed but
-    not recorded, `request.state.payday` is what was typed, shown again."""
+def payday_form(request: Request, on: str = "") -> Any:
+    """The payday page, for `on`'s month or this one. After a refusal, or a save
+    that left a payday typed but not recorded, `request.state.payday` is what
+    was typed, shown again."""
     doc, _etag = store.load()
     today = _today()
     post: PaydayPost = getattr(request.state, "payday", None) or PaydayPost({})
@@ -538,10 +539,13 @@ def payday_form(request: Request) -> Any:
     # The payday being corrected: the one in the month typed, else the one the
     # page was showing, whose date is then being moved out of its month.
     opened = _opened(doc, post)
-    try:
-        month = calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
-    except InvalidInput:
-        month = opened.month if opened else calc.current_month(today)
+    if on:
+        month = calc.current_month(forms.recorded_day(on, today))
+    else:
+        try:
+            month = calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
+        except InvalidInput:
+            month = opened.month if opened else calc.current_month(today)
     existing = doc.payday_run_for(month)
     run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
@@ -554,9 +558,10 @@ def payday_form(request: Request) -> Any:
     pots = calc.payday_pots(doc)
     pots += [p for p in doc.pots if p.id in recorded and p not in pots]
     for pot in pots:
-        # A pot the run skipped is blank, but a run that put nothing anywhere
-        # was typed as 0, and all blanks couldn't be saved again.
-        usual = recorded.get(pot.id, None if recorded else 0) if run else pot.monthly_pence
+        # A pot the run skipped is blank. A run with nothing in it opens on the
+        # usual amounts: it was either all zeros or had its entries deleted from
+        # the pots' pages, and nothing stored says which.
+        usual = recorded.get(pot.id) if recorded else pot.monthly_pence
         loaded[f"amount_{pot.id}"] = "" if usual is None else format_pounds(usual)
     for line in doc.income:
         loaded[f"funds_{line.id}"] = "1" if line.funds_payday else ""
@@ -572,6 +577,9 @@ def payday_form(request: Request) -> Any:
         # Nothing new to show, so the payday's boxes stay exactly as they were.
         # Otherwise only what was typed stays, over the run's own figures.
         boxes |= post.top_ups().posted
+    if existing is None:
+        # Never the date the payday the page was showing has been moved to.
+        boxes["on"] = post.posted.get("on", on or loaded["on"])
     balances = calc.pot_balances(doc)
     rows = []
     for pot in pots:
@@ -593,13 +601,14 @@ def payday_form(request: Request) -> Any:
             "loaded": json.dumps(loaded),
             "rows": rows,
             "existing": existing,
+            "recorded": recorded,
             "moving": None if existing else run,
             "seen": _seen(run),
             # Only for the figures as opened: nothing here adds up typed ones.
             "top_up_total": None
             if post.posted
             else sum(recorded.values())
-            if run
+            if recorded
             else calc.pots_monthly_total(doc),
             "income": [
                 (line, line.funds_payday if (new := post.switched(line.id)) is None else new)
@@ -698,17 +707,16 @@ def _run_to_replace(
     Asks, by refusing, rather than replace figures the page wasn't showing, or
     guess what a recorded payday's date moved to another month means.
     """
-    choice = post.posted.get("as")
     run = existing or _opened(doc, post)
-    if run is None or (existing is None and choice == "separate"):
+    if run is None:
         return None
-    if existing is None and choice != "move":
+    if existing is None and post.posted.get("as") != "move":
         raise InvalidInput(
             f"Not recorded yet: {on:%B %Y} is another month. Move the payday recorded on"
             f" {run.run_on:%-d %b}, or record a separate one?",
             status.HTTP_409_CONFLICT,
         )
-    if choice == "separate" or post.posted.get("seen") != _seen(run):
+    if post.posted.get("seen") != _seen(run):
         raise InvalidInput(
             f"Not recorded yet: {run.run_on:%B %Y} already has a payday. Check its figures"
             " below first.",
@@ -754,22 +762,25 @@ async def payday_run(request: Request) -> Any:
         existing = doc.payday_run_for(month)
         if (
             existing is not None
+            # Not a correction of another month's, which would look saved.
+            and _opened(doc, post) in (None, existing)
             and existing.run_on == on
             and calc.run_amounts(doc, existing) == amounts
         ):
             return doc  # a double tap
         run = _run_to_replace(doc, post, existing, on)
 
-        # Only pots on the page now: one archived or switched off since it was
-        # opened is refused, not left out of what was just shown being paid in.
-        allowed = {p.id for p in calc.payday_pots(doc)}
-        if run is not None:
-            allowed |= calc.run_amounts(doc, run).keys()
+        # A pot archived or switched off since the page was opened keeps what
+        # the run gave it and gets no more. Refused, not left out of what was
+        # just shown being paid in.
+        recorded = calc.run_amounts(doc, run) if run else {}
+        topped_up = calc.payday_pots(doc)
         for pot in doc.pots:
-            if pot.id in amounts and pot.id not in allowed:
+            most = recorded.get(pot.id, 0)
+            if pot not in topped_up and amounts.get(pot.id, 0) > most:
+                keeps = f"it can keep the {format_money(most)} recorded" if most else "leave it out"
                 raise InvalidInput(
-                    f"Payday not recorded. {pot.name} isn't topped up on payday any more:"
-                    " check the figures without it, then record it again."
+                    f"Payday not recorded. {pot.name} isn't topped up on payday any more: {keeps}."
                 )
 
         if run is None:
@@ -1344,17 +1355,29 @@ def renewal_delete(renewal_id: str) -> Any:
 def wealth_page(request: Request) -> Any:
     doc, _etag = store.load()
     today = _today()
-    accounts = []
+    accounts: list[dict[str, Any]] = []
     for account in doc.wealth_accounts:
         history = doc.snapshots_for(account.id)
         latest = doc.latest_snapshot(account.id)
         age = (today - latest.as_of).days if latest else None
-        estimate = calc.projected_retirement_value(account, latest, today)
-        change = calc.valuation_change(history)
-        accounts.append((account, latest, age, history, _sparkline(history), estimate, change))
+        valued = calc.last_valued(history)
+        estimate = calc.projected_retirement_value(account, valued, today)
+        accounts.append(
+            {
+                "account": account,
+                "latest": latest,
+                "valued": valued,
+                "projected": calc.last_projected(history),
+                "age": age,
+                "history": history,
+                "sparkline": _sparkline(history),
+                "estimate": estimate,
+                "change": calc.valuation_change(history),
+            }
+        )
     # Still-contributing first: the one pension actually growing by choice
     # rather than by market luck is the one worth seeing without scrolling.
-    accounts.sort(key=lambda row: not row[0].still_contributing)
+    accounts.sort(key=lambda row: not row["account"].still_contributing)
     return templates.TemplateResponse(
         request,
         "wealth.html",
@@ -1438,10 +1461,11 @@ def wealth_snapshot_add(
     against the account's history, inside `change` so a retry after a lost
     write compares against the same history the first attempt did.
 
-    Every figure the last valuation had must be in a newer one: the totals read
-    only the newest, so a box left blank would take the account out of them.
+    Every figure the account has must be in a newer one: the totals fall back on
+    the last known, so a box left blank would pass an old figure off as today's.
     """
-    when = forms.day(as_of, _today())
+    # A day's leeway: the clock is UTC, an hour behind the household in summer.
+    when = forms.day(as_of, _today() + timedelta(days=1))
     current_pence = forms.amount_out(current, "A valuation") if current.strip() else None
     projection_pence = forms.amount_out(projection, "A projection") if projection.strip() else None
     if current_pence is None and projection_pence is None:
@@ -1452,12 +1476,12 @@ def wealth_snapshot_add(
             # Was a silent no-op that redirected back as if it had saved.
             raise InvalidInput("That account no longer exists.", status.HTTP_404_NOT_FOUND)
         history = doc.snapshots_for(account_id)
-        last = history[0] if history and history[0].as_of <= when else None
+        newest = not history or history[0].as_of <= when
         for what, figure, before in (
-            ("current figure", current_pence, last and last.current_pence),
-            ("yearly projection", projection_pence, last and last.yearly_projection_pence),
+            ("current figure", current_pence, calc.last_valued(history)),
+            ("yearly projection", projection_pence, calc.last_projected(history)),
         ):
-            if figure is None and before is not None:
+            if newest and figure is None and before is not None:
                 raise InvalidInput(f"The last valuation had a {what}. Type one, or 0.")
         doc.wealth_snapshots.append(
             WealthSnapshot(

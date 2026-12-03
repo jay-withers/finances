@@ -16,7 +16,16 @@
   </div>
 </div>
 
-{% for account, latest, age, history, sparkline, estimate, change in accounts %}
+{# A figure from before the latest valuation says when it is from. #}
+{% macro known(snapshot, pence, latest) %}
+  {{- pence | money }}
+  {%- if snapshot.id != latest.id %}<br><span class="muted">from {{ snapshot.as_of.strftime('%-d %b %y') }}</span>{% endif %}
+{%- endmacro %}
+
+{% for row in accounts %}
+  {% set account, latest, age, history = row.account, row.latest, row.age, row.history %}
+  {% set valued, projected = row.valued, row.projected %}
+  {% set sparkline, estimate, change = row.sparkline, row.estimate, row.change %}
   <h2>{{ account.company or 'Unnamed account' }}{% if account.still_contributing %} &middot; <span style="text-transform:none;letter-spacing:normal;color:var(--accent)">contributing</span>{% endif %}</h2>
   <div class="card">
     {% if sparkline and change %}
@@ -41,10 +50,10 @@
       <tbody>
       <tr>
         <td>Current pot</td>
-        <td class="num">{{ latest.current_pence | money if latest and latest.current_pence is not none else '—' }}</td>
+        <td class="num">{{ known(valued, valued.current_pence, latest) if valued else '—' }}</td>
       </tr>
-      {% if latest and latest.yearly_projection_pence is not none %}
-      <tr><td>Yearly projection</td><td class="num">{{ latest.yearly_projection_pence | money }}</td></tr>
+      {% if projected %}
+      <tr><td>Yearly projection</td><td class="num">{{ known(projected, projected.yearly_projection_pence, latest) }}</td></tr>
       {% endif %}
       {% if estimate is not none %}
       <tr>
@@ -53,8 +62,8 @@
           <span class="muted">est. for {{ account.target_retirement_year }}</span></td>
       </tr>
       {% endif %}
-      {% if latest and latest.year_growth is not none %}
-      <tr><td>Year growth</td><td class="num">{{ '%.2f' | format(latest.year_growth * 100) }}%</td></tr>
+      {% if valued and valued.year_growth is not none %}
+      <tr><td>Year growth</td><td class="num">{{ '%.2f' | format(valued.year_growth * 100) }}%</td></tr>
       {% endif %}
       {% if account.assumed_growth_rate is not none %}
       <tr>
@@ -90,13 +99,13 @@
           <div class="field">
             <label>Current</label>
             <input type="number" name="current" step="0.01" inputmode="decimal"
-                   value="{{ form.value('current', latest.current_pence | pounds if latest and latest.current_pence is not none else '') }}">
+                   value="{{ form.value('current', valued.current_pence | pounds if valued else '') }}">
           </div>
         </div>
         <div class="field">
           <label>Yearly projection</label>
           <input type="number" name="projection" step="0.01" inputmode="decimal"
-                 value="{{ form.value('projection', latest.yearly_projection_pence | pounds if latest and latest.yearly_projection_pence is not none else '') }}">
+                 value="{{ form.value('projection', projected.yearly_projection_pence | pounds if projected else '') }}">
         </div>
         {# Year growth is no longer typed in — it is worked out from this
            valuation against the previous one and just shown, above. #}
