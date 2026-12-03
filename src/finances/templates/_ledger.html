@@ -27,9 +27,9 @@
     {% for entry in m.entries %}
       <tr>
         <td class="shrink muted">{{ entry.on.strftime('%-d %b') }}</td>
-        <td>
+        <td{% if pot_names %} class="tap"{% endif %}>
           {% if pot_names %}
-            <a href="/pots/{{ entry.pot_id }}" style="text-decoration:none">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
+            <a href="/pots/{{ entry.pot_id }}">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
             {% if entry.note or entry.kind == 'opening' %}
               <br><span class="muted">{{ entry.note or 'imported' }}</span>
             {% endif %}

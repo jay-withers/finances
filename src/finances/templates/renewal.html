@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
 {% block title %}{{ renewal.kind or 'Unnamed renewal' }} &middot; finances{% endblock %}
-{% block subtitle %}<a href="/renewals">&larr; renewals</a>{% endblock %}
+{% block subtitle %}{{ renewal.kind or 'Unnamed renewal' }}{% endblock %}
+{% block back %}<a class="back" href="/renewals"><span class="arrow">&larr;</span> Renewals</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a renewal is to change it. #}
@@ -31,7 +32,7 @@
     </div>
   </div>
   <div class="field">
-    <label><input type="checkbox" name="rolling" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="rolling" value="1"
            {{ 'checked' if form.ticked('rolling', renewal.rolling) }}> Rolling — no end date, never chase it</label>
   </div>
   <div class="field">

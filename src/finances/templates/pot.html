@@ -3,7 +3,8 @@
 {% from "_purpose.html" import purpose_field %}
 {% from "_form.html" import problem %}
 {% block title %}{{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
-{% block subtitle %}<a href="/pots">&larr; pots</a>{% endblock %}
+{% block subtitle %}{{ pot.name or 'Unnamed pot' }}{% endblock %}
+{% block back %}<a class="back" href="/pots"><span class="arrow">&larr;</span> Savings</a>{% endblock %}
 {% block body %}
 
 <div class="figures">
@@ -33,11 +34,11 @@
            value="{{ form.value('monthly', pot.monthly_pence | pounds) }}">
   </div>
   <div class="field">
-    <label><input type="checkbox" name="counts" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="counts" value="1"
            {{ 'checked' if form.ticked('counts', pot.counts_toward_payday) }}> Top up on payday</label>
   </div>
   <div class="field">
-    <label><input type="checkbox" name="archived" value="1" style="width:auto"
+    <label class="tick"><input type="checkbox" name="archived" value="1"
            {{ 'checked' if form.ticked('archived', pot.archived) }}> Archived</label>
   </div>
   {{ purpose_field(form.value('purpose', pot.purpose)) }}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Insights &middot; finances{% endblock %}
-{% block subtitle %}the last 12 months of savings{% endblock %}
+{% block subtitle %}Insights{% endblock %}
 {% block body %}
 <style>
   /* Series colours, checked with the dataviz palette validator against the
@@ -54,7 +54,7 @@
                color: #101014; padding: 0 6px; line-height: 28px; overflow: hidden;
                white-space: nowrap; }
 
-  .parts a.part { color: inherit; text-decoration: none; }
+  .parts a.part { color: inherit; }
   .parts a.part:hover, .parts a.part:focus { color: var(--text); text-decoration: underline; }
   .verdict { white-space: nowrap; font-size: 13px; }
   .verdict.warn { color: var(--warn); }
@@ -84,7 +84,7 @@
       <tbody>
       {% for p in split %}
         <tr>
-          <td><span class="swatch {{ p.css }}"></span><a class="part" href="/insights/{{ p.part }}">{{ p.label }}</a></td>
+          <td class="tap"><span class="swatch {{ p.css }}"></span><a class="part" href="/insights/{{ p.part }}">{{ p.label }}</a></td>
           <td class="num">{{ p.amount_pence | money }}</td>
           <td class="num">{{ p.percent }}%</td>
         </tr>
@@ -150,7 +150,7 @@
   <tbody>
   {% for h in health %}
     <tr>
-      <td><a href="/pots/{{ h.pot.id }}" style="text-decoration:none">{{ h.pot.name }}</a></td>
+      <td class="tap"><a href="/pots/{{ h.pot.id }}">{{ h.pot.name }}</a></td>
       <td class="num {{ 'neg' if h.average_net < 0 }}">{{ h.average_net | money }}</td>
       <td class="num {{ 'neg' if h.balance < 0 }}">{{ h.balance | money }}</td>
       <td>

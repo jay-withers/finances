@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
-{% block subtitle %}{{ total | money }}{% endblock %}
+{% block title %}Pensions &middot; finances{% endblock %}
+{% block subtitle %}Pensions &middot; {{ total | money }}{% endblock %}
 {% block body %}
 
 <div class="figures">
@@ -93,18 +94,18 @@
         {{ problem(form.error) }}
         <div class="row">
           <div class="field">
-            <label>As of</label>
-            <input type="date" name="as_of" value="{{ form.value('as_of', today.isoformat()) }}" required>
+            <label for="as_of-{{ account.id }}">As of</label>
+            <input type="date" id="as_of-{{ account.id }}" name="as_of" value="{{ form.value('as_of', today.isoformat()) }}" required>
           </div>
           <div class="field">
-            <label>Current</label>
-            <input type="number" name="current" step="0.01" inputmode="decimal"
+            <label for="current-{{ account.id }}">Current</label>
+            <input type="number" id="current-{{ account.id }}" name="current" step="0.01" inputmode="decimal"
                    value="{{ form.value('current', valued.current_pence | pounds if valued else '') }}">
           </div>
         </div>
         <div class="field">
-          <label>Yearly projection</label>
-          <input type="number" name="projection" step="0.01" inputmode="decimal"
+          <label for="projection-{{ account.id }}">Yearly projection</label>
+          <input type="number" id="projection-{{ account.id }}" name="projection" step="0.01" inputmode="decimal"
                  value="{{ form.value('projection', projected.yearly_projection_pence | pounds if projected else '') }}">
         </div>
         {# Year growth is no longer typed in — it is worked out from this
@@ -137,26 +138,26 @@
       <form method="post" action="/wealth/accounts/{{ account.id }}">
         {{ problem(form.error) }}
         <div class="field">
-          <label>Company</label>
-          <input type="text" name="company" value="{{ form.value('company', account.company) }}" required>
+          <label for="company-{{ account.id }}">Company</label>
+          <input type="text" id="company-{{ account.id }}" name="company" value="{{ form.value('company', account.company) }}" required>
         </div>
         <div class="field">
-          <label>Target retirement year</label>
-          <input type="number" name="target_retirement_year" step="1"
+          <label for="target_retirement_year-{{ account.id }}">Target retirement year</label>
+          <input type="number" id="target_retirement_year-{{ account.id }}" name="target_retirement_year" step="1"
                  value="{{ form.value('target_retirement_year', account.target_retirement_year or '') }}" placeholder="e.g. 2051">
         </div>
         <div class="field">
-          <label>Assumed growth % (overrides year growth in the projection)</label>
-          <input type="number" name="assumed_growth_rate" step="0.1" inputmode="decimal"
+          <label for="assumed_growth_rate-{{ account.id }}">Assumed growth % (overrides year growth in the projection)</label>
+          <input type="number" id="assumed_growth_rate-{{ account.id }}" name="assumed_growth_rate" step="0.1" inputmode="decimal"
                  value="{{ form.value('assumed_growth_rate', '%.10g' | format(account.assumed_growth_rate * 100) if account.assumed_growth_rate is not none else '') }}"
                  placeholder="e.g. 5">
         </div>
         <div class="field">
-          <label>Notes</label>
-          <input type="text" name="notes" value="{{ form.value('notes', account.notes) }}">
+          <label for="notes-{{ account.id }}">Notes</label>
+          <input type="text" id="notes-{{ account.id }}" name="notes" value="{{ form.value('notes', account.notes) }}">
         </div>
         <div class="field">
-          <label><input type="checkbox" name="still_contributing" value="1" style="width:auto"
+          <label class="tick"><input type="checkbox" name="still_contributing" value="1"
                  {{ 'checked' if form.ticked('still_contributing', account.still_contributing) }}> Still contributing</label>
         </div>
         <button type="submit">Save</button>
@@ -183,8 +184,8 @@
       <input type="text" id="notes" name="notes" value="{{ form.value('notes') }}">
     </div>
     <div class="field">
-      <label><input type="checkbox" id="still_contributing" name="still_contributing" value="1"
-             style="width:auto" {{ 'checked' if form.ticked('still_contributing') }}> Still contributing</label>
+      <label class="tick"><input type="checkbox" name="still_contributing" value="1"
+             {{ 'checked' if form.ticked('still_contributing') }}> Still contributing</label>
     </div>
     <button type="submit">Add</button>
   </form>

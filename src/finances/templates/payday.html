@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
-{% block subtitle %}{{ today.strftime('%B %Y') }}{% endblock %}
+{% block title %}Payday &middot; finances{% endblock %}
+{% block subtitle %}Payday &middot; {{ today.strftime('%B %Y') }}{% endblock %}
 {% block body %}
 
 {% set start = 'The boxes start from what was recorded.' if recorded else 'Nothing is recorded for it now, so the boxes start from the usual amounts.' %}
@@ -54,23 +55,26 @@
       <tbody>
       {% for row in rows %}
         <tr>
-          <td>{{ row.pot.name or 'Unnamed pot' }}
+          <td class="tap"><label for="amount_{{ row.pot.id }}">{{ row.pot.name or 'Unnamed pot' }}</label>
             {% if row.recorded %}<br><span class="muted">recorded {{ row.recorded }}</span>{% endif %}</td>
           <td class="num muted">{{ row.balance | money }}</td>
           <td class="num">
             {# Pre-filled with what was recorded, else the usual amount. Editable
                for an unusual month, and clearable to skip a pot entirely. #}
             <input class="inline" type="number" step="0.01" inputmode="decimal"
-                   name="amount_{{ row.pot.id }}" value="{{ row.value }}">
+                   id="amount_{{ row.pot.id }}" name="amount_{{ row.pot.id }}" value="{{ row.value }}">
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="3" class="muted">No pots to top up. Add one on the Savings page.</td></tr>
+        <tr><td colspan="3" class="muted">No pots to top up. Add one in <a href="/pots">Savings</a>.</td></tr>
       {% endfor %}
       </tbody>
-      {% if rows and top_up_total is not none %}
+      {% if rows %}
       <tfoot>
-        <tr><th>Total</th><th></th><th class="num">{{ top_up_total | money }}</th></tr>
+        <tr><th>Total</th><th></th><th class="num">
+          {#- The script below keeps it up as they change. No total while a box
+              holds something that can't be recorded. -#}
+          <output id="top-up-total">{{ '—' if top_up_total is none else top_up_total | money }}</output></th></tr>
       </tfoot>
       {% endif %}
     </table>
@@ -93,18 +97,18 @@
       <tbody>
       {% for line, on in income %}
         <tr>
-          <td{% if not on %} class="muted"{% endif %}>{{ line.name }}</td>
+          <td class="tap{% if not on %} muted{% endif %}"><label for="funds_{{ line.id }}">{{ line.name }}</label></td>
           <td class="num{% if not on %} muted{% endif %}">{{ line.amount_pence | money }}</td>
-          <td class="shrink">
+          <td class="shrink tap">
             {# An unticked box posts nothing, so the marker says this row was
                on the form and a missing box means off. #}
             <input type="hidden" name="income_{{ line.id }}" value="1">
-            <input type="checkbox" name="funds_{{ line.id }}" value="1"
-                   aria-label="{{ line.name }} funds payday"{% if on %} checked{% endif %}>
+            <label><input type="checkbox" id="funds_{{ line.id }}" name="funds_{{ line.id }}" value="1"
+                          aria-label="{{ line.name }} funds payday"{% if on %} checked{% endif %}></label>
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="3" class="muted">No money in. Add it on the In / Out page.</td></tr>
+        <tr><td colspan="3" class="muted">No money in. Add it in <a href="/monthly">In / Out</a>.</td></tr>
       {% endfor %}
       </tbody>
       {% if income %}
@@ -127,10 +131,10 @@
                refused, a blank note clears it. The limits match the
                route's TRANSFER_LABEL_MAX and TRANSFER_NOTE_MAX. #}
             <input class="inline" type="text" name="label_{{ transfer.id }}"
-                   value="{{ boxes['label_' ~ transfer.id] }}" aria-label="Transfer name"
+                   value="{{ boxes['label_' ~ transfer.id] }}" aria-label="{{ transfer.label }} name"
                    required maxlength="80"><br>
             <input class="inline" type="text" name="note_{{ transfer.id }}"
-                   value="{{ boxes['note_' ~ transfer.id] }}" aria-label="Transfer note" placeholder="note"
+                   value="{{ boxes['note_' ~ transfer.id] }}" aria-label="{{ transfer.label }} note" placeholder="note"
                    maxlength="200">
           </td>
           <td class="num" style="width:36%">
@@ -209,4 +213,25 @@
   </details>
   {% endif %}
 </form>
+
+{% if rows %}
+<script nonce="{{ request.state.csp_nonce }}">
+  // The total of the top-ups as typed, as the server adds them up. In pence, and
+  // written as `format_money` writes it. On `pageshow` too, since the browser's
+  // Back button puts typed amounts back without an `input` event.
+  const total = document.getElementById("top-up-total");
+  const boxes = [...document.querySelectorAll('input[name^="amount_"]')];
+  const add = () => {
+    let pence = 0;
+    for (const box of boxes) {
+      if (!box.validity.valid || box.value < 0) { total.value = "—"; return; }
+      pence += Math.round(box.value * 100);
+    }
+    const digits = { minimumFractionDigits: pence % 100 ? 2 : 0, maximumFractionDigits: 2 };
+    total.value = "£" + (pence / 100).toLocaleString("en-GB", digits);
+  };
+  boxes.forEach((box) => box.addEventListener("input", add));
+  window.addEventListener("pageshow", add);
+</script>
+{% endif %}
 {% endblock %}

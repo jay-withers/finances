@@ -15,6 +15,8 @@
   /* Dark by default rather than by preference, matching gym-log: this is a
      phone app opened in the evening, and a white screen is its own argument. */
   :root {
+    /* What the browser draws itself, like a date box's calendar icon. */
+    color-scheme: dark;
     --bg: #101014; --card: #1a1a20; --line: #2c2c35;
     --text: #f2f2f5; --dim: #9a9aa8;
     --accent: #7dd3a0; --warn: #e8b84b; --bad: #f07a72;
@@ -39,14 +41,23 @@
     background: var(--card); border: 1px solid var(--line);
     border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
   }
-  /* The nav wraps rather than scrolls: eight destinations fit two rows on the
-     narrowest phone, and a horizontal scroller hides whatever is off-screen. */
-  nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-  nav a {
-    padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line);
-    font-size: 13px; text-decoration: none; color: var(--text);
+  /* The one way back, on every page but Home: a wayfinding link, so a pill
+     rather than a button. From health's base.html. */
+  .back {
+    display: inline-flex; align-items: center; gap: 8px;
+    color: var(--dim); text-decoration: none; font-size: 14px; font-weight: 600;
+    margin-bottom: 16px; padding: 6px 14px 6px 8px;
+    border-radius: 999px; border: 1px solid var(--line); background: var(--card);
+    transition: color .15s ease, border-color .15s ease, transform .1s ease;
   }
-  nav a.on { background: var(--accent); color: #06130c; border-color: var(--accent); }
+  .back:hover { color: var(--accent); border-color: var(--accent); }
+  .back:active { transform: scale(.96); }
+  .back .arrow {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%; background: var(--bg);
+    font-size: 13px; line-height: 1; transition: transform .15s ease;
+  }
+  .back:hover .arrow { transform: translateX(-2px); }
 
   /* The attention panel. A left bar rather than a filled background, so a long
      list does not become a wall of colour. */
@@ -80,6 +91,12 @@
   /* A category heading in In / Out's money out, spaced from the group above. */
   tr.group th { padding-top: 18px; color: var(--text); }
   .neg { color: var(--bad); }
+  /* A cell whose link or label takes a tap anywhere in it. On the cell, not the
+     row: a browser that can't position a row would let one link cover the page. */
+  td.tap { position: relative; height: 44px; }
+  td.tap a { text-decoration: none; }
+  td.tap label { display: inline; margin: 0; font-size: inherit; color: inherit; }
+  td.tap a::after, td.tap label::after { content: ""; position: absolute; inset: 0; }
 
   /* 16px minimum on inputs: anything smaller makes iOS Safari zoom the page on
      focus, and it never zooms back out. */
@@ -89,6 +106,10 @@
   }
   input.inline, select.inline { padding: 7px 8px; }
   label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 4px; }
+  input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none;
+                         vertical-align: middle; accent-color: var(--accent); }
+  /* A checkbox and its words, all of it tappable. */
+  label.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; }
   .field { margin-bottom: 10px; }
   button, .btn {
     display: inline-block; width: auto; padding: 10px 18px; font-size: 14px; font-weight: 600;
@@ -146,21 +167,9 @@
     <span class="version">{{ release }}</span>{% endif %}{% endblock %}</h1>
   <span class="sub">{% block subtitle %}{% endblock %}</span>
 </header>
-{% block nav %}
-{# Driven by the request path rather than a variable every route has to
-   remember to pass. `startswith` so /pots/<id> still lights up Savings. #}
-{% set path = request.url.path %}
-<nav>
-  <a href="/"         class="{{ 'on' if path == '/' }}">Home</a>
-  <a href="/today"    class="{{ 'on' if path.startswith('/today') }}">Today</a>
-  <a href="/payday"   class="{{ 'on' if path.startswith('/payday') }}">Payday</a>
-  <a href="/pots"     class="{{ 'on' if path.startswith('/pots') }}">Savings</a>
-  <a href="/monthly"  class="{{ 'on' if path.startswith('/monthly') }}">In / Out</a>
-  <a href="/renewals" class="{{ 'on' if path.startswith('/renewals') }}">Renewals</a>
-  <a href="/wealth"   class="{{ 'on' if path.startswith('/wealth') }}">Pensions</a>
-  <a href="/insights" class="{{ 'on' if path.startswith('/insights') }}">Insights</a>
-</nav>
-{% endblock %}
+{# Home's tiles are the only menu. A page below a section goes back to the
+   section instead, and one with nowhere to go back to empties this. #}
+{% block back %}<a class="back" href="/"><span class="arrow">&larr;</span> Home</a>{% endblock %}
 {% block body %}{% endblock %}
 </body>
 </html>

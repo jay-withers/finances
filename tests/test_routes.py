@@ -563,10 +563,6 @@ def test_insights_with_nothing_in_the_document(client, november):
     assert "No income recorded." in html
 
 
-def test_the_nav_links_to_insights(client):
-    assert 'href="/insights"' in client.get("/pots").text
-
-
 # --- the monthly picture ------------------------------------------------------
 
 
