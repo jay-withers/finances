@@ -21,7 +21,7 @@ beside it and what was typed kept. Deletes take a second tap, and a pot has to b
 empty before it can be archived.
 
 The home screen is a tile for each area, each saying whether it needs
-opening. **Today** lists what needs attention right now. **Insights** opens
+opening; every other page links back to it or to its section. **Today** lists what needs attention right now. **Insights** opens
 on where the monthly income goes, split into the same categories as Money
 out plus "Spends & left over", then charts the last twelve months of the
 savings balance and how each pot is heading. Each part opens what makes it up.
