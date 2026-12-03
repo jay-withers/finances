@@ -139,7 +139,7 @@
         <div class="field">
           <label>Assumed growth % (overrides year growth in the projection)</label>
           <input type="number" name="assumed_growth_rate" step="0.1" inputmode="decimal"
-                 value="{{ form.value('assumed_growth_rate', (account.assumed_growth_rate * 100) if account.assumed_growth_rate is not none else '') }}"
+                 value="{{ form.value('assumed_growth_rate', '%.10g' | format(account.assumed_growth_rate * 100) if account.assumed_growth_rate is not none else '') }}"
                  placeholder="e.g. 5">
         </div>
         <div class="field">

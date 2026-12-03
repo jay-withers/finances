@@ -609,3 +609,11 @@ def test_the_last_of_two_valuations_on_one_day_is_the_one_that_counts(stored):
         )
     latest = stored.latest_snapshot(account)
     assert latest is not None and latest.current_pence == 200
+
+
+def test_a_growth_rate_shows_as_it_was_typed(client, stored):
+    """0.07 * 100 is 7.000000000000001, which the box's own step refuses, so
+    the account couldn't be saved again."""
+    path = f"/wealth/accounts/{stored.wealth_accounts[0].id}"
+    submit(client, "/wealth", path, assumed_growth_rate="7")
+    assert form(client.get("/wealth").text, path).fields["assumed_growth_rate"] == "7"
