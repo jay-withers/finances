@@ -6,6 +6,7 @@
 # Vault, identity and storage, so the household's finances and the passcode
 # guarding them are readable by nothing else on the platform. Names are in
 # locals.naming.tf.
+
 # The random part of the Key Vault and storage account names
 # (locals.naming.tf), with the arguments the archived Azure/naming module gave
 # them. Generated on the first apply and fixed in state: a new value would
