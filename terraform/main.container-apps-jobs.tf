@@ -9,7 +9,7 @@
 # hour with British Summer Time. `schedule_trigger_config` is ForceNew: changing
 # the schedule replaces the job rather than updating it.
 resource "azurerm_container_app_job" "digest" {
-  name                         = module.naming_digest.container_app_job.name
+  name                         = local.names.container_app_job_digest
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
   resource_group_name          = data.azurerm_resource_group.this.name
 

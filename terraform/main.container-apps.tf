@@ -5,7 +5,7 @@
 # across regions, which is why the resource group takes its location from the
 # environment rather than from a variable of its own.
 resource "azurerm_container_app" "this" {
-  name                         = module.naming.container_app.name
+  name                         = local.names.container_app
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
   resource_group_name          = data.azurerm_resource_group.this.name
 

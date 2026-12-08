@@ -11,8 +11,7 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # Transitive dependency of module.naming, declared so the provider footprint
-    # is visible.
+    # The random part of the Key Vault and storage account names (main.tf).
     random = {
       source  = "hashicorp/random"
       version = "~> 3.0"
