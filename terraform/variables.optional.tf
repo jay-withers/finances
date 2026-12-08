@@ -1,12 +1,12 @@
 variable "project_name" {
-  description = "Short name for this project, used by the naming module for every resource."
+  description = "Short name for this project, used in every resource name (locals.naming.tf)."
   type        = string
   default     = "finances"
 
   validation {
     # Lowercase only (container apps reject uppercase), and short enough that
     # `caj-<project>-<env>-digest` fits the 32 characters container apps allow —
-    # the naming module truncates silently rather than failing. At `finances`
+    # locals.naming.tf truncates silently rather than failing. At `finances`
     # that job name is 23 of 32. Changing this is also how to resolve a clash on
     # the globally unique Key Vault or storage account name.
     condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))

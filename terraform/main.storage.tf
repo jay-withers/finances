@@ -34,12 +34,12 @@ resource "azurerm_storage_account" "state" {
   #   household's budget.
   # checkov:skip=CKV2_AZURE_33: no private endpoint, as above.
   # checkov:skip=CKV2_AZURE_47: public access as above.
-  # `.name_unique`, not `.name`: storage account names are DNS-based and
-  # globally unique across every Azure tenant, not just this subscription, so
-  # `stfinancesdev` collides with whoever else in the world picked that name
-  # first — it did, on the first apply. See the identical note on the Key
-  # Vault above.
-  name                = module.naming.storage_account.name_unique
+  # A random part in the name (locals.naming.tf): storage account names are
+  # DNS-based and globally unique across every Azure tenant, not just this
+  # subscription, so `stfinancesdev` collides with whoever else in the world
+  # picked that name first — it did, on the first apply. See the identical
+  # note on the Key Vault above.
+  name                = local.names.storage_account
   resource_group_name = data.azurerm_resource_group.this.name
   location            = data.azurerm_resource_group.this.location
 

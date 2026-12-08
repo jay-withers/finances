@@ -9,7 +9,7 @@
 # job under the platform's job-failure alert and observability's heartbeat
 # check (both learn jobs by name) with nothing added there.
 resource "azurerm_container_app_job" "backup" {
-  name                         = module.naming_backup.container_app_job.name
+  name                         = local.names.container_app_job_backup
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
   resource_group_name          = data.azurerm_resource_group.this.name
 

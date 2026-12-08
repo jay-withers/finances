@@ -17,12 +17,13 @@ resource "azurerm_key_vault" "this" {
   #   Container Apps environment is Consumption-only) or a static egress IP a
   #   scale-to-zero container app does not have.
   # checkov:skip=CKV2_AZURE_32: no private endpoint, as above.
-  # `.name_unique`, not `.name`: vault names are DNS-based and globally unique
-  # across every Azure tenant, not just this subscription, so `kv-finances-dev`
-  # collides with whoever else in the world picked that name first — it did, on
-  # the first apply. The naming module's random suffix, generated once and
-  # fixed in state from then on, is what makes this actually available.
-  name                = module.naming.key_vault.name_unique
+  # A random part in the name (locals.naming.tf): vault names are DNS-based
+  # and globally unique across every Azure tenant, not just this subscription,
+  # so `kv-finances-dev` collides with whoever else in the world picked that
+  # name first — it did, on the first apply. The random suffix
+  # (random_string.name_unique in main.tf), generated once and fixed in state
+  # from then on, is what makes this actually available.
+  name                = local.names.key_vault
   resource_group_name = data.azurerm_resource_group.this.name
   location            = data.azurerm_resource_group.this.location
   tenant_id           = data.azurerm_client_config.current.tenant_id
