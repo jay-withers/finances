@@ -1,15 +1,4 @@
-"""The application: one FastAPI app, server-rendered, no build step.
-
-Served by uvicorn as a single process behind `max_replicas = 1`. There is no SPA
-and no second container — market-agent's two-image split exists because its
-dashboard is a real React build, and nothing here needs one.
-
-**`/healthz` and `/readyz` are different on purpose.** Container Apps uses the
-liveness probe to decide whether to restart the container. If that probe touched
-storage, a blob blip would restart every replica and turn a brief outage into a
-crash loop. So `/healthz` answers from memory alone, and `/readyz` is the one
-that reaches the document.
-"""
+"""The app. /healthz never touches storage, so a blob blip can't restart it."""
 
 from __future__ import annotations
 
@@ -37,13 +26,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Resolve the passcode once when the process starts.
-
-    `secret` is cached after this call, so a changed Key Vault value takes
-    effect on the next container start rather than on an arbitrary first
-    request. Storage remains lazy: a brief blob outage should fail a request,
-    not prevent the app starting.
-    """
+    """Resolve the passcode at startup; a changed Key Vault value needs a restart."""
     if settings().require_passcode:
         secret("APP-PASSCODE")
     yield
@@ -67,8 +50,6 @@ def create_app() -> FastAPI:
         title="finances",
         description="Household savings pots, commitments, renewals and wealth.",
         lifespan=lifespan,
-        # No interactive docs: this serves HTML to one household, and an OpenAPI
-        # page is surface area behind the same passcode for no benefit.
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -80,34 +61,25 @@ def create_app() -> FastAPI:
 
     headers.install(app)
 
-    # /healthz from memory (reporting IMAGE_TAG as `version` for the smoke
-    # test), /readyz through a real read of storage: see the module docstring.
     health.install(app, environment=cfg.environment, ready=_ready)
 
-    # Login is the one route outside the gate, for obvious reasons.
     app.include_router(routes.public)
     app.include_router(routes.router, dependencies=[Depends(deps.require_session)])
 
     async def refuse(
         request: Request, message: str, status_code: int, *, detail: str = "", part: str = ""
     ) -> Response:
-        """Say why a form wasn't saved: on the form itself in a browser, with
-        what was typed kept, and as JSON to anything else."""
+        """Say why a form wasn't saved: on the form in a browser, as JSON to anything else."""
         if not _wants_page(request):
             return JSONResponse(status_code=status_code, content={"detail": detail or message})
         posted = await forms.posted(request)
-        # In a thread, as FastAPI runs the pages: it reads storage.
         return await run_in_threadpool(
             routes.refused_page, request, posted, message, status_code, part
         )
 
     @app.exception_handler(routes.ConflictResponse)
     async def _conflict(request: Request, exc: routes.ConflictResponse) -> Response:
-        """A write that lost a race, after the one retry in `store.update`.
-
-        Surfaced rather than swallowed: whoever typed it needs to know it was
-        not recorded, because they are the only one who can re-enter it.
-        """
+        """A write that lost a race: surfaced, as only the person can re-enter it."""
         return await refuse(
             request,
             "Someone else was saving at the same moment, so this was not saved. Try again.",
@@ -122,9 +94,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(IntegrityError)
     async def _broken(request: Request, exc: IntegrityError) -> Response:
-        """A change `store.save` refused because the document would break one
-        of its rules: a route bug the route-level checks missed. Nothing was
-        written. The detail names ids and indexes, never amounts."""
+        """A change `store.save` refused as breaking the document's rules; nothing was written."""
         logger.error("write refused: %s", exc)
         return await refuse(request, f"Not saved: {exc}", status.HTTP_422_UNPROCESSABLE_CONTENT)
 
@@ -141,8 +111,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def _http(request: Request, exc: HTTPException) -> Response:
-        """An address that isn't a page. A redirect to sign in comes this way
-        too, and is left alone."""
+        """An address that isn't a page. A redirect to sign in comes this way too."""
         if exc.status_code < status.HTTP_400_BAD_REQUEST or not _wants_page(request):
             return await http_exception_handler(request, exc)
         section = request.url.path.split("/")[1]
@@ -152,8 +121,7 @@ def create_app() -> FastAPI:
             and request.method == "GET"
             and section in routes.SECTIONS
         ):
-            # A form's own address, opened by hand or by reopening a tab that
-            # was left on a refused form.
+            # A form's own address, opened by hand or by reopening a refused form's tab.
             return RedirectResponse(f"/{section}", status_code=status.HTTP_303_SEE_OTHER)
         message = (
             "There is no page at this address."

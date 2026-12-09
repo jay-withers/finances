@@ -1,7 +1,4 @@
-"""`make run` serves on PORT, so a second worktree's app can run beside the first.
-
-Checked with `make -n`, which prints the recipe without running it.
-"""
+"""`make run` serves on PORT, so a second worktree's app can run beside the first."""
 
 from __future__ import annotations
 

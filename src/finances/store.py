@@ -1,25 +1,9 @@
 """Where the finances document lives: one JSON blob, read whole and written whole.
 
-Adapted from jay-withers/gym-log src/gymlog/store.py, which took it from
-repo-agent. The blob client and the lazy-import discipline are the same, and so
-is the error handling: **reads raise, writes raise, and the only tolerated
-absence is a blob that has never existed.**
-
-That inversion of repo-agent's degrade-to-empty behaviour is the point. Its
-state is commentary — it decides which findings are "new", so losing it costs a
-week of deltas. Here the document *is* the product: a payday run that fails to
-write is money that did not move as far as this app is concerned, and silently
-returning an empty document would present the household's savings as zero and
-then overwrite them with it.
-
-**Concurrency.** Two people share one passcode and `max_replicas = 1`, so a lost
-update needs two browsers open at once — unlikely, but not impossible the way
-gym-log's single user was. Every write carries an `If-Match` on the ETag read at
-the start, and `update()` retries once against the newer document, which turns
-the race into a retry rather than a silently discarded payday.
-
-With no container configured the document falls back to a local file, which is
-what makes `make run` work against nothing but a checkout.
+Every error raises: the document is the product, and an empty fallback would
+be saved over the household's savings. Only a never-created blob reads as
+empty. Writes carry `If-Match`, and `update()` retries once on a conflict.
+With no container configured the document is a local file.
 """
 
 from __future__ import annotations
@@ -37,7 +21,6 @@ from .settings import credential, settings
 
 logger = logging.getLogger(__name__)
 
-# The document's own name inside the container.
 BLOB_NAME = "finances.json"
 
 
@@ -46,11 +29,7 @@ class ConflictError(RuntimeError):
 
 
 def load() -> tuple[Document, str | None]:
-    """Read the document and the ETag to write it back against.
-
-    A blob that has never existed yields an empty document and no ETag — that is a
-    first run, not a failure. Every other error propagates.
-    """
+    """Read the document and its ETag; a never-created blob is empty, not a failure."""
     blob = _blob()
     if blob is None:
         return _load_local()
@@ -71,18 +50,10 @@ def load() -> tuple[Document, str | None]:
 def save(
     document: Document, etag: str | None = None, *, tolerated: Collection[str] = ()
 ) -> str | None:
-    """Write the document, refusing to clobber a document that moved underneath us.
+    """Write the document, refusing to clobber one that moved underneath us.
 
-    `etag` is the value from the `load()` that produced this document. None means
-    "this must be a create", which is what stops two first-runs racing and one
-    of them winning silently.
-
-    A document that breaks one of `integrity.check`'s rules is refused with
-    `IntegrityError` before anything is sent: a route bug must not be able to
-    put an orphaned entry or a positive spend in storage. `tolerated` are
-    problems the stored document already had (`update` passes them), so one
-    old violation can't make every unrelated write fail, including the edit
-    that would repair it.
+    `etag` None means "must be a create". `tolerated` are integrity problems
+    the stored document already had, so an old one can't block every write.
     """
     problems = [p for p in integrity.check(document) if p not in tolerated]
     if problems:
@@ -114,12 +85,10 @@ def save(
 
 
 def update(change: Callable[[Document], Document]) -> Document:
-    """Read, apply `change`, write — retrying once if the document moved.
+    """Read, apply `change`, write, retrying once if the document moved.
 
-    `change` must be pure and cheap: on a conflict it is called a second time
-    against the newer document, so anything with a side effect would happen
-    twice. In particular it must not call `new_id()` outside the document it is
-    handed, or a retry would write different ids than the first attempt logged.
+    `change` must be pure: on a conflict it runs a second time, so any
+    `new_id()` must come from inside it.
     """
     for attempt in (1, 2):
         document, etag = load()
@@ -138,12 +107,7 @@ def update(change: Callable[[Document], Document]) -> Document:
 
 
 def load_raw() -> bytes | None:
-    """The document's bytes exactly as stored, or None if it has never been written.
-
-    For the backup (finances.backup), which must copy what is there rather than
-    what this version of the model would write back. Only absence is
-    tolerated, as in `load`.
-    """
+    """The document's bytes exactly as stored, for the backup, or None if never written."""
     blob = _blob()
     if blob is None:
         path = local_path()
@@ -159,12 +123,7 @@ def load_raw() -> bytes | None:
 
 
 def _blob() -> Any:
-    """A client for the document, or None when no container is configured.
-
-    Imported lazily so the model, the derived calculations and their tests never
-    need the Azure SDK present — the same reason `settings.py` defers its
-    imports.
-    """
+    """A client for the document, or None when no container is configured."""
     url = settings().state_container_url
     if not url:
         return None
@@ -187,15 +146,7 @@ def _load_local() -> tuple[Document, str | None]:
 
 
 def _save_local(document: Document) -> None:
-    """Write via a temporary file and rename.
-
-    An interrupted write that truncates the file in place would lose the whole
-    history; a rename is atomic on every filesystem this runs on.
-
-    There is no local equivalent of the ETag check: a local file is one
-    developer on one machine, and the blob is the only place two writers can
-    meet.
-    """
+    """Write via a temporary file and rename, which is atomic. No ETag: one writer locally."""
     path = local_path()
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(document.to_json(), encoding="utf-8")

@@ -1,9 +1,7 @@
 terraform {
   required_version = ">= 1.9"
 
-  # Partial: per-environment values live in backends/<env>.hcl.
-  #   terraform init -backend-config=backends/dev.hcl
-  # Anything not touching state must init with -backend=false, or this prompts.
+  # Partial: init -backend-config=backends/<env>.hcl, or -backend=false.
   backend "azurerm" {}
 
   required_providers {
@@ -11,7 +9,6 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # The random part of the Key Vault and storage account names (main.tf).
     random = {
       source  = "hashicorp/random"
       version = "~> 3.0"
@@ -22,14 +19,11 @@ terraform {
 provider "azurerm" {
   features {
     resource_group {
-      # False on purpose: with this true, `terraform destroy` fails whenever
-      # Azure has parked anything in the group that Terraform doesn't manage.
+      # Or destroy fails on anything Azure parks in the group.
       prevent_deletion_if_contains_resources = false
     }
 
     key_vault {
-      # Let destroy actually remove the vault rather than leaving a soft-deleted
-      # one holding the globally unique name.
       purge_soft_delete_on_destroy = true
     }
   }

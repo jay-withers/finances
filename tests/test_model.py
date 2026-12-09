@@ -1,8 +1,4 @@
-"""The document survives being written and read back, whatever is in it.
-
-Every save is `to_json`, every load and every backup restore is `from_json`, so
-a value that doesn't round-trip is lost on the next save, silently.
-"""
+"""The document survives being written and read back, whatever is in it."""
 
 from __future__ import annotations
 

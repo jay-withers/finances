@@ -1,17 +1,8 @@
 """The document: everything the household tracks, in one JSON object.
 
-Shaped around what the spreadsheet actually did, with one deliberate change.
-The `Savings` sheet held a grid of month-end *balances* that were retyped each
-month, so it recorded what a pot was worth and never why it moved. Here a pot
-owns a ledger and its balance is derived — nothing stores a balance, so nothing
-can disagree about one.
-
-**Every amount is integer pence.** See money.py for why.
-
-Ids are short random strings rather than sequential integers, because two
-browser tabs writing concurrently would otherwise both pick the same next
-integer and the ETag retry in store.py would silently merge them into one id
-used twice.
+A pot owns a ledger and its balance is derived, so nothing can disagree about
+one. Every amount is integer pence. Ids are random, so two tabs can't pick the
+same next one.
 """
 
 from __future__ import annotations
@@ -25,15 +16,12 @@ from pydantic import BaseModel, Field, field_validator
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
-# What a pot's top-up is for, in insights (a money-out line's category says it
-# instead; `Line.category` keeps the purpose lines had before categories).
+# What a pot's top-up is for, in insights.
 Purpose = Literal["bills", "savings", "spends", "debt"]
 PURPOSES: tuple[Purpose, ...] = ("bills", "savings", "spends", "debt")
 
-# What a money-out line is spent on: the household-budget headings it is
-# grouped under on In / Out and in the digest. Separate from `Purpose`, which
-# says what the money is *for* in insights (a mortgage is housing and a debt).
-# The order is the one a budget usually reads in; `CATEGORY_LABELS` names them.
+# What a money-out line is spent on, in budget order. Separate from `Purpose`:
+# a mortgage is housing and a debt.
 Category = Literal[
     "housing",
     "utilities",
@@ -66,9 +54,7 @@ CATEGORY_LABELS: dict[Category, str] = {
 }
 CATEGORIES: tuple[Category, ...] = tuple(CATEGORY_LABELS)
 
-# Words in a line's name that suggest its category, checked in this order, so
-# "Pet Insurance" is insurance, "Mortgage Overpay" savings and "Kids savings"
-# savings. Only a fallback: a chosen category always wins.
+# Words that suggest a category, checked in order; a chosen category always wins.
 _CATEGORY_WORDS: tuple[tuple[Category, frozenset[str]], ...] = (
     ("insurance", frozenset({"insurance", "ins", "assurance"})),
     ("savings", frozenset({"savings", "saving", "overpay", "overpayment", "isa", "pension"})),
@@ -128,8 +114,7 @@ def suggest_category(name: str) -> Category | None:
     return None
 
 
-# The monthly transfer whose amount is "whatever is left" rather than a figure.
-# Modelled as None rather than 0 so that a genuine £0 transfer stays possible.
+# None rather than 0, so a genuine £0 transfer stays possible.
 REMAINDER = None
 
 
@@ -139,33 +124,20 @@ def new_id() -> str:
 
 
 class Line(BaseModel):
-    """One recurring money-in or money-out commitment.
-
-    `active` rather than deletion, so a cancelled subscription stops counting
-    toward the monthly total without erasing the fact that it existed.
-    """
+    """One recurring money-in or money-out commitment; inactive rather than deleted."""
 
     id: str = Field(default_factory=new_id)
     name: str
     amount_pence: int = 0
     active: bool = True
     note: str = ""
-    # What a money-out line was for, before categories: bills, savings,
-    # spends or debt. No longer chosen for a line (its category says it), but
-    # still read and written. Read: an old line's debt or savings purpose is
-    # its fallback category (`guessed_category`). Written: `set_group` keeps it
-    # and `debt` in step with the category, so a rollback to a release from
-    # before `group` still reads a debt as a debt and savings as savings.
+    # The pre-category purpose, still written in step with `group` so a rollback
+    # reads a debt as a debt.
     category: Purpose | None = None
     debt: bool = False
-    # A money-in line only: True when it doesn't land where the payday
-    # transfers go out from, so its amount stays out of the remainder step
-    # (`calc.payday_remainder`). Switched on the payday page and remembered;
-    # means nothing on money out. "On" is stored as None, not False, because
-    # appkit's round trip lets a release from before this field drop an empty
-    # value but not a False: a rollback stays safe until a source is switched
-    # off. Read `funds_payday`, write `set_funds_payday`. A stored `false`
-    # reads as None for the same reason, so it is never written back.
+    # Money in only: True when it doesn't fund the payday transfers. "On" is
+    # None, never False, so an older release can drop it on a round trip. Read
+    # `funds_payday`, write `set_funds_payday`.
     skips_payday: Literal[True] | None = None
 
     @field_validator("skips_payday", mode="before")
@@ -186,17 +158,12 @@ class Line(BaseModel):
             return self.category
         return "debt" if self.debt else "bills"
 
-    # What a money-out line is spent on (`Category`). Named `group` because
-    # `category` above already holds the purpose. None until someone picks
-    # one: `spent_on` then guesses from the name, and nothing stores the guess.
+    # The category (`category` already holds the purpose). None means guessed from the name.
     group: Category | None = None
 
     def set_group(self, group: Category | None) -> None:
-        """Choose a category, or None to go back to the guess. A chosen one
-        also writes the purpose an older release reads. Going back to the
-        guess clears a purpose a choice wrote (or the guess would fall back
-        on it and keep the choice), but leaves one from before categories,
-        which is what the guess is meant to fall back on."""
+        """Choose a category, or None to go back to the guess, keeping a
+        pre-category purpose for the guess to fall back on."""
         if group is None:
             if self.group is not None:
                 self.category, self.debt = None, False
@@ -209,8 +176,7 @@ class Line(BaseModel):
 
     @property
     def guessed_category(self) -> Category:
-        """What `spent_on` is while nothing is chosen: the name's suggestion,
-        else the stored purpose where it names a category too, else other."""
+        """What `spent_on` is while nothing is chosen: the name's suggestion, else the purpose."""
         guess = suggest_category(self.name)
         if guess is not None:
             return guess
@@ -224,20 +190,13 @@ class Line(BaseModel):
 
 
 class Transfer(BaseModel):
-    """One step of the payday transfer routine — the old `Monthly` sheet.
-
-    `amount_pence = None` means "the remainder", which is how the last step
-    works: everything not already moved stays where the salary landed.
-    """
+    """One step of the payday transfer routine; `amount_pence = None` is the remainder."""
 
     id: str = Field(default_factory=new_id)
     label: str
     amount_pence: int | None = None
     note: str = ""
-    # Set on the step that moves the savings total, so it tracks the pots
-    # instead of being a figure someone has to remember to retype. This is the
-    # drift the spreadsheet had: `Outgoings!G:H` said 897 while `Savings!B`
-    # said 925.
+    # Tracks the pots' total instead of a figure someone must remember to retype.
     tracks_pots: bool = False
 
 
@@ -247,17 +206,11 @@ class Pot(BaseModel):
     id: str = Field(default_factory=new_id)
     name: str
     monthly_pence: int = 0
-    # The general `Savings` pot has no monthly contribution and was excluded
-    # from the spreadsheet's own 925 total, so it is excluded here too.
+    # The general savings pot has no monthly contribution.
     counts_toward_payday: bool = True
     archived: bool = False
-    # What the pot's monthly top-up is for, in insights. `bills` puts money by
-    # for a known bill (a card cleared in full each month, lessons paid for
-    # termly), `debt` pays a debt down, `spends` is money to spend.
-    # None on a pot saved before it existed: the two flags then decide, as
-    # they did (debt first, neither is savings). The flags are still written,
-    # kept in step by `set_purpose`, so a rollback to a release from before
-    # `category` reads bills and debt as before (and spends as savings).
+    # What the top-up is for. None on an older pot: the two flags decide, and
+    # are still written in step for a rollback.
     category: Purpose | None = None
     debt: bool = False
     bills: bool = False
@@ -288,12 +241,7 @@ class PotEntry(BaseModel):
 
 
 class PaydayRun(BaseModel):
-    """A record that payday was processed for a given month.
-
-    Exists so the Today page can say "not yet run for September" — which the
-    spreadsheet could only express as an empty column that looked identical to
-    a month that genuinely had nothing in it.
-    """
+    """A record that payday was processed for a given month."""
 
     id: str = Field(default_factory=new_id)
     month: str  # YYYY-MM
@@ -302,20 +250,14 @@ class PaydayRun(BaseModel):
 
 
 class Renewal(BaseModel):
-    """Something with an expiry date worth being reminded about.
-
-    `rolling` covers the two Lebara SIMs, which the spreadsheet gave an
-    obviously-fake 2001 date because it had nowhere to say "monthly, no end
-    date". A rolling renewal is never due and never nags.
-    """
+    """Something with an expiry date worth being reminded about; `rolling` never is."""
 
     id: str = Field(default_factory=new_id)
     kind: str
     company: str = ""
     expires_on: date | None = None
     rolling: bool = False
-    # None means "use settings().default_notice_days". A mortgage wants longer
-    # notice than a SIM.
+    # None means "use settings().default_notice_days".
     notice_days: int | None = None
     comment: str = ""
 
@@ -326,55 +268,31 @@ class WealthAccount(BaseModel):
     id: str = Field(default_factory=new_id)
     company: str
     notes: str = ""
-    # Most of a household's pensions are frozen former-employer pots; this is
-    # what lets the wealth page put the one still growing by contribution
-    # first, not just by whichever happened to be updated most recently.
+    # Puts the one still growing by contribution first.
     still_contributing: bool = False
-    # A defined-benefit pension (Army, State) states its retirement figure
-    # outright; a defined-contribution one does not, so `calc.py` estimates it
-    # by compounding this account's latest valuation forward to this year —
-    # see `calc.projected_retirement_value`.
+    # Defined-contribution only: `calc` estimates its value at this year.
     target_retirement_year: int | None = None
-    # A ratio, not a percentage: 0.05 is 5%. When set, `calc.projected_retirement_value`
-    # compounds this instead of the latest snapshot's own `year_growth`. The
-    # observed rate is worked out from the raw change in the pot's value, which
-    # for a `still_contributing` account is inflated by new money going in, not
-    # just market return — this is the household's way of saying "assume X%
-    # growth" instead of trusting that blend.
+    # A ratio (0.05 is 5%), compounded instead of the observed rate, which new
+    # contributions inflate.
     assumed_growth_rate: float | None = None
-    # False for the Army and State pensions: there is exactly one of each,
-    # they don't move providers, and there's nothing about them a household
-    # would ever rename or delete. They still take new valuations — that's
-    # how their yearly projection gets updated — just not account edits.
+    # False for the Army and State pensions, which still take valuations.
     editable: bool = True
 
 
 class WealthSnapshot(BaseModel):
-    """One valuation of one account, on one date.
-
-    A list of these rather than a single current figure per account: the whole
-    point of the quarterly ritual is the trend, and the spreadsheet threw away
-    every previous reading.
-    """
+    """One valuation of one account, on one date; kept as a list for the trend."""
 
     id: str = Field(default_factory=new_id)
     account_id: str
     as_of: date
     current_pence: int | None = None
     yearly_projection_pence: int | None = None
-    # A ratio, not a percentage: 0.2903 is 29.03%. Computed by
-    # `calc.annualised_growth` against the account's history when this one is
-    # recorded — see there for what makes it None.
+    # A ratio, not a percentage: 0.2903 is 29.03%. See `calc.annualised_growth`.
     year_growth: float | None = None
 
 
 class Document(BaseModel):
-    """Everything, as held in the blob.
-
-    `schema_version` is written but not yet branched on. It exists so that the
-    first incompatible change has somewhere to look, rather than having to infer
-    the shape from which keys are present.
-    """
+    """Everything, as held in the blob."""
 
     schema_version: int = 1
 
@@ -392,9 +310,6 @@ class Document(BaseModel):
     wealth_snapshots: list[WealthSnapshot] = Field(default_factory=list)
 
     # --- lookups --------------------------------------------------------------
-    #
-    # Linear scans on purpose. These lists are tens of items, not thousands, and
-    # an index would be another thing to keep consistent across a mutation.
 
     def pot(self, pot_id: str) -> Pot | None:
         return next((p for p in self.pots if p.id == pot_id), None)
@@ -408,8 +323,7 @@ class Document(BaseModel):
         return next((a for a in self.wealth_accounts if a.id == account_id), None)
 
     def snapshots_for(self, account_id: str) -> list[WealthSnapshot]:
-        """An account's valuations, newest first. Of two on one day, the one
-        recorded last, which is how a mistyped one is corrected."""
+        """An account's valuations, newest first; of two on one day, the later-recorded."""
         snapshots = [s for s in self.wealth_snapshots if s.account_id == account_id]
         return sorted(snapshots[::-1], key=lambda s: s.as_of, reverse=True)
 
@@ -423,9 +337,7 @@ class Document(BaseModel):
     # --- serialisation --------------------------------------------------------
 
     def to_json(self) -> str:
-        """The document as stored. Indented because it is read by people too:
-        `finances show` pipes it to a terminal, and blob versioning diffs are
-        only useful line by line."""
+        """The document as stored, indented for people and line-by-line version diffs."""
         return self.model_dump_json(indent=2)
 
     @classmethod

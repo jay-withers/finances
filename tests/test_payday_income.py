@@ -1,14 +1,4 @@
-"""The payday page's money-in toggles, tested from the request alone.
-
-"finances payday transfers to allow toggle on/off for money in sources, which
-then the totals are taken away by the transfers with the remainder being whats
-in the final transfer"
-
-The `doc` fixture: Salary 4,000 and Other 1,000 active, Cancelled 500 inactive;
-transfers Savings (tracks the pots: Holidays 450 + Car 50 = 500), Bills account
-1,100 and Current (no amount, the final step). So with everything on the final
-transfer is 5,000 - 500 - 1,100 = 3,400.
-"""
+"""The payday page's money-in toggles, tested from the request alone."""
 
 from __future__ import annotations
 

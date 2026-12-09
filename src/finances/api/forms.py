@@ -1,13 +1,7 @@
 """What a form posts: reading it, refusing it, and giving it back.
 
-**A value that would record something wrong is refused, never guessed at.** The
-checks live here, at the form, and not in `model.py`: a document stored before
-a check existed must still load.
-
-A refusal raises `InvalidInput`. A browser gets the page the form was on, with
-the reason beside the form and everything typed still in it
-(`routes.refused_page`), which is what `form_at` is for in a template. Nothing
-here needs JavaScript.
+Checks live here rather than in `model.py`, so a document stored before a
+check existed still loads.
 """
 
 from __future__ import annotations
@@ -25,12 +19,9 @@ from ..money import parse_money
 
 
 class InvalidInput(Exception):
-    """A form value that would record something wrong. Handled in
-    main.create_app, which answers with `status_code` and the message, so
-    whoever typed it sees it was not recorded.
+    """A form value that would record something wrong, answered with `status_code`.
 
-    `part` says which part of a long form (the payday page's) the message
-    belongs beside."""
+    `part` says which part of a long form the message belongs beside."""
 
     def __init__(
         self,
@@ -54,8 +45,7 @@ def part(name: str) -> Iterator[None]:
 
 
 async def posted(request: Request) -> dict[str, str]:
-    """Every field posted. Starlette keeps it, so it can be read again after
-    the route has."""
+    """Every field posted."""
     return {name: str(value) for name, value in (await request.form()).items()}
 
 
@@ -63,8 +53,7 @@ async def posted(request: Request) -> dict[str, str]:
 
 
 def amount(raw: str) -> int:
-    """`parse_money`, refusing a typo. Blank is refused too: `parse_money`
-    reads it as 0, which here would wipe the figure that was in the box."""
+    """`parse_money`, refusing a typo or a blank, which it reads as 0."""
     if not raw.strip():
         raise InvalidInput("Type an amount, or 0 for nothing.")
     try:
@@ -112,8 +101,7 @@ def day(raw: str, latest: date) -> date:
 
 
 def recorded_day(raw: str, today: date) -> date:
-    """The date of something that happened. Up to a year ahead, so a payday
-    or a booking can be put in early."""
+    """The date of something that happened, up to a year ahead for early bookings."""
     return day(raw, today + timedelta(days=365))
 
 
@@ -131,8 +119,7 @@ def whole(raw: str, what: str, low: int, high: int) -> int | None:
 
 
 def rate(raw: str) -> float | None:
-    """A percentage like `"5"` or `"-2.5"` as the ratio `calc` expects. Blank
-    is None, an optional override left off."""
+    """A percentage like `"5"` as the ratio `calc` expects; None when blank."""
     if not raw.strip():
         return None
     try:
@@ -184,13 +171,11 @@ def form_at(request: Request, action: str) -> FormState:
 
 @dataclass(frozen=True)
 class PaydayPost:
-    """What the payday page posted. It is one form, so that no button can drop
-    what was typed beside another: every button posts all of it.
+    """What the payday page posted, all of it from one form.
 
-    That makes a page left open dangerous, since it would put back everything
-    another tab had changed. So the page carries the values it was opened with
-    (`loaded`), and only what differs from them counts as typed. A post without
-    it is taken at its word.
+    The page carries the values it was opened with (`loaded`), and only what
+    differs from them counts as typed, so a stale tab can't undo another's
+    changes.
     """
 
     posted: Mapping[str, str]
@@ -210,9 +195,8 @@ class PaydayPost:
         return None if value == self.loaded.get(field_name) else value
 
     def switched(self, line_id: str) -> bool | None:
-        """Whether a money-in line was switched on or off, or None if it was
-        left alone. An unticked box posts nothing, so each row also posts an
-        `income_<id>` marker to say it was on the form."""
+        """Whether a money-in line was switched on or off, or None if left alone.
+        Each row posts an `income_<id>` marker, as an unticked box posts nothing."""
         if f"income_{line_id}" not in self.posted:
             return None
         on = f"funds_{line_id}" in self.posted

@@ -1,17 +1,4 @@
-"""Shared fixtures.
-
-Two things every test needs and neither of which is optional:
-
-**The caches must be cleared.** `settings()`, `secret()`, `dotenv()` and
-`credential()` are all cached for the life of the process — which is correct in
-a container that starts, serves and exits, and wrong in a test session that
-changes the environment between tests. Without the autouse fixture below, the
-first test to read a setting fixes it for every test after it.
-
-**Storage must point somewhere local.** With `STATE_CONTAINER_URL` empty the
-store falls back to a file, so pointing `LOCAL_STATE_PATH` at a tmp path gives
-each test its own document with no Azure and no mocking.
-"""
+"""Shared fixtures."""
 
 from __future__ import annotations
 
@@ -48,20 +35,12 @@ def login_data(client: TestClient, passcode: str) -> dict[str, str]:
 
 PASSCODE = "test-passcode"
 
-# Property tests. `make test` locally runs Hypothesis' default 100 examples; CI
-# (where GitHub sets CI=true) runs more, since a slower check there costs
-# nobody's attention. No deadline: a shared runner's pauses would read as a
-# flaky failure. The function-scoped-fixture check is off because `_isolated`
-# is autouse, so every test has it, and Hypothesis would refuse every @given
-# test. That is only safe while **a property test takes no fixtures** (no
-# `doc`, `stored` or `client`): one instance is shared by all its examples, so
-# a property that mutated one would leak state from example to example.
+# No deadline: a shared runner's pauses would read as flaky. The fixture check is
+# off because `_isolated` is autouse, so a property test must take no fixtures.
 settings.register_profile(
     "dev", deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
-# Built on Hypothesis' own `ci` profile rather than replacing it: that one is
-# derandomized (the same examples every run, so a required check can't fail on
-# one PR's draw and pass on its re-run) and prints a blob to reproduce a failure.
+# Built on Hypothesis' `ci` profile, which is derandomized.
 _builtin_ci = settings.get_profile("ci")
 settings.register_profile(
     "ci",
@@ -90,10 +69,7 @@ def _isolated(tmp_path, monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("STATE_CONTAINER_URL", raising=False)
     monkeypatch.delenv("KEY_VAULT_URI", raising=False)
     monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
-    # `.env` belongs to whoever is running the command, and a developer's one
-    # would otherwise leak into the test run. Patched where appkit.keyvault
-    # looks it up: `settings.dotenv` is only a re-export, and stubbing that
-    # name (as this did before appkit) stubs nothing.
+    # Keep a developer's `.env` out; patched where appkit.keyvault looks it up.
     monkeypatch.setattr("appkit.keyvault.dotenv", dict)
 
     _clear_caches()
@@ -116,12 +92,7 @@ def today() -> date:
 
 @pytest.fixture
 def doc(today: date) -> Document:
-    """A small document exercising every collection.
-
-    Deliberately not the sample from `seed.py`: this one is shaped for
-    assertions — round numbers, one pot excluded from payday, one overdue
-    renewal, one stale wealth figure.
-    """
+    """A small document exercising every collection."""
     document = Document()
 
     document.income = [
@@ -159,12 +130,7 @@ def doc(today: date) -> Document:
         Renewal(kind="SIM", company="A Telco", rolling=True),
     ]
 
-    # A private, defined-contribution pension — has a current pot value, no
-    # known figure for what it pays in retirement — beside the two fixed,
-    # defined-benefit ones every household has exactly one of: a current
-    # value is meaningless for these, but their annual income is known
-    # outright, which is what makes them uneditable rather than a normal
-    # account (see `WealthAccount.editable`).
+    # A defined-contribution pension beside the two defined-benefit ones.
     pension = WealthAccount(company="A Pension", still_contributing=True)
     army = WealthAccount(company="Army", editable=False)
     state = WealthAccount(company="State", editable=False)
@@ -191,13 +157,7 @@ def stored(doc: Document) -> Document:
     return doc
 
 
-# **https, not http.** The session cookie is set `Secure`, and a cookie jar
-# will not store one received over a plain-http origin — so a client on
-# `http://testserver` logs in, is handed a cookie, silently drops it, and every
-# subsequent request looks anonymous. That failure is invisible to any test that
-# follows redirects and asserts only on the status code, because the redirect to
-# /login renders a 200. It also matches production, where the platform
-# terminates TLS and there is no plain-http route in.
+# https: the session cookie is `Secure`, so a plain-http client silently drops it.
 BASE_URL = "https://testserver"
 
 

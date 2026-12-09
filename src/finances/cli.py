@@ -1,20 +1,7 @@
-"""One entrypoint — `finances serve|import|seed|show|digest|selfcheck`.
+"""One entrypoint: `finances serve|import|seed|show|digest|selfcheck`.
 
-`serve` is the web workload and `digest` is the scheduled job; both run in
-Azure from the same image, told apart only by the `args` Terraform sets.
-`import` and `show` are operator commands run against the real blob, so they
-need `STATE_CONTAINER_URL` and a credential with `Storage Blob Data Contributor`
-on the container — which whoever applied the Terraform already has.
-
-`seed` is the opposite: it exists only for local work and refuses to run at all
-when `STATE_CONTAINER_URL` is set.
-
-Note Terraform deliberately sets **no** `command`: the Dockerfile's `ENTRYPOINT`
-names this console script, and duplicating that name in Terraform creates a
-second source of truth that is not versioned with the code defining it.
-market-agent took a full outage from exactly that in September 2026, when an
-`ignore_changes` command went stale against a renamed script and every workload
-crash-looped on `executable file not found`. `args` picks the subcommand.
+`seed` refuses to run while STATE_CONTAINER_URL is set. Terraform sets only
+`args`, never `command`.
 """
 
 from __future__ import annotations
@@ -32,15 +19,7 @@ logger = logging.getLogger("finances")
 
 
 def _configure_logging() -> None:
-    """Plain logging to stdout.
-
-    The Container Apps environment already ships stdout to Log Analytics, where
-    the daily quota is shared with every other tenant on the platform.
-    `telemetry.configure()` then exports this same `finances` logger to
-    Application Insights when a connection string is present, so a line logged
-    here is paid for twice — keep it that way round rather than logging more
-    because one of the two destinations happens to be quiet.
-    """
+    """Plain logging to stdout, which reaches both Log Analytics and App Insights."""
     logging.basicConfig(
         level=getattr(logging, settings().log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)-7s %(name)s %(message)s",
@@ -57,13 +36,7 @@ def _configure_logging() -> None:
 
 
 def _terminate(signum: int, _frame: object) -> None:
-    """Turn SIGTERM into an exception so `finally` blocks run.
-
-    Container Apps sends SIGTERM before SIGKILL when a replica is scaled down —
-    which, at `min_replicas = 0`, happens after every visit. Without this the
-    default disposition kills the process outright and buffered telemetry goes
-    with it, because `telemetry.flush()` never runs.
-    """
+    """Turn SIGTERM into an exception, so `finally` blocks (and the telemetry flush) run."""
     raise SystemExit(f"terminated by signal {signum}")
 
 
@@ -72,11 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the web application")
-    # Binds every interface because the container is the boundary: Container
-    # Apps routes to the replica's own address, and 127.0.0.1 would be
-    # unreachable from ingress.
-    # S104: binds all interfaces on purpose: Container Apps ingress reaches the container over the
-    # pod network, and 127.0.0.1 would be unreachable.
+    # S104: Container Apps ingress reaches the container over the pod network.
     serve.add_argument("--host", default="0.0.0.0")  # noqa: S104
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true", help="reload on edit, for local work")
@@ -153,8 +122,7 @@ def _serve(args: argparse.Namespace) -> int:
         host=args.host,
         port=args.port,
         reload=args.reload,
-        # Access logs are noise against a tight shared ingestion cap, and the
-        # probes alone would dominate them.
+        # Access logs are noise against a tight shared ingestion cap.
         access_log=False,
     )
     return 0
@@ -163,9 +131,7 @@ def _serve(args: argparse.Namespace) -> int:
 def _import(args: argparse.Namespace) -> int:
     """Migrate the spreadsheet, printing every total beside the sheet's own.
 
-    Refuses to overwrite a document that already holds anything, because this
-    replaces rather than merges: running it twice against a live document would
-    discard every payday, spend and valuation recorded since the first run.
+    Refuses a document that holds anything: this replaces rather than merges.
     """
     from . import store
     from .importer import import_workbook
@@ -217,14 +183,7 @@ def _import(args: argparse.Namespace) -> int:
 
 
 def _seed(args: argparse.Namespace) -> int:
-    """Write a sample document to the *local* file, for working on the app offline.
-
-    **Refuses point blank when STATE_CONTAINER_URL is set.** `store.save` writes
-    wherever it is pointed, and pointing this at the deployed container would
-    replace real balances with invented ones — the one thing this application
-    exists not to do. A flag to override is deliberately absent: unset the
-    variable for the length of one command instead.
-    """
+    """Write a sample document to the *local* file; refuses when STATE_CONTAINER_URL is set."""
     from . import store
     from .seed import sample_document
 
@@ -249,10 +208,7 @@ def _seed(args: argparse.Namespace) -> int:
 def _digest(args: argparse.Namespace) -> int:
     from .digest import run
 
-    # Always 0, including on a failed send. The digest is composed and logged
-    # whatever the mail provider does, so the run genuinely succeeded; exiting
-    # non-zero would turn a bad minute at Resend into a job-failure alert on the
-    # shared platform. `result.status` is on the log line for whoever looks.
+    # Always 0: a bad minute at Resend shouldn't raise a job-failure alert.
     run(dry_run=args.dry_run, app_url=args.url)
     return 0
 

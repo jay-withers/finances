@@ -1,8 +1,4 @@
-"""The forms, end to end: submit, then read the document back.
-
-Every assertion goes through the real store, so a handler that renders happily
-but writes nothing fails here.
-"""
+"""The forms, end to end: submit, then read the document back."""
 
 from __future__ import annotations
 
@@ -334,10 +330,7 @@ def test_payday_clears_the_today_nag(client, stored, monkeypatch):
 
 
 def test_spend_is_stored_negative_whatever_sign_is_typed(client, stored):
-    """ "100" and "-100" in the spend box must mean the same thing.
-
-    Getting this wrong silently doubles a pot instead of halving it.
-    """
+    """ "100" and "-100" in the spend box must mean the same thing."""
     holidays = pot_named(stored, "Holidays")
     client.post(
         f"/pots/{holidays.id}/entry",
@@ -1112,8 +1105,7 @@ def test_a_rolling_renewal_opens_ticked_rolling(client, stored):
 
 
 def test_a_zero_day_notice_survives_opening_and_saving_unchanged(client, stored):
-    """0 days' notice is a real choice (warn only on the day), not "default".
-    Saving the page without touching it must keep it."""
+    """0 days' notice is a real choice (warn only on the day), not "default"."""
     mot = _renewal(stored, "Car MOT")
     client.post(
         f"/renewals/{mot.id}",
@@ -1485,10 +1477,7 @@ def test_a_target_retirement_year_estimates_a_value_once_growth_is_known(client)
 
 
 def test_the_wealth_page_headline_never_counts_an_estimated_pot_value(client, stored):
-    """A lump-sum pot estimate and an annual income figure are different
-    kinds of quantity: the headline "Yearly projection" total must stay the
-    known, defined-benefit-style figures, even once an account gets an
-    estimate of its own."""
+    """The "Yearly projection" headline stays income figures once an account has a pot estimate."""
     headline = '<div class="label">Yearly projection</div><div class="value">£20,000</div>'
     assert headline in client.get("/wealth").text
 
@@ -2056,10 +2045,6 @@ def test_two_remainder_steps_do_not_each_claim_the_whole_spare(client, stored):
 
 
 # --- money in: which sources fund the payday transfers ------------------------
-#
-# "payday transfers to allow toggle on/off for money in sources, which then the
-# totals are taken away by the transfers with the remainder being whats in the
-# final transfer"
 
 
 def _money_in(page: str) -> str:

@@ -1,30 +1,9 @@
-"""Reading Finances_3.xlsx into a Document, once.
+"""Reading Finances_3.xlsx into a Document, once, checkably.
 
-This runs from a laptop against the real blob and is then never needed again,
-so it optimises for being *checkable* rather than for being reusable: every
-total it produces is reported next to the spreadsheet's own, and anything it
-declines to import is named rather than dropped.
-
-`openpyxl` is a dev extra, not a runtime dependency — the deployed image has no
-reason to carry a parser for a file format it never sees.
-
-Three judgement calls, all reported by `reconcile()`:
-
-1. **Pot ledgers are not reconstructed.** The `Savings` sheet holds month-end
-   balances, not transactions: Holidays went 2700 -> 2900 in a month with a 450
-   contribution, so 250 was spent, but the sheet does not say on what or when.
-   Inventing a deposit and a withdrawal to explain each delta would fabricate
-   history. The latest balance is imported as a single opening entry and the
-   earlier months are kept as a note on it.
-
-2. **The `Outgoings` savings block is not imported.** It duplicates the pot
-   contributions from `Savings!B` and had drifted from them (Ted 25 against 50,
-   Oven 52 against 55). The pots are the source; the block's total is reported
-   for comparison and then discarded.
-
-3. **Obviously-placeholder expiry dates become rolling contracts.** The two
-   Lebara SIMs carry 2001-01-01 — twenty-five years past — because the sheet
-   had no way to say "monthly, no end date".
+Every total is reported beside the sheet's own (`reconcile()`). Pot ledgers
+aren't reconstructed from month-end balances: the latest is one opening
+entry. The duplicated `Outgoings` savings block isn't imported, and
+placeholder expiry dates become rolling contracts.
 """
 
 from __future__ import annotations
@@ -47,8 +26,7 @@ from .model import (
 )
 from .money import format_money, parse_money
 
-# A date this far back cannot be a real renewal date on a sheet maintained in
-# 2026; it is the sheet's way of writing "no end date".
+# Earlier than this is the sheet's way of writing "no end date".
 PLACEHOLDER_BEFORE = datetime.date(2010, 1, 1)
 
 MONTH_COLUMNS = "CDEFGHIJKLMN"  # January..December on the Savings sheet
@@ -91,8 +69,7 @@ def _as_date(value: Any) -> datetime.date | None:
     if isinstance(value, datetime.date):
         return value
     if isinstance(value, int | float):
-        # Excel's epoch, with the 1900 leap-year bug already accounted for by
-        # counting from 1899-12-30 rather than 1900-01-01.
+        # Excel's epoch, counted from 1899-12-30 for its 1900 leap-year bug.
         return datetime.date(1899, 12, 30) + datetime.timedelta(days=int(value))
     return None
 
@@ -102,12 +79,7 @@ def _end_of_month(year: int, month: int) -> datetime.date:
 
 
 def load_workbook(path: str | Path) -> Any:
-    """The workbook with formulas resolved to their last-calculated values.
-
-    `data_only=True` returns what Excel cached, which is why the file must have
-    been saved by Excel rather than generated: a workbook written by a library
-    has no cached values and every formula cell reads as None.
-    """
+    """The workbook with formulas as Excel last calculated them, so it must be saved by Excel."""
     from openpyxl import load_workbook as _load
 
     return _load(path, data_only=True)
@@ -152,9 +124,7 @@ def _import_income_and_outgoings(sheet: Any, doc: Document, skipped: list[str]) 
         if name.lower() == "total":
             continue
         if amount is None:
-            # "Volleyball" has a name and no figure. Kept as an inactive line
-            # rather than dropped: it is a commitment that currently costs
-            # nothing, and deleting it loses the fact that it exists.
+            # A name and no figure: kept as an inactive line, not dropped.
             doc.outgoings.append(Line(name=name, amount_pence=0, active=False, note="no amount"))
             skipped.append(f"outgoing {name!r} has no amount — imported as inactive")
             continue
@@ -171,8 +141,7 @@ def _import_pots(
 ) -> tuple[dict[str, str], dict[str, int], int]:
     """Rows 2..10 are pots; column B is the monthly amount, C..N month-end balances.
 
-    Returns the name->id map, the imported balances, and the 1-based index of
-    the last month that had any figures.
+    Returns the name->id map, the balances, and the last month with figures (1-based).
     """
     names: dict[str, str] = {}
     balances: dict[str, int] = {}
@@ -186,16 +155,13 @@ def _import_pots(
             break
         rows.append((row, name))
 
-    # The last month with a figure against any pot. Read from the pot rows
-    # rather than the sheet's own total row, which holds a formula that
-    # evaluates to 0 for every empty month and so looks filled.
+    # From the pot rows: the total row's formula reads 0 for empty months.
     last_month = 0
     for index, column in enumerate(MONTH_COLUMNS, start=1):
         if any(_cell(sheet, f"{column}{row}") is not None for row, _ in rows):
             last_month = index
 
-    # The sheet carries no year. It is maintained in the current one, and the
-    # last filled month is in the past, so: this year.
+    # The sheet carries no year: it is this one.
     year = today.year
     as_of = _end_of_month(year, last_month) if last_month else today
 
@@ -204,9 +170,7 @@ def _import_pots(
         pot = Pot(
             name=name,
             monthly_pence=monthly,
-            # A pot with no monthly contribution is the general savings pot,
-            # which the sheet excluded from its own 925 total by summing B2:B9
-            # rather than B2:B10.
+            # The general savings pot: the sheet's own total left it out.
             counts_toward_payday=monthly > 0,
         )
         doc.pots.append(pot)
@@ -257,9 +221,7 @@ def _import_transfers(sheet: Any, doc: Document, pot_ids: dict[str, str]) -> Non
             continue
 
         amount = parse_money(raw)
-        # The step whose figure came from Savings!B11. Recognised by value
-        # rather than by reading the formula, because data_only=True gives the
-        # cached result and not the expression that produced it.
+        # The step that came from Savings!B11, recognised by value: data_only gives no formula.
         tracks = amount == sum(p.monthly_pence for p in doc.pots if p.counts_toward_payday)
         doc.transfers.append(
             Transfer(
@@ -333,11 +295,7 @@ def _import_wealth(sheet: Any, doc: Document, skipped: list[str]) -> None:
 def reconcile(
     book: Any, doc: Document, sheet_balances: dict[str, int], last_month: int
 ) -> list[Check]:
-    """Every imported total beside the spreadsheet's own.
-
-    Two of these are *expected* to differ, and say so. The rest must match, and
-    a mismatch means the import is wrong rather than the sheet being stale.
-    """
+    """Every imported total beside the spreadsheet's own; two are expected to differ."""
     from . import calc
 
     checks: list[Check] = []
@@ -363,8 +321,7 @@ def reconcile(
             format_money(sheet_out),
             format_money(totals.outgoings),
             sheet_out == totals.outgoings,
-            # The sheet's own cell shows 2722.5299999999997: Excel summed 38
-            # floats. Integer pence is why this one lands exactly.
+            # The sheet's cell carries float drift; integer pence land exactly.
             note="the sheet's cell carries float drift in its last places",
         )
     )
@@ -376,7 +333,6 @@ def reconcile(
             "Savings / spends",
             format_money(sheet_block),
             format_money(derived),
-            # Expected to differ — this is the drift the import exists to fix.
             True,
             note=(
                 "EXPECTED DIFFERENCE. The sheet's block had drifted from "
@@ -432,8 +388,7 @@ def reconcile(
         )
     )
 
-    # Counted by walking the column rather than trusting `max_row`, which the
-    # sheet's autofilter range inflates past the last row that holds anything.
+    # Walked rather than `max_row`, which the autofilter inflates.
     sheet_renewals = sum(1 for cell in book["Expiry dates"]["A"][1:] if _text(cell.value))
     checks.append(
         Check(
@@ -444,9 +399,7 @@ def reconcile(
         )
     )
 
-    # Spare is not compared against the sheet's own H15: that cell is computed
-    # from the drifted block above, so it is wrong by the same amount and
-    # matching it would mean reproducing the bug.
+    # Not compared with the sheet's H15, which carries the drift being fixed.
     checks.append(
         Check(
             "Spare",

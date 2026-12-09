@@ -1,10 +1,4 @@
-"""What a form does with input it refuses, and with what else was typed.
-
-Driven as a browser drives it, with no JavaScript: `submit` reads a page's
-forms (inputs, ticked boxes, selects, buttons with a `formaction`) and posts
-one back with some boxes changed, asking for HTML. So a test covers what the
-page really sends, hidden fields included.
-"""
+"""What a form does with input it refuses, and with what else was typed."""
 
 from __future__ import annotations
 
@@ -103,9 +97,7 @@ def form(html: str, action: str) -> Form:
 
 
 def submit(client, page: str, action: str, button: Any = None, **changes: str | None) -> Response:
-    """Press the button that posts to `action`, with `changes` typed first.
-    `page` is the URL or the HTML already open. None unticks a checkbox.
-    `button` is the pressed button's own name and value, if it has one."""
+    """Press the button that posts to `action`, with `changes` typed first."""
     html = page if "<" in page else client.get(page, headers=HTML).text
     data: dict[str, str] = dict(form(html, action).fields)
     for name, value in changes.items():

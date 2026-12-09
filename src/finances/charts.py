@@ -1,14 +1,7 @@
 """Chart geometry for the insights page, drawn as inline SVG by the templates.
 
-Server-side and dependency-free: the figures are a dozen months, a charting
-library would be the biggest thing on the page, and a CDN script would need a
-CSP exception. Here a chart is plain numbers in viewBox units, and the
-template draws them. The only script is the tooltip, which is optional: every
-chart has a table under it with the same figures.
-
-Coordinates are floats, which is fine: they are positions on screen, never
-money. The money they label stays integer pence and is formatted by
-`money.format_money` or `compact`.
+Server-side, with no charting library or CDN script (and so no CSP exception).
+Coordinates are floats; the money they label stays integer pence.
 """
 
 from __future__ import annotations
@@ -22,9 +15,8 @@ from .money import format_money
 
 Format = Callable[[int], str]
 
-# The viewBox. The SVG stretches to the card (`preserveAspectRatio="none"`,
-# strokes non-scaling), and every label is HTML placed over it by percentage,
-# so text stays the page's size on a phone and on a laptop alike.
+# The SVG stretches to the card and labels are HTML placed over it, so text
+# stays the page's size at any width.
 WIDTH = 640
 HEIGHT = 200
 LEFT = 60  # a gutter for the tick labels, so they never sit on a mark
@@ -48,11 +40,7 @@ def compact(pence: int) -> str:
 
 
 def nice_ticks(low: int, high: int, count: int = 4) -> list[int]:
-    """Round tick values in pence spanning `low`..`high`, zero included.
-
-    Steps are 1, 2, 2.5 or 5 times a power of ten pounds, the smallest that
-    covers the range in at most `count` intervals.
-    """
+    """Round tick values in pence spanning `low`..`high`, zero included, in 1/2/2.5/5 steps."""
     low, high = min(low, 0), max(high, 0)
     if low == high:
         high = 10_000  # an empty chart still gets an axis: £0 to £100
@@ -130,8 +118,7 @@ def _scale(ticks: list[int]) -> Callable[[int], float]:
 
 def _slots(flows: list[MonthFlow], tips: list[str]) -> list[Slot]:
     width = (WIDTH - LEFT - RIGHT) / max(len(flows), 1)
-    # Twelve labels don't fit a phone; every other one does, and the newest
-    # month is always labelled.
+    # Twelve labels don't fit a phone: every other one, and always the newest.
     newest = len(flows) - 1
     return [
         Slot(
@@ -156,8 +143,7 @@ def balance_chart(flows: list[MonthFlow], fmt: Format = format_money) -> Chart:
     slots = _slots(flows, [f"{f.month:%B %Y}: {fmt(f.closing)}" for f in flows])
     points = tuple(Point(s.x, y(v)) for s, v in zip(slots, values, strict=True))
     line = " ".join(f"{'M' if i == 0 else 'L'}{p.x},{p.y}" for i, p in enumerate(points))
-    # The wash fills down to the axis floor: £0, or the lowest tick when the
-    # balance has been below zero.
+    # Down to £0, or the lowest tick when the balance went below zero.
     base = y(ticks[0])
     area = f"{line} L{points[-1].x},{base} L{points[0].x},{base} Z" if points else ""
     return Chart(

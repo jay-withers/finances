@@ -1,15 +1,7 @@
-"""The weekly reminder digest: what the calendar reminders used to do.
+"""The weekly reminder digest, built from the same calculations the app shows.
 
-Composed from exactly the same `calc.attention()` the Today page renders, and
-the same `calc.income_split()` as Insights' "where the income goes", and the
-same `calc.outgoings_by_category()` as In / Out's money out, so the email can
-never tell a different story from the app it links to.
-
-**This logs a line on every run, including a quiet one.** The shared platform's
-alerting can see a job that crashed but not one whose schedule silently never
-fired — `azure-container-apps`' README names that as its known gap, and the only
-cover for it is a run that always reports something. So "nothing is due" is an
-outcome worth printing, not a reason to exit early.
+Logs a line on every run, even a quiet one: the platform can't see a
+schedule that silently never fired.
 """
 
 from __future__ import annotations
@@ -56,9 +48,7 @@ def _income_note(totals: calc.Summary) -> str:
     return f"The plan spends {format_money(-totals.spare)} a month more than comes in."
 
 
-# The Insights bar's colours (insights.html's --c-debt, --c-spends, --c-in,
-# --c-out and --c-rest), validated there in `calc.BAR_PARTS`' order with the
-# grey last. Every other part wears the grey, as on Insights.
+# The Insights bar's colours, in `calc.BAR_PARTS`' order; the rest wear the grey.
 _PART_COLOURS = {"debt": "#d6578f", "spends": "#4f9e4a", "savings": "#4a90d9", "housing": "#c96a2c"}
 _REST_COLOUR = "#7a7a88"
 
@@ -77,8 +67,7 @@ def _app_page(app_url: str, page: str) -> str:
 
 
 def _today_url(app_url: str) -> str:
-    """The app's Today page, which lists exactly what this email's attention
-    items are. The root is the home tiles, one tap further from it."""
+    """The app's Today page, which lists exactly this email's attention items."""
     return _app_page(app_url, "today")
 
 
@@ -104,8 +93,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
             detail = f" ({item.detail})" if item.detail else ""
             lines.append(f" {marker} {item.title}{detail}")
     else:
-        # The quiet path still says what was checked, so an empty digest is
-        # distinguishable from a broken one.
+        # Said, so an empty digest is distinguishable from a broken one.
         lines.append("Nothing needs attention.")
         lines.append(
             f"Checked {len(doc.renewals)} renewal(s), {len(calc.held_pots(doc))} pot(s) "
@@ -183,12 +171,7 @@ def _html(
     today: date,
     app_url: str,
 ) -> str:
-    """The same content as HTML.
-
-    Inline styles and a table layout, not because it is nice but because that is
-    what mail clients render consistently. No external stylesheet, no web font,
-    nothing that needs loading — this is read on a phone, often offline.
-    """
+    """The same content as HTML: inline styles and tables, which every mail client renders."""
     from html import escape
 
     rows = []
@@ -234,16 +217,10 @@ def _html(
         or '<tr><td style="color:#666">No money moved.</td></tr>'
     )
 
-    # The bar is table cells, not a flexbox or SVG: the one layout every mail
-    # client draws. Colours are the Insights page's, each part also named in
-    # the rows beneath, so the bar never carries the meaning alone.
+    # Table cells, the one layout every mail client draws.
     if income:
-        # A part rounding to 0% has no cell, and the last takes what rounding
-        # left, so the widths always make 100%.
-        # The bar folds every part but the four coloured ones into one grey
-        # cell, as Insights' does (`calc.income_bar`).
-        # Deliberately unguarded for an empty `drawn`: the shares sum to the
-        # income, so at least one rounds above 0%.
+        # A part rounding to 0% has no cell, and the last takes the rounding,
+        # so the widths always make 100%.
         drawn = [
             s for s in calc.income_bar([p.share for p in income], totals.income) if s.percent > 0
         ]
@@ -339,11 +316,7 @@ def _html(
 
 
 def run(today: date | None = None, dry_run: bool = False, app_url: str = "") -> MailResult:
-    """Read the document, compose, send. What the scheduled job does.
-
-    Returns the mail result so the caller can set an exit code, but a `failed`
-    send is not itself a failure — see mailer.py.
-    """
+    """Read the document, compose, send. A `failed` send is not itself a failure."""
     today = today or date.today()
     doc, _etag = store.load()
     digest = compose(doc, today, app_url=app_url)
@@ -356,8 +329,7 @@ def run(today: date | None = None, dry_run: bool = False, app_url: str = "") -> 
 
     result = send(digest.subject, digest.html, digest.text)
 
-    # The line that proves the schedule fired. Every field on it is something
-    # the alerting cannot otherwise establish.
+    # The line that proves the schedule fired.
     logger.info(
         "digest run for %s: %d item(s) needing attention, email %s",
         today.isoformat(),
