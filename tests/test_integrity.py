@@ -1,10 +1,4 @@
-"""integrity.py: the rules a stored document keeps, one broken document per rule.
-
-`check` runs in `store.save`, the selfcheck and the backup, so a rule that is
-wrong refuses a good write or rolls back a good release. Each rule has a test
-that it fires and the fixtures, the seed and every route test show it doesn't
-fire on real shapes.
-"""
+"""integrity.py: the rules a stored document keeps, one broken document per rule."""
 
 from __future__ import annotations
 

@@ -1,10 +1,4 @@
-# One identity for this project, used by both the app and the digest job to read
-# this project's Key Vault and the blob holding the finances document.
-#
-# Per-project rather than one shared across the platform: identities are free,
-# and this one can read the passcode guarding a publicly reachable app and
-# read-write the household's finances. A platform-wide identity would make both
-# reachable from any future tenant's image.
+# Per-project rather than shared: it can read the passcode and write the finances.
 resource "azurerm_user_assigned_identity" "this" {
   name                = local.names.user_assigned_identity
   resource_group_name = data.azurerm_resource_group.this.name

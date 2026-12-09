@@ -86,12 +86,7 @@ def test_parse_money_rejects_a_boolean_cell_as_not_an_amount(cell):
 
 
 def test_outgoings_sum_exactly():
-    """The whole reason for integer pence.
-
-    Excel summed these as floats and cached 2722.5299999999997 in `E41`. Adding
-    them as pence has to land on exactly 272253, or the app reproduces the bug
-    it exists to avoid.
-    """
+    """The whole reason for integer pence."""
     assert sum(parse_money(v) for v in OUTGOINGS) == 272253
     assert format_money(sum(parse_money(v) for v in OUTGOINGS)) == "£2,722.53"
 

@@ -1,10 +1,4 @@
-"""Nothing typed or recorded is lost: the forms as a person without JavaScript
-uses them.
-
-Each test loads a page, changes boxes, presses a button and reads the document
-back, so it holds whatever the form's fields are called or where they post.
-`Screen` is that browser: it sends every field the form has, as a real one does.
-"""
+"""Nothing typed or recorded is lost, using the forms as a browser without JavaScript would."""
 
 from __future__ import annotations
 
@@ -126,8 +120,7 @@ class Screen:
     def press(
         self, action: str, *, tick: Any = (), untick: Any = (), choose: str = "", **typed: str
     ) -> Screen:
-        """Type into the form holding the button that posts to `action`, press it.
-        `choose` is the value of the button pressed, where there are several."""
+        """Type into the form holding the button that posts to `action`, press it."""
         fields = self.form(action).fields
         assert set(typed) <= {name for name, _, _ in fields}, "no such box"
         sent = [

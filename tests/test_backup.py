@@ -1,10 +1,4 @@
-"""`finances backup`: the nightly encrypted copy to R2, and its proof that it restores.
-
-Adapted from gym-log's tests/test_backup.py, less the chat and Garmin cases.
-
-R2 is an in-memory fake with the four S3 calls the job makes. The age keys are
-real, so a test that passes here has actually encrypted and decrypted.
-"""
+"""`finances backup`: the nightly encrypted copy to R2, and its proof that it restores."""
 
 from __future__ import annotations
 

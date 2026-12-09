@@ -1,13 +1,7 @@
 """Everything derived. Nothing here is stored, so nothing here can disagree.
 
-The spreadsheet kept its answers in cells, which is why it drifted: the monthly
-pot contributions were typed into `Savings!B` *and* into the `Outgoings`
-savings block, and by the time it was migrated the two had diverged (Ted 50
-against 25, Oven 55 against 52 — a £28 gap that quietly moved the "Spare" figure
-by the same amount). Here the pot amounts are the single source and the
-Savings/Spends total is computed from them.
-
-Every function takes the document and returns a value. None of them mutate.
+The spreadsheet kept answers in cells, and they drifted apart. Every function
+takes the document and returns a value; none mutate.
 """
 
 from __future__ import annotations
@@ -43,21 +37,12 @@ def current_month(today: date) -> str:
 
 
 def pot_balance(doc: Document, pot_id: str) -> int:
-    """What a pot is worth, as the sum of its ledger.
-
-    Entries are signed, so a spend is a negative amount and this is a plain
-    sum rather than a pair of totals subtracted.
-    """
+    """What a pot is worth: the sum of its signed ledger."""
     return sum(e.amount_pence for e in doc.pot_entries if e.pot_id == pot_id)
 
 
 def pot_balances(doc: Document) -> dict[str, int]:
-    """Every pot's balance, keyed by id.
-
-    One pass over the entries rather than one pass per pot: the difference is
-    irrelevant at this size, but it means adding a pot cannot make the
-    home screen quadratic.
-    """
+    """Every pot's balance, keyed by id."""
     balances = {p.id: 0 for p in doc.pots}
     for entry in doc.pot_entries:
         if entry.pot_id in balances:
@@ -66,22 +51,18 @@ def pot_balances(doc: Document) -> dict[str, int]:
 
 
 def held_pots(doc: Document) -> list[Pot]:
-    """The pots that hold the savings: every live one, and any archived with
-    money in it. Only an empty pot can be archived now, but one archived before
-    that rule still holds its money."""
+    """The pots that hold the savings: every live one, and any archived with money in it."""
     balances = pot_balances(doc)
     return [p for p in doc.pots if not p.archived or balances[p.id]]
 
 
 def pots_total(doc: Document) -> int:
-    """The combined balance of every pot, archived ones too, so it is always
-    the newest closing of `pots_ledger_months` and the insights chart."""
+    """The combined balance of every pot, archived ones too."""
     return sum(pot_balances(doc).values())
 
 
 def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
-    """What a payday run put in each pot, by pot id. A pot it skipped, or whose
-    entry was deleted since, isn't there."""
+    """What a payday run put in each pot, by pot id."""
     amounts: dict[str, int] = {}
     for entry in doc.pot_entries:
         if entry.id in run.entry_ids:
@@ -90,12 +71,7 @@ def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
 
 
 def payday_pots(doc: Document) -> list[Pot]:
-    """The pots a payday run tops up, in display order.
-
-    Excludes the general savings pot, which has no monthly contribution — the
-    spreadsheet excluded it from its own 925 total the same way, by summing
-    `B2:B9` rather than `B2:B10`.
-    """
+    """The pots a payday run tops up, in display order; not the general savings pot."""
     return [p for p in doc.pots if p.counts_toward_payday and not p.archived]
 
 
@@ -108,11 +84,8 @@ def pots_monthly_total(doc: Document) -> int:
 class LedgerMonth:
     """One calendar month of a ledger, with its totals.
 
-    Imports (`opening`) and corrections (`adjustment`) are kept apart from
-    `paid_in`/`paid_out`: neither is money that moved that month, and counting
-    the import would make its month look like the household saved thousands.
-    `closing` is the running balance at month end, everything included, so the
-    newest month's closing is the balance today.
+    Imports and corrections are kept apart from `paid_in`/`paid_out`: neither
+    is money that moved that month.
     """
 
     month: date  # the 1st of the month
@@ -130,11 +103,7 @@ class LedgerMonth:
 
 
 def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
-    """`entries` grouped by calendar month, newest month first.
-
-    Months with nothing recorded are left out rather than listed empty: a pot
-    that sat untouched for a year would otherwise be twelve blank headings.
-    """
+    """`entries` grouped by calendar month, newest month first."""
     by_month: dict[date, list[PotEntry]] = {}
     for entry in sorted(entries, key=lambda e: (e.on, e.id)):
         by_month.setdefault(entry.on.replace(day=1), []).append(entry)
@@ -159,25 +128,13 @@ def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
 
 
 def pots_ledger_months(doc: Document) -> list[LedgerMonth]:
-    """Every pot's ledger, merged and grouped by month.
-
-    Archived pots stay in: archiving is about what happens next, and taking
-    their entries out would rewrite the totals of months they were live in.
-    So the newest closing is every pot's balance, `pots_total`. Entries for a
-    pot that no longer exists are left out, as `pot_balances` leaves them out.
-    """
+    """Every pot's ledger, archived pots included, merged and grouped by month."""
     known = {p.id for p in doc.pots}
     return ledger_months([e for e in doc.pot_entries if e.pot_id in known])
 
 
 def household_payday(today: date) -> date:
-    """The date both incomes have landed for `today`'s month.
-
-    Jay is paid on the 28th. Sarah is paid on the 28th too, or the Friday
-    before when the 28th falls on a weekend — so the 28th is always the
-    later, or equal, of the two, and is what "payday" means for the
-    household's own payday run.
-    """
+    """The date both incomes have landed for `today`'s month: the 28th."""
     return date(today.year, today.month, 28)
 
 
@@ -186,11 +143,7 @@ def household_payday(today: date) -> date:
 
 @dataclass(frozen=True)
 class Movement:
-    """One line of the recent-activity list: a single entry, or a whole payday.
-
-    A payday run writes one entry per pot on the same date; listing them
-    separately would bury everything else, so they collapse into one line.
-    """
+    """One line of the recent-activity list: a single entry, or a whole payday collapsed."""
 
     on: date
     label: str
@@ -199,11 +152,9 @@ class Movement:
 
 
 def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement]:
-    """Money moved over the last `days` days, newest first: pot entries, payday
-    runs, and pension valuations (as the change since the previous one).
+    """Money moved over the last `days` days by its own date, newest first.
 
-    Goes by the entry's own `on` date, not when it was typed in, so a backdated
-    entry lands where it belongs. `opening` entries are imports, not movement.
+    Pot entries, payday runs and pension valuation changes; imports aren't movement.
     """
     since = today - timedelta(days=days - 1)
     names = {p.id: p.name for p in doc.pots}
@@ -225,8 +176,7 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
         label = f"Payday \u00b7 {count} pot{'' if count == 1 else 's'}"
         moves.append(Movement(on, label, sum(e.amount_pence for e in entries), "/payday"))
 
-    # A run where every pot sat the month out leaves no entries to collapse, but
-    # it still happened, and the Today page's "not yet run" nag clears because of it.
+    # A run where every pot sat out leaves no entries but still happened.
     for run in doc.payday_runs:
         if not run.entry_ids and since <= run.run_on <= today:
             moves.append(Movement(run.run_on, "Payday \u00b7 nothing moved", 0, "/payday"))
@@ -250,9 +200,7 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
     return sorted(moves, key=lambda m: m.on, reverse=True)
 
 
-# A part of "where the income goes": a money-out category, or `spends`, which
-# takes what is spent rather than committed (spends pots, the payday transfers
-# besides the pots, and whatever is left over).
+# A part of "where the income goes": a money-out category, or `spends`.
 Part = Category | Literal["spends"]
 PLAN_PARTS: tuple[Part, ...] = (*CATEGORIES, "spends")
 PART_LABELS: dict[Part, str] = {c: CATEGORY_LABELS[c] for c in CATEGORIES}
@@ -267,30 +215,20 @@ class Summary:
     outgoings: int
     savings_and_spends: int
     spare: int
-    # The same income again, by where it goes, every part present: the
-    # money-out lines in each category (`Line.spent_on`) plus the payday
-    # top-ups of the pots that go with it (`pot_part`). `spends` also takes
-    # everything else: the payday transfers besides the pots (the First Direct
-    # one) and whatever is left over. So the parts always sum to `income`, and
-    # `spends` is negative when the plan spends more than that.
+    # The same income by where it goes; the parts always sum to `income`, and
+    # `spends` takes what's left (negative when the plan overspends).
     parts: dict[Part, int]
 
 
 def pot_part(pot: Pot) -> Part:
-    """Where a pot's top-up goes, in "where the income goes". Savings, debt and
-    spends say it; a pot put by for a bill goes where its name says (a "Car
-    tax" pot is transport), else other."""
+    """Where a pot's top-up goes in "where the income goes"; a bills pot goes by its name."""
     if pot.purpose == "bills":
         return suggest_category(pot.name) or "other"
     return pot.purpose
 
 
 def transfer_amount(doc: Document, transfer_id: str) -> int | None:
-    """What one payday transfer moves, or None for the remainder step.
-
-    The transfer flagged `tracks_pots` reports the pots' monthly total rather
-    than a stored figure, which is what stops the two drifting apart again.
-    """
+    """What one payday transfer moves, or None for the remainder step."""
     transfer = next((t for t in doc.transfers if t.id == transfer_id), None)
     if transfer is None:
         return None
@@ -300,39 +238,27 @@ def transfer_amount(doc: Document, transfer_id: str) -> int | None:
 
 
 def transfers_total(doc: Document) -> int:
-    """What the payday transfers with an amount move, the pots' one included.
-
-    The remainder steps aren't counted: they are what is left, so counting
-    them would subtract the same money twice.
-    """
+    """What the payday transfers with an amount move; remainder steps aren't counted."""
     amounts = (transfer_amount(doc, t.id) for t in doc.transfers)
     return sum(a for a in amounts if a is not None)
 
 
 def payday_income(doc: Document) -> int:
-    """The money in the payday transfers go out from: every active income
-    line switched on for payday (`Line.funds_payday`)."""
+    """The money in that funds the payday transfers: active lines switched on for payday."""
     return sum(line.amount_pence for line in doc.income if line.active and line.funds_payday)
 
 
 def payday_remainder(doc: Document) -> int:
-    """What the last remainder step moves: the payday's money in less every
-    transfer with an amount. Negative when the transfers move more than that.
+    """What the last remainder step moves: payday income less every transfer with an amount.
 
-    Not `summary().spare`, which takes the outgoings off every source of
-    income: the outgoings are paid from where the transfers send the money,
-    and a source switched off doesn't land where the transfers start.
+    Not `summary().spare`: a source switched off for payday doesn't land where
+    the transfers start.
     """
     return payday_income(doc) - transfers_total(doc)
 
 
 def summary(doc: Document) -> Summary:
-    """Money in, money out, what is committed, and what is left.
-
-    `savings_and_spends` is every transfer with an amount (`transfers_total`).
-    Every active income line counts here, switched on for payday or not: the
-    payday page's toggles change only its remainder step.
-    """
+    """Money in, money out, what is committed, and what is left, from every active income line."""
     income = sum(line.amount_pence for line in doc.income if line.active)
     active_out = [line for line in doc.outgoings if line.active]
     outgoings = sum(line.amount_pence for line in active_out)
@@ -340,8 +266,7 @@ def summary(doc: Document) -> Summary:
     for line in active_out:
         parts[line.spent_on] += line.amount_pence
 
-    # The pots reach the plan only through a transfer that tracks them, so
-    # their top-ups count once per such transfer.
+    # The pots count once per transfer that tracks them.
     tracking = sum(1 for t in doc.transfers if t.tracks_pots)
     pots = 0
     for pot in payday_pots(doc):
@@ -350,7 +275,6 @@ def summary(doc: Document) -> Summary:
 
     committed = transfers_total(doc)
     spare = income - outgoings - committed
-    # What the payday transfers move besides the pots, and what is left.
     parts["spends"] += committed - pots + spare
 
     return Summary(
@@ -378,12 +302,7 @@ OVERSPENT = "Planned beyond income"
 
 
 def plan_breakdown(doc: Document, part: str) -> list[PlanItem]:
-    """What makes up one part of `summary`'s `parts`, largest first. The items
-    always sum to that figure.
-
-    A pot counts once for each transfer that tracks the pots, as `summary`
-    counts it; there is normally exactly one.
-    """
+    """What makes up one part of `summary`'s `parts`, largest first; always sums to it."""
     if part not in PLAN_PARTS:
         raise ValueError(f"no such part of the plan: {part}")
     tracking = sum(1 for t in doc.transfers if t.tracks_pots)
@@ -415,8 +334,7 @@ class IncomeShare:
     label: str
     amount_pence: int
     percent: int  # of income, whole percent
-    # Its breakdown page under /insights/. None for the bar's "everything
-    # else", which folds several parts.
+    # Its breakdown page under /insights/; None for the folded "everything else".
     part: Part | None
 
 
@@ -425,11 +343,10 @@ def _percent(amount: int, income: int) -> int:
 
 
 def income_split(totals: Summary) -> list[IncomeShare]:
-    """Every part with something in it as a share of income, largest first
-    ("Other" after the rest). Spends takes what is left over, so they fill it.
-    Empty when there is no income, or when the plan spends more than comes in
-    (a whole can't hold more than itself; the Insights page and the digest
-    say so instead).
+    """Every part with something in it as a share of income, largest first.
+
+    Empty with no income or when the plan overspends: a whole can't hold more
+    than itself.
     """
     if totals.income <= 0 or totals.spare < 0:
         return []
@@ -444,18 +361,14 @@ def income_split(totals: Summary) -> list[IncomeShare]:
     )
 
 
-# The parts the bar draws in a colour of their own, in the order it draws
-# them: the four colours were validated as adjacent pairs in this order, with
-# the grey "everything else" after housing. More hues than four can't stay
-# apart for colour-blind readers, so every other part folds into the grey.
+# The parts the bar colours, in order: more than four hues can't stay apart
+# for colour-blind readers, so the rest fold into the grey.
 BAR_PARTS: tuple[Part, ...] = ("debt", "spends", "savings", "housing")
 EVERYTHING_ELSE = "Everything else"
 
 
 def income_bar(split: list[IncomeShare], income: int) -> list[IncomeShare]:
-    """`income_split` as the bar draws it: `BAR_PARTS` in their order, then
-    the rest folded into one "everything else" share (part None), its
-    percent of `income` like every other share's."""
+    """`income_split` as the bar draws it: `BAR_PARTS` in order, then the rest folded."""
     shares = sorted(
         (s for s in split if s.part in BAR_PARTS),
         key=lambda s: BAR_PARTS.index(s.part or "other"),
@@ -468,8 +381,7 @@ def income_bar(split: list[IncomeShare], income: int) -> list[IncomeShare]:
 
 
 def largest_in(doc: Document, part: str) -> PlanItem | None:
-    """The biggest thing in one part of the plan, for the digest. What is
-    left over (or planned beyond income) isn't a thing, so it never is."""
+    """The biggest thing in one part of the plan, for the digest; never "left over"."""
     for item in plan_breakdown(doc, part):
         if item.label not in (LEFT_OVER, OVERSPENT):
             return item
@@ -482,18 +394,14 @@ class CategoryGroup:
 
     category: Category
     label: str
-    # Active lines only: this is what the household spends on it a month.
     amount_pence: int
-    # Every line in it, inactive ones too (In / Out shows them dimmed),
-    # largest first.
+    # Every line, inactive ones too, largest first.
     lines: list[Line]
 
 
 def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[CategoryGroup]:
-    """Money out grouped by what it is spent on (`Line.spent_on`), the
-    biggest heading first and "Other" after the rest, then any heading whose
-    lines are all inactive. A heading with no lines is left out. The amounts
-    always sum to `summary(doc).outgoings`."""
+    """Money out grouped by category, biggest first, "Other" then all-inactive ones last.
+    Sums to `summary(doc).outgoings`."""
     groups: dict[Category, list[Line]] = {c: [] for c in CATEGORIES}
     for line in doc.outgoings:
         if line.active or not active_only:
@@ -523,12 +431,7 @@ def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[C
 
 
 def days_until(renewal: Renewal, today: date) -> int | None:
-    """Days until a renewal expires. None when it never does.
-
-    A rolling contract — the two Lebara SIMs — has no expiry, so it is never
-    due and never nags. The spreadsheet had to give those a fake 2001 date
-    because it had nowhere to say so.
-    """
+    """Days until a renewal expires. None for a rolling contract, which never does."""
     if renewal.rolling or renewal.expires_on is None:
         return None
     return (renewal.expires_on - today).days
@@ -548,11 +451,7 @@ def is_due(renewal: Renewal, today: date) -> bool:
 
 
 def renewals_by_date(doc: Document, today: date) -> list[Renewal]:
-    """Every renewal, soonest first, with rolling ones last.
-
-    Rolling contracts sort to the end rather than being hidden: they are still
-    worth seeing on the renewals page, just never worth being nagged about.
-    """
+    """Every renewal, soonest first, with rolling ones last."""
     return sorted(
         doc.renewals,
         key=lambda r: (r.rolling or r.expires_on is None, r.expires_on or date.max, r.kind),
@@ -560,11 +459,7 @@ def renewals_by_date(doc: Document, today: date) -> list[Renewal]:
 
 
 def next_renewal(doc: Document, today: date) -> tuple[Renewal, int] | None:
-    """The soonest renewal still ahead (today counts), with its days to go.
-
-    Rolling ones never renew, and ones already expired are the attention
-    panel's job, not this.
-    """
+    """The soonest renewal still ahead (today counts), with its days to go."""
     for renewal in renewals_by_date(doc, today):
         days = days_until(renewal, today)
         if days is not None and days >= 0:
@@ -580,9 +475,7 @@ def due_renewals(doc: Document, today: date) -> list[Renewal]:
 
 
 def last_valued(history: list[WealthSnapshot]) -> WealthSnapshot | None:
-    """The newest valuation with a current figure. `history` is newest first
-    (`Document.snapshots_for`). One recorded for the projection alone, or
-    cleared before that was refused, doesn't make an account worth nothing."""
+    """The newest valuation with a current figure (`history` is newest first)."""
     return next((s for s in history if s.current_pence is not None), None)
 
 
@@ -592,12 +485,7 @@ def last_projected(history: list[WealthSnapshot]) -> WealthSnapshot | None:
 
 
 def wealth_total(doc: Document) -> int:
-    """The household's current valuation: the last known one of each account.
-
-    Accounts never valued contribute nothing rather than breaking the sum —
-    the Army and State pensions have a projection but no current value, which
-    is exactly the spreadsheet's own `C6 = SUM(C2:C5)` over two blank cells.
-    """
+    """The household's current valuation: the last known one of each account, if any."""
     total = 0
     for account in doc.wealth_accounts:
         snapshot = last_valued(doc.snapshots_for(account.id))
@@ -607,11 +495,7 @@ def wealth_total(doc: Document) -> int:
 
 
 def projection_total(doc: Document) -> int:
-    """Combined *known* yearly projection — a defined-benefit scheme's own
-    stated annual income in retirement (Army, State), never a defined-
-    contribution pot's estimated future value (`projected_retirement_value`),
-    which is a different kind of figure and deliberately never counted here.
-    """
+    """Combined yearly projection from defined-benefit schemes; never a pot's estimated value."""
     total = 0
     for account in doc.wealth_accounts:
         snapshot = last_projected(doc.snapshots_for(account.id))
@@ -622,8 +506,7 @@ def projection_total(doc: Document) -> int:
 
 @dataclass(frozen=True)
 class ValuationChange:
-    """How much an account has moved between its earliest and its most
-    recent valuation — the same span a sparkline of its history covers."""
+    """How much an account has moved between its earliest and latest valuation."""
 
     amount_pence: int
     fraction: float
@@ -631,12 +514,9 @@ class ValuationChange:
 
 
 def valued_readings(snapshots: list[WealthSnapshot]) -> list[tuple[date, int]]:
-    """(as_of, current_pence) for the snapshots that have a current figure, oldest first.
+    """(as_of, current_pence) for the snapshots with a current figure, oldest first.
 
-    `snapshots_for` includes rows recorded for the projection alone, with no
-    current figure; anything plotting or comparing valuations skips those. It is
-    newest first, so it is turned round before the sort: two on one day then
-    stay in the order they were recorded, the correction last.
+    Reversed before the stable sort, so two on one day keep their recorded order.
     """
     return sorted(
         ((s.as_of, s.current_pence) for s in snapshots[::-1] if s.current_pence is not None),
@@ -645,12 +525,7 @@ def valued_readings(snapshots: list[WealthSnapshot]) -> list[tuple[date, int]]:
 
 
 def valuation_change(snapshots: list[WealthSnapshot]) -> ValuationChange | None:
-    """The change over the full tracked history, not just the latest step.
-
-    None with fewer than two valued readings — nothing to compare — or an
-    earliest figure of zero or less, which a percentage change against is
-    meaningless.
-    """
+    """The change over the full tracked history; None without two readings or a positive start."""
     valued = valued_readings(snapshots)
     if len(valued) < 2:
         return None
@@ -664,28 +539,11 @@ def valuation_change(snapshots: list[WealthSnapshot]) -> ValuationChange | None:
 def annualised_growth(
     history: list[WealthSnapshot], current_pence: int, as_of: date
 ) -> float | None:
-    """The growth a new valuation implies, annualised so readings on any
-    schedule are comparable.
+    """The annualised growth a new valuation implies, as a ratio (0.29 is 29%).
 
-    Compares against the valued reading closest to a year before `as_of`,
-    not simply whichever one came immediately before it. With quarterly
-    snapshots, comparing against the last one means annualising a three-month
-    move — raising a small, noisy ratio to the fourth power, which is exactly
-    how a so-so quarter reads as a much bigger annual rate than the account
-    actually grew by. A reading close to a full year back needs almost no
-    annualising at all, so the result is close to what actually happened over
-    that year rather than an extrapolation of a slice of it. This naturally
-    degrades to the old immediately-previous behaviour for an account with no
-    reading older than that yet.
-
-    A ratio, not a percentage: 0.29 means 29%. None when there is nothing to
-    compare against — no prior valued reading, or the closest one is dated
-    the same day as `as_of` or later — and None when no rate means anything:
-    a negative valuation (a fractional power of a negative ratio is a complex
-    number), or a jump so big over so few days that annualising it overflows
-    a float (a reading with a digit too many, the day after the last one).
-    Either used to fail the snapshot it was being stored on, so the valuation
-    couldn't be saved at all.
+    Against the reading closest to a year before `as_of`, so a noisy quarter
+    isn't raised to the fourth power. None with nothing earlier to compare, a
+    negative valuation, or a jump that overflows a float when annualised.
     """
     if current_pence < 0:
         return None
@@ -709,28 +567,12 @@ def annualised_growth(
 def projected_retirement_value(
     account: WealthAccount, latest: WealthSnapshot | None, today: date
 ) -> int | None:
-    """A rough pot-value estimate for a defined-contribution pension at
-    retirement — a different figure from `yearly_projection_pence`, which is
-    an annual income a defined-benefit scheme (Army, State) states outright.
-    The two are never added together for exactly that reason: one is a lump
-    sum, the other a rate.
+    """A rough pot value at retirement for a defined-contribution pension.
 
-    Compounds the latest valuation forward to the account's target retirement
-    year, at `account.assumed_growth_rate` when the household has set one, or
-    otherwise the growth rate its own last reading implied. The observed rate
-    is the household's fallback, not its preference: it is worked out from the
-    raw change in the pot's value, which for a `still_contributing` account
-    blends market return with new money going in, so `assumed_growth_rate`
-    exists to let the household override that blend with a rate they actually
-    believe. Either way it is clamped to `settings().retirement_growth_cap`
-    first: one noisy figure — a few good months read as an annualised 25%+, or
-    a fat-fingered override — compounded across decades otherwise turns a
-    four-figure pot into a "rough estimate" in the millions, which is not
-    rough, it's wrong.
-
-    None without enough to go on: no target year set, no current figure, no
-    rate to compound (no override, and the very first valuation never has a
-    growth rate of its own), or a target year already reached.
+    A lump sum, so never added to `yearly_projection_pence`. Compounds the
+    latest valuation at the household's assumed rate, else the last observed
+    one, clamped to `retirement_growth_cap`: a noisy rate over decades is wrong,
+    not rough. None without a target year, a figure or a rate.
     """
     if account.target_retirement_year is None:
         return None
@@ -752,12 +594,7 @@ def projected_retirement_value(
 
 
 def retirement_estimate_total(doc: Document, today: date) -> int:
-    """Combined `projected_retirement_value` across every account that has
-    one — the lump-sum counterpart to `projection_total`'s annual-income
-    figure, kept as its own separate total for exactly the reason
-    `projected_retirement_value` explains: the two are different kinds of
-    quantity and must never be added together.
-    """
+    """Combined `projected_retirement_value`, kept apart from `projection_total`."""
     total = 0
     for account in doc.wealth_accounts:
         valued = last_valued(doc.snapshots_for(account.id))
@@ -768,12 +605,7 @@ def retirement_estimate_total(doc: Document, today: date) -> int:
 
 
 def oldest_wealth_snapshot(doc: Document) -> tuple[WealthAccount, WealthSnapshot] | None:
-    """The account whose newest figure is the most out of date.
-
-    An account with no snapshot at all is not "stale" — it has never been
-    valued, which is a different problem and is visible on the wealth page as a
-    blank row.
-    """
+    """The account whose newest figure is the most out of date; never-valued ones aren't."""
     dated = []
     for account in doc.wealth_accounts:
         snapshot = doc.latest_snapshot(account.id)
@@ -785,9 +617,7 @@ def oldest_wealth_snapshot(doc: Document) -> tuple[WealthAccount, WealthSnapshot
 
 
 def stale_wealth(doc: Document, today: date) -> tuple[WealthAccount, WealthSnapshot, int] | None:
-    """The most out-of-date valuation and its age in days, when it is older
-    than `wealth_stale_days`. The one rule the attention panel and the home
-    screen's Pensions tile both read."""
+    """The most out-of-date valuation and its age in days, if older than `wealth_stale_days`."""
     oldest = oldest_wealth_snapshot(doc)
     if oldest is None:
         return None
@@ -797,8 +627,7 @@ def stale_wealth(doc: Document, today: date) -> tuple[WealthAccount, WealthSnaps
 
 
 def plural(count: int, noun: str) -> str:
-    """`"1 day"`, `"2 days"`. The attention panel and the home tiles share it,
-    so the same renewal never reads "1 days" in one place and "1 day" in another."""
+    """`"1 day"`, `"2 days"`."""
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
@@ -807,11 +636,7 @@ def plural(count: int, noun: str) -> str:
 
 @dataclass(frozen=True)
 class Item:
-    """One thing on the Today page's attention panel.
-
-    `urgent` drives colour only. Everything here is worth reading; some of it
-    is worth reading first.
-    """
+    """One thing on the Today page's attention panel; `urgent` drives colour only."""
 
     title: str
     detail: str = ""
@@ -822,42 +647,32 @@ class Item:
 @dataclass(frozen=True)
 class Attention:
     items: list[Item] = field(default_factory=list)
-    # Renewals that exist but are not yet inside their notice window. Shown as
-    # a count rather than a list, so the panel says what it is *not* worrying
-    # about — an empty panel is otherwise indistinguishable from a broken one.
+    # Renewals not yet due, as a count, so an empty panel doesn't look broken.
     quiet_renewals: int = 0
 
 
 def attention(doc: Document, today: date) -> Attention:
-    """Everything the two calendar reminders used to be responsible for.
-
-    Ordered by how soon it matters: payday first because it is the one action
-    with a deadline the household actually feels, then renewals by date, then
-    the quarterly wealth nudge, then anything structurally wrong.
-    """
+    """What needs attention, by how soon: payday, renewals by date, the
+    quarterly wealth nudge, then anything structurally wrong."""
     items: list[Item] = []
 
     month = current_month(today)
     payday_date = household_payday(today)
-    # The pots a run would top up, not every pot: with all of them archived or
-    # excluded there is nothing to run, so nothing to nag about.
+    # With every pot archived or excluded there is nothing to run.
     if payday_pots(doc) and doc.payday_run_for(month) is None and today >= payday_date:
         items.append(
             Item(
                 title=f"Payday not yet run for {today:%B %Y}",
                 detail=f"{len(payday_pots(doc))} pots to top up",
                 href="/payday",
-                # A day's grace once it lands before this turns red — the run
-                # cannot happen before the 28th, so nagging any earlier, or
-                # the instant it arrives, is noise rather than a deadline.
+                # A day's grace: the run can't happen before the 28th.
                 urgent=(today - payday_date).days >= 1,
             )
         )
 
     for renewal in due_renewals(doc, today):
         days = days_until(renewal, today)
-        # S101: type narrowing only; is_due() is false for a renewal with no date, so -O stripping
-        # it changes nothing.
+        # S101: type narrowing only; is_due() is false for a renewal with no date.
         assert days is not None  # noqa: S101
         if days < 0:
             detail = f"expired {plural(-days, 'day')} ago"
@@ -899,14 +714,12 @@ def attention(doc: Document, today: date) -> Attention:
 
 # --- insights -----------------------------------------------------------------
 #
-# What the insights page shows. All of it is read off the pot ledgers, with the
-# same rules as the ledger's month view: imports and corrections are not money
-# that moved, and archived pots stay in the history.
+# Read off the pot ledgers with the ledger's rules: imports and corrections
+# aren't money that moved, and archived pots stay in the history.
 
 
 def month_starts(today: date, count: int) -> list[date]:
-    """The 1st of each of the last `count` months, oldest first, ending with
-    `today`'s month."""
+    """The 1st of each of the last `count` months, oldest first, ending with today's."""
     year, month = today.year, today.month
     starts: list[date] = []
     for _ in range(count):
@@ -930,11 +743,7 @@ class MonthFlow:
 
 
 def monthly_flows(doc: Document, today: date, months: int = 12) -> list[MonthFlow]:
-    """The last `months` months of every pot together, oldest first.
-
-    Unlike `pots_ledger_months`, a month with nothing in it is listed with the
-    balance carried forward: a chart needs every month, a ledger does not.
-    """
+    """The last `months` months of every pot together, oldest first, empty months included."""
     starts = month_starts(today, months)
     known = {p.id for p in doc.pots}
     by_month = {m.month: m for m in pots_ledger_months(doc)}
@@ -956,8 +765,7 @@ def monthly_flows(doc: Document, today: date, months: int = 12) -> list[MonthFlo
 
 
 def average(total: int, count: int) -> int:
-    """`total / count` rounded to the nearest penny, half away from zero, in
-    integers: money never goes through a float."""
+    """`total / count` to the nearest penny, half away from zero, without a float."""
     magnitude = (abs(total) * 2 + count) // (count * 2)
     return magnitude if total >= 0 else -magnitude
 
@@ -970,11 +778,9 @@ class PotHealth:
     balance: int
     average_in: int
     average_out: int  # zero or negative
-    # Set when the pot is shrinking: whole months until it empties at the
-    # average rate. None when it is growing, flat, or already empty.
+    # Whole months until a shrinking pot empties at the average rate; else None.
     months_left: int | None
-    # The full months the averages cover: the window, or fewer for a pot
-    # younger than it. Zero for a pot whose first entry is this month.
+    # The full months the averages cover: fewer for a pot younger than the window.
     months_of_history: int = 0
 
     @property
@@ -996,15 +802,10 @@ class PotHealth:
 
 
 def pot_health(doc: Document, today: date, months: int = 12) -> list[PotHealth]:
-    """Every live pot's average month over the `months` full months before
-    `today`'s, worst first: overdrawn, then soonest empty, then the rest.
+    """Every live pot's average month over the `months` full months before today's, worst first.
 
-    A year by default, because pot spending is lumpy (one car service, one
-    holiday) and six months can miss the spend a pot is saving for entirely.
-    The current month is left out, so a pot isn't judged on a half month, and
-    a pot younger than the window is averaged over the months it has existed:
-    two months of spending spread over twelve would say it lasts six times
-    longer than it will.
+    A year, as pot spending is lumpy. A pot younger than the window is averaged
+    over the months it has existed.
     """
     current = date(today.year, today.month, 1)
     balances = pot_balances(doc)

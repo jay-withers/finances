@@ -71,11 +71,7 @@ def test_correct_passcode_sets_a_session(anonymous, passcode):
 
 
 def test_logged_in_client_reaches_every_page(client):
-    """Asserts on the body, not just the status.
-
-    A redirect to /login renders a 200 when redirects are followed, so a status
-    check alone passes whether or not the session actually works.
-    """
+    """Asserts on the body, not just the status."""
     for path in ("/", "/payday", "/pots", "/monthly", "/renewals", "/wealth"):
         response = client.get(path)
         assert response.status_code == 200, path
@@ -91,12 +87,7 @@ def test_logout_clears_the_session(client):
 
 @pytest.mark.parametrize("value", ["£50-a-month", "naïve", "plain-ascii"])
 def test_non_ascii_passcodes_are_refused_not_crashed(monkeypatch, value):
-    """`hmac.compare_digest` raises TypeError on non-ASCII `str`.
-
-    gym-log turned a `£` in a passcode into a 500 that way. For an app about
-    pounds sterling that is not a hypothetical, so both sides are encoded
-    first.
-    """
+    """`hmac.compare_digest` raises TypeError on non-ASCII `str`."""
     from finances import settings as settings_module
 
     monkeypatch.setenv("APP_PASSCODE", value)

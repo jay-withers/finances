@@ -1,17 +1,4 @@
-"""The spreadsheet migration: against the real file, and a synthetic one.
-
-The first half runs against `Finances_3.xlsx` in the repository root rather
-than a fixture, because the point of those assertions is that the *actual*
-numbers came across. They are the figures in the sheet as of the migration, and
-they skip now that the file has been removed.
-
-The second half builds a small workbook in the sheet's layout with openpyxl, so
-every branch of the importer still runs on every PR (each shape of
-row it has a rule for is in `_build_workbook`): plain values rather than
-formulas, because `load_workbook(data_only=True)` reads a library-written
-formula as None. Its figures are invented and round, chosen for the
-assertions, like conftest's `doc`.
-"""
+"""The spreadsheet migration: against the real file, and a synthetic one."""
 
 from __future__ import annotations
 
@@ -204,12 +191,7 @@ def _write(sheet, cells: dict[str, object]) -> None:
 def _build_workbook(
     path: Path, *, savings_months: bool = True, savings_total_row: bool = True
 ) -> Path:
-    """Every sheet the importer reads, with each shape it has a branch for.
-
-    `reconcile()` reads the real sheet's total cells by address (Outgoings!B4,
-    E41, H13, H15; Savings!B11 and the month's row 11; Wealth!C6, E6), so the
-    totals sit at those addresses whatever the rows above them hold.
-    """
+    """Every sheet the importer reads, with each shape it has a branch for."""
     book = Workbook()
     book.remove(book.active)
 

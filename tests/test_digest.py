@@ -48,11 +48,7 @@ def test_digest_names_everything_that_needs_attention(doc: Document):
 
 
 def test_a_quiet_digest_still_says_what_it_checked(today: date):
-    """The platform cannot see a schedule that never fires.
-
-    `azure-container-apps` names that as its known gap, so a run with nothing to
-    report has to say so rather than produce an empty message.
-    """
+    """The platform cannot see a schedule that never fires."""
     document = Document(
         pots=[Pot(name="Holidays", monthly_pence=1000)],
         renewals=[Renewal(kind="Far off", expires_on=date(2029, 1, 1))],

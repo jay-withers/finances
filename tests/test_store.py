@@ -1,11 +1,4 @@
-"""Persistence, including the inversion that matters.
-
-The document *is* the product: a read that degraded to empty would show the
-household's savings as zero and the next save would write that back. So the
-tests here are largely about the store refusing to lose anything.
-
-Ported from gym-log's tests/test_store.py, which covers the same store logic.
-"""
+"""Persistence, including the inversion that matters."""
 
 from __future__ import annotations
 
@@ -99,11 +92,7 @@ class _Stream:
 
 
 class _FakeBlob:
-    """One blob in a fake container: the `BlobClient` calls `store` actually makes.
-
-    Stateful, so a `save` followed by a `load` round trips through it the way
-    the real one does. `store` builds a client per call.
-    """
+    """One blob in a fake container: the `BlobClient` calls `store` actually makes."""
 
     def __init__(self) -> None:
         self.url = ""
@@ -242,12 +231,7 @@ def test_update_gives_up_after_the_second_conflict(blob, doc):
 
 
 def test_the_retry_applies_the_change_to_what_the_other_writer_left(blob, doc):
-    """`update` re-runs `change` against the newer document, which is why it must be pure.
-
-    Asserted on the body actually uploaded: a retry that re-sent the first
-    attempt's document would silently drop the other person's change, which is
-    the whole failure the ETag exists to catch.
-    """
+    """`update` re-runs `change` against the newer document, which is why it must be pure."""
     blob.content = doc.to_json().encode("utf-8")
     blob.upload_raises = [ResourceModifiedError("moved")]
     blob.on_conflict = lambda: setattr(

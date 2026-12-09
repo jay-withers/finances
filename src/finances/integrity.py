@@ -1,31 +1,8 @@
 """The rules a finances document must keep, checked wherever it is read or written.
 
-A document that parses can still be wrong in ways that move money on screen:
-an entry whose pot is gone still counts toward nothing, a payday run that names
-deleted entries is undone wrongly on a re-run, a spend stored positive grows a
-pot instead of shrinking it. Every rule here is one the routes already keep;
-`check` is what notices when one of them didn't.
-
-It runs in three places, through jay-withers/appkit's `appkit.integrity`:
-
-- `store.save` refuses to write a document that breaks a rule, so a route bug
-  can't put one in storage.
-- `selfcheck` runs appkit's round trip (not these rules) against the live
-  document after every deploy, so a release whose model would drop a stored
-  value is rolled back before it writes. A deploy can't change the data, and
-  one old violation would otherwise block every release.
-- the nightly backup runs it on the bytes it copied, after every copy is safe
-  in R2, so a document that went bad some other way fires the job-failure
-  alert.
-
-**A problem names a list and an id, never an amount, a name or a note.** These
-lines reach Log Analytics. Ids are random hex (`model.new_id`). Not an index
-either: a message must read the same before and after an unrelated change, which
-deleting an earlier entry would shift, because `store.update` refuses only the
-problems a change adds (see there).
-
-Zero amounts are allowed in what is stored: a zero entry moves no balance, and
-older deposits may hold one. The routes refuse new ones.
+A problem names a list and an id, never an amount, name or note (these reach
+Log Analytics), and not an index, which an unrelated delete would shift.
+Stored zero amounts are allowed; the routes refuse new ones.
 """
 
 from __future__ import annotations
@@ -38,7 +15,6 @@ from .model import Document
 
 __all__ = ["check", "dump", "parse"]
 
-# A PaydayRun's month, as calc.current_month writes it.
 _MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
 

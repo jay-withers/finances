@@ -327,22 +327,14 @@ def test_without_a_pot_tracking_transfer_the_pots_are_not_in_the_plan(doc: Docum
 
 
 def test_summary_spare_ignores_the_remainder_transfer(doc: Document):
-    """Counting the remainder would subtract the same money twice.
-
-    Transfers are: the pot-tracking one (50000), a fixed 110000, and the
-    remainder. Spare is what the remainder step will actually move.
-    """
+    """Counting the remainder would subtract the same money twice."""
     totals = calc.summary(doc)
     assert totals.savings_and_spends == 160_000
     assert totals.spare == 500_000 - 100_000 - 160_000
 
 
 def test_pot_tracking_transfer_follows_the_pots(doc: Document):
-    """The drift the spreadsheet had: two copies of the same number.
-
-    Changing a pot's monthly amount must move the transfer with it, with
-    nothing else edited.
-    """
+    """The drift the spreadsheet had: two copies of the same number."""
     tracking = next(t for t in doc.transfers if t.tracks_pots)
     assert calc.transfer_amount(doc, tracking.id) == 50_000
 
@@ -357,11 +349,7 @@ def test_transfer_amount_is_none_for_an_unknown_transfer(doc: Document):
 
 # --- the payday remainder ------------------------------------------------------
 #
-# "payday transfers to allow toggle on/off for money in sources, which then the
-# totals are taken away by the transfers with the remainder being whats in the
-# final transfer". So the remainder step is the money in that funds payday less
-# every transfer with an amount: not the plan's spare, which takes the
-# outgoings too.
+# Money in that funds payday less every transfer, not the plan's spare.
 
 
 def test_payday_income_is_the_active_lines_switched_on(doc: Document):
@@ -470,13 +458,7 @@ def test_wealth_total_uses_only_the_newest_snapshot(doc: Document):
 
 
 def test_annualised_growth_scales_a_short_gap_up_to_a_year(today: date):
-    """A ratio comparable across snapshots however far apart they land.
-
-    Doubled in exactly half a year is a much faster rate than doubled over a
-    full one, so the same 2x move must annualise to a bigger number. With
-    only one prior reading to compare against, this is the same as the old
-    immediately-previous behaviour.
-    """
+    """A ratio comparable across snapshots however far apart they land."""
     six_months_ago = WealthSnapshot(account_id="a", as_of=date(2026, 3, 20), current_pence=1_000)
     a_year_ago = WealthSnapshot(account_id="a", as_of=date(2025, 9, 20), current_pence=1_000)
 
@@ -489,15 +471,7 @@ def test_annualised_growth_scales_a_short_gap_up_to_a_year(today: date):
 
 
 def test_annualised_growth_prefers_the_reading_closest_to_a_year_back(today: date):
-    """A household with more than a year of quarterly snapshots should not
-    have its rate driven by just the latest, noisiest quarter.
-
-    The pot sat flat at 1,900 for nine months, then rose to 2,000 in the
-    final quarter alone — a true ~5% move for the year. Measured against
-    only the last quarter, that same rise gets raised to roughly the fourth
-    power annualising it, and reads as a much bigger rate than the account
-    actually grew by over the year.
-    """
+    """A year of quarterly snapshots isn't rated on the latest, noisiest quarter alone."""
     a_year_ago = WealthSnapshot(account_id="a", as_of=date(2025, 9, 20), current_pence=1_900)
     last_quarter = WealthSnapshot(account_id="a", as_of=date(2026, 6, 25), current_pence=1_900)
 

@@ -4,11 +4,7 @@ variable "project_name" {
   default     = "finances"
 
   validation {
-    # Lowercase only (container apps reject uppercase), and short enough that
-    # `caj-<project>-<env>-digest` fits the 32 characters container apps allow —
-    # locals.naming.tf truncates silently rather than failing. At `finances`
-    # that job name is 23 of 32. Changing this is also how to resolve a clash on
-    # the globally unique Key Vault or storage account name.
+    # `caj-<project>-<env>-digest` must fit 32 characters; names truncate silently.
     condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))
     error_message = "project_name must be 2-15 lowercase alphanumerics starting with a letter."
   }
@@ -22,9 +18,7 @@ variable "tags" {
 
 # --- the shared platform ------------------------------------------------------
 #
-# Resolved by name rather than from the platform's Terraform state. These
-# defaults match jay-withers/azure-container-apps at its own defaults; run
-# `make outputs` there to confirm.
+# Resolved by name rather than from the platform's state.
 
 variable "platform_resource_group_name" {
   description = "Resource group holding the shared Container Apps environment."
@@ -60,9 +54,7 @@ variable "custom_domain_name" {
   default     = ""
 
   validation {
-    # An apex domain cannot be a CNAME, and CNAME is the only validation method
-    # these resources use. Caught here rather than as an opaque DNS failure
-    # midway through certificate issuance.
+    # An apex can't be a CNAME, the only validation method used here.
     condition     = var.custom_domain_name == "" || length(split(".", var.custom_domain_name)) > 2
     error_message = "custom_domain_name must be a subdomain, not an apex domain: validation is by CNAME, which an apex record cannot hold."
   }
