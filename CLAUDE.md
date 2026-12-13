@@ -7,7 +7,7 @@ code in this repository.
 
 ## What this repo does
 
-A household finance tracker (savings pots, payday transfers, renewals, wealth)
+A household finance tracker (savings pots, payday transfers, debt, renewals, wealth)
 replacing `Finances_3.xlsx`. One container app (`finances serve`) and one
 scheduled job (`finances digest`, Sundays 17:00 UTC) on the **shared** Container
 Apps environment from

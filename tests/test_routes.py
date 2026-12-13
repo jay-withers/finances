@@ -74,6 +74,7 @@ def test_home_is_a_tile_per_area_and_nothing_else(client, monkeypatch):
         ("Savings", "/pots"),
         ("In / Out", "/monthly"),
         ("Renewals", "/renewals"),
+        ("Debt", "/debt"),
         ("Pensions", "/wealth"),
         ("Insights", "/insights"),
     ]:
@@ -1225,6 +1226,53 @@ def test_marking_a_renewal_rolling_clears_its_date(client, stored):
 
 def test_a_due_renewal_shows_on_the_today_page(client):
     assert "Car MOT" in client.get("/today").text
+
+
+# --- debt --------------------------------------------------------------------
+
+
+def test_debt_page_empty(client):
+    html = client.get("/debt").text
+    assert "No debt payments yet." in html
+    assert "No debt pots yet." in html
+
+
+def test_debt_page_with_items(client, stored):
+    loan = Pot(name="Car loan", monthly_pence=5_000)
+    loan.set_purpose("debt")
+    stored.pots.append(loan)
+    klarna = Line(name="Klarna", amount_pence=1_500)
+    klarna.set_group("debt")
+    stored.outgoings.append(klarna)
+    from finances import store as _store
+
+    _store.save(stored)
+
+    html = client.get("/debt").text
+    assert "Car loan" in html
+    assert "/pots/" in html
+    assert "Klarna" in html
+    assert "/monthly/" in html
+
+
+def test_debt_tile_shows_monthly_total(client, stored, monkeypatch):
+    loan = Pot(name="Car loan", monthly_pence=10_000)
+    loan.set_purpose("debt")
+    stored.pots.append(loan)
+    klarna = Line(name="Klarna", amount_pence=2_000)
+    klarna.set_group("debt")
+    stored.outgoings.append(klarna)
+    from finances import store as _store
+
+    _store.save(stored)
+
+    tile = _tile(_home(client, monkeypatch, date(2026, 9, 20)), "Debt")
+    assert "a month" in tile
+
+
+def test_debt_tile_shows_nothing_tracked_when_empty(client, monkeypatch):
+    tile = _tile(_home(client, monkeypatch, date(2026, 9, 20)), "Debt")
+    assert "nothing tracked yet" in tile
 
 
 # --- wealth -------------------------------------------------------------------

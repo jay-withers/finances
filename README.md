@@ -1,7 +1,7 @@
 # finances
 
-Household finance tracker: savings pots, recurring commitments, renewal dates
-and wealth. A small private web app on Azure Container Apps, replacing the
+Household finance tracker: savings pots, recurring commitments, debt tracking,
+renewal dates and wealth. A small private web app on Azure Container Apps, replacing the
 spreadsheet it was migrated from.
 
 It exists to make three recurring jobs quicker and harder to forget:

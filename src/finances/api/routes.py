@@ -381,6 +381,14 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "Renewals", "/renewals", calc.plural(len(doc.renewals), "renewal"), "none coming up"
         )
 
+    debt_monthly = calc.summary(doc).parts["debt"]
+    debt_tile = Tile(
+        "Debt",
+        "/debt",
+        format_money(debt_monthly),
+        "a month" if debt_monthly else "nothing tracked yet",
+    )
+
     stale = calc.stale_wealth(doc, today) is not None
     wealth_tile = Tile(
         "Pensions",
@@ -405,6 +413,7 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         savings_tile,
         money_tile,
         renewal_tile,
+        debt_tile,
         wealth_tile,
         insights_tile,
     ]
@@ -1237,6 +1246,37 @@ def renewal_delete(renewal_id: str) -> Any:
     return _back("/renewals")
 
 
+# --- debt ---------------------------------------------------------------------
+
+
+@router.get("/debt", response_class=HTMLResponse, include_in_schema=False)
+def debt_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    balances = calc.pot_balances(doc)
+    debt_pots = [
+        p for p in doc.pots if p.purpose == "debt" and (not p.archived or balances[p.id] != 0)
+    ]
+    groups = calc.outgoings_by_category(doc)
+    debt_lines = next((g.lines for g in groups if g.category == "debt"), [])
+    summary = calc.summary(doc)
+    return templates.TemplateResponse(
+        request,
+        "debt.html",
+        {
+            "doc": doc,
+            "debt_pots": debt_pots,
+            "balances": balances,
+            "debt_lines": [line for line in debt_lines if line.active],
+            "inactive_lines": [line for line in debt_lines if not line.active],
+            "monthly_total": summary.parts["debt"],
+            "pot_monthly": sum(
+                p.monthly_pence for p in debt_pots if p.counts_toward_payday and not p.archived
+            ),
+            "pot_balance": sum(balances[p.id] for p in debt_pots),
+        },
+    )
+
+
 # --- wealth -------------------------------------------------------------------
 
 
@@ -1444,6 +1484,7 @@ SECTIONS = {
     "pots": "Savings",
     "monthly": "In / Out",
     "renewals": "Renewals",
+    "debt": "Debt",
     "wealth": "Pensions",
     "insights": "Insights",
 }
