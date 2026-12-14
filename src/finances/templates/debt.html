@@ -2,6 +2,19 @@
 {% block title %}Debt &middot; finances{% endblock %}
 {% block subtitle %}Debt &middot; {{ monthly_total | money }} a month{% endblock %}
 {% block body %}
+<style>
+  /* Each figure stays whole; a row of them wraps between figures. */
+  .terms { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--dim); font-size: 13px; }
+  .terms span { white-space: nowrap; }
+  /* A linked debt's cell holds two links, so neither can cover the cell. */
+  .own-link { display: flex; align-items: center; min-height: 44px; text-decoration: none; }
+  td.num .top-up { white-space: nowrap; }
+</style>
+
+{% macro money_or_dash(pence) %}{% if pence is none %}&mdash;{% else %}{{ pence | money }}{% endif %}{% endmacro %}
+{% macro ends(on) -%}
+  <span>{% if on %}{{ 'Ended' if on < today else 'Ends' }} {{ on.strftime('%-d %b %y') }}{% else %}Ends &mdash;{% endif %}</span>
+{%- endmacro %}
 
 <div class="figures">
   <div class="figure">
@@ -10,7 +23,17 @@
   <div class="figure">
     <div class="label">In debt pots</div><div class="value">{{ pot_balance | money }}</div>
   </div>
+  <div class="figure">
+    <div class="label">Left to pay</div><div class="value">{{ money_or_dash(left_total) }}</div>
+  </div>
+  <div class="figure">
+    <div class="label">Paid or saved</div><div class="value">{{ money_or_dash(paid_total) }}</div>
+  </div>
 </div>
+{% if known < countable %}
+<p class="muted">Left to pay and Paid or saved cover {{ known }} of {{ countable }} debts.
+  Open a debt to add its total owed and end date.</p>
+{% endif %}
 {% if payday_note %}
 <p class="muted">The monthly figure only counts what Payday tops up.</p>
 {% endif %}
@@ -21,18 +44,38 @@
     <tr><th>Payment</th><th class="num">Monthly</th></tr>
   </thead>
   <tbody>
-  {% for line in debt_lines %}
+  {% for debt in line_debts %}
+    {% set line, pot = debt.line, debt.pot %}
     <tr{% if not line.active %} class="dim"{% endif %}>
-      <td class="tap"><a href="/monthly/{{ line.id }}">{{ line.name or 'Unnamed line' }}</a>
-        {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
-      <td class="num">{{ line.amount_pence | money }}</td>
+      <td class="{{ 'name' if pot else 'tap' }}">
+        <a href="/monthly/{{ line.id }}"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
+        {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}
+        <div class="terms">
+          {% if pot %}
+            <span>To clear at end {{ money_or_dash(debt.owed) }}</span>
+            <span>Saved {{ balances[pot.id] | money }}</span>
+            <span>Still to find {{ money_or_dash(debt.left) }}</span>
+            {{ ends(debt.ends_on) }}
+          {% elif line.active %}
+            <span>Left {{ money_or_dash(debt.left) }}</span>
+            <span>Paid {{ money_or_dash(debt.paid) }}</span>
+            {{ ends(debt.ends_on) }}
+          {% elif debt.ends_on %}
+            {{ ends(debt.ends_on) }}
+          {% endif %}
+        </div>
+        {% if pot %}<a class="own-link" href="/pots/{{ pot.id }}">Pot: {{ pot.name or 'Unnamed pot' }}</a>{% endif %}
+      </td>
+      <td class="num">{{ line.amount_pence | money }}
+        {% if pot and pot.id in pot_monthly and pot_monthly[pot.id] %}<br><span class="muted top-up">+{{ pot_monthly[pot.id] | money }} pot</span>{% endif %}
+      </td>
     </tr>
   {% else %}
     <tr><td colspan="2" class="muted">No debt payments yet. Add a money-out line with the
       &ldquo;Debt &amp; credit&rdquo; category from <a href="/monthly">In / Out</a>.</td></tr>
   {% endfor %}
   </tbody>
-  {% if debt_lines %}
+  {% if line_debts %}
   <tfoot>
     <tr><th>Total</th><th class="num">{{ lines_total | money }}</th></tr>
   </tfoot>
@@ -42,26 +85,34 @@
 <h2>Debt pots</h2>
 <table>
   <thead>
-    <tr><th>Pot</th><th class="num">Monthly</th><th class="num">Balance</th></tr>
+    <tr><th>Pot</th><th class="num">Monthly</th><th class="num">Saved</th></tr>
   </thead>
   <tbody>
-  {% for pot in debt_pots %}
+  {% for debt in pot_debts %}
+    {% set pot = debt.pot %}
     <tr>
       <td class="tap"><a href="/pots/{{ pot.id }}">{{ pot.name or 'Unnamed pot' }}</a>
-        {% if pot.archived %}<span class="muted">&middot; archived</span>{% endif %}</td>
+        {% if pot.archived %}<span class="muted">&middot; archived</span>{% endif %}
+        <div class="terms">
+          <span>Left {{ money_or_dash(debt.left) }}</span>
+          {{ ends(debt.ends_on) }}
+        </div>
+      </td>
       <td class="num muted">
         {% if pot.id in pot_monthly %}{{ pot_monthly[pot.id] | money }}{% else %}&mdash;{% endif %}
       </td>
       <td class="num {{ 'neg' if balances[pot.id] < 0 }}">{{ balances[pot.id] | money }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="3" class="muted">No debt pots yet. Add a pot with the Debt purpose from
-      <a href="/pots">Savings</a>.</td></tr>
+    <tr><td colspan="3" class="muted">
+    {% if has_pots %}Every debt pot is linked to a payment above.
+    {% else %}No debt pots yet. Add a pot with the Debt purpose from <a href="/pots">Savings</a>.{% endif %}
+    </td></tr>
   {% endfor %}
   </tbody>
-  {% if debt_pots %}
+  {% if pot_debts %}
   <tfoot>
-    <tr><th>Total</th><th class="num">{{ pots_monthly_total | money }}</th><th class="num">{{ pot_balance | money }}</th></tr>
+    <tr><th>Total</th><th class="num">{{ pots_monthly_total | money }}</th><th class="num">{{ listed_balance | money }}</th></tr>
   </tfoot>
   {% endif %}
 </table>

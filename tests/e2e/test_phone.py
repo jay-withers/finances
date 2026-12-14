@@ -141,6 +141,26 @@ def test_long_names_fit_and_leave_the_version_beside_the_name(
         assert page.locator("h1").evaluate("(h) => h.getClientRects()[0].height") < 40, path
 
 
+def test_a_full_debt_page_fits_a_phone(page: Page, doc: Document, client: TestClient) -> None:
+    """Long names and six-figure debts, a pot linked to one and not to another."""
+    linked, unlinked = doc.pots[0], doc.pots[1]
+    linked.name, unlinked.name = LONG, "Everything we put by for the car loan"
+    for pot in (linked, unlinked):
+        pot.set_purpose("debt")
+    unlinked.owed_pence = 12_345_678
+    line = doc.outgoings[0]
+    line.name, line.amount_pence = LONG, 1_234_567
+    line.set_group("debt")
+    line.owed_pence, line.ends_on = 98_765_432, date.today() + timedelta(days=400)
+    line.pot_id = linked.id
+    store.save(doc, store.load()[1])
+    page.set_viewport_size({"width": NARROW, "height": 800})
+    html = client.get("/debt").text
+    assert "Still to find" in html
+    page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
+    assert page.evaluate(WIDTH) <= NARROW
+
+
 def test_every_choice_in_a_select_fits_its_box(signed_in: Page) -> None:
     """A browser cuts a select's text off without a sign that there is more."""
     page = signed_in

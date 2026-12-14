@@ -54,3 +54,13 @@ def test_seeded_paydays_carry_the_note_a_real_one_does():
     doc = sample_document(date(2026, 11, 19))
     notes = {e.note for e in doc.pot_entries if e.kind == "payday"}
     assert "Payday 2026-10" in notes and "" not in notes
+
+
+def test_the_sample_shows_each_kind_of_debt_figure():
+    today = date(2026, 11, 19)
+    doc = sample_document(today)
+    debts = calc.debts(doc, today)
+    assert any(d.line and not d.pot and d.left and d.paid for d in debts)
+    assert any(d.line and d.pot and d.left for d in debts)
+    assert any(d.left is None for d in debts)
+    assert any(i.href == "/debt" for i in calc.attention(doc, today).items)

@@ -15,11 +15,11 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 from appkit import csrf
 from appkit import manifest as app_manifest
-from fastapi import APIRouter, Form, Request, Response, status
+from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -381,18 +381,24 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "Renewals", "/renewals", calc.plural(len(doc.renewals), "renewal"), "none coming up"
         )
 
+    # A warning is named first, as on the Renewals tile.
+    short = next((i for i in attention.items if i.href == "/debt"), None)
     debt_monthly = summary.parts["debt"]
-    debt_lines, debt_pots = _debt_items(doc)
-    debt_tile = Tile(
-        "Debt",
-        "/debt",
-        format_money(debt_monthly),
-        "a month"
-        if debt_monthly
-        else "no monthly payments"
-        if debt_lines or debt_pots
-        else "nothing tracked yet",
-    )
+    if short is not None:
+        debt_tile = Tile(
+            "Debt", "/debt", short.title, short.detail, "urgent" if short.urgent else "warn"
+        )
+    else:
+        debt_tile = Tile(
+            "Debt",
+            "/debt",
+            format_money(debt_monthly),
+            "a month"
+            if debt_monthly
+            else "no monthly payments"
+            if calc.debts(doc, today)
+            else "nothing tracked yet",
+        )
 
     stale = calc.stale_wealth(doc, today) is not None
     wealth_tile = Tile(
@@ -817,6 +823,15 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
             "balance": calc.pot_balance(doc, pot_id),
             "months": months,
             "open_month": month if month in keys else "",
+            "is_debt": calc.pot_part(pot) == "debt",
+            "linked_line": next(
+                (
+                    _find_line(doc, line_id)
+                    for line_id, linked in calc.linked_pots(doc).items()
+                    if linked.id == pot.id
+                ),
+                None,
+            ),
         },
     )
 
@@ -841,9 +856,24 @@ def pot_add(
     return _back("/pots")
 
 
+def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
+    """The total and end date posted; one absent from the page keeps what is stored."""
+    terms: dict[str, int | date | None] = {}
+    if "owed" in posted:
+        terms["owed_pence"] = forms.owed(posted["owed"])
+    if "ends_on" in posted:
+        terms["ends_on"] = forms.optional_day(posted["ends_on"])
+    return terms
+
+
+# The whole form: `Form` reads an emptied box as a missing one.
+Posted = Annotated[dict[str, str], Depends(forms.posted)]
+
+
 @router.post("/pots/{pot_id}/edit", include_in_schema=False)
 def pot_edit(
     pot_id: str,
+    posted: Posted,
     name: str = Form(default=""),
     monthly: str = Form(default=""),
     counts: str = Form(default=""),
@@ -854,6 +884,7 @@ def pot_edit(
     chosen = _purpose(purpose) if purpose else None
     title = forms.name(name, "A pot")
     pence = forms.amount_out(monthly, "A monthly amount")
+    terms = _debt_terms(posted)
 
     def change(doc: Document) -> Document:
         pot = doc.pot(pot_id)
@@ -871,6 +902,8 @@ def pot_edit(
         pot.monthly_pence = pence
         pot.counts_toward_payday = bool(counts)
         pot.archived = bool(archived)
+        for field, value in terms.items():
+            setattr(pot, field, value)
         if chosen is not None:
             pot.set_purpose(chosen)
         return doc
@@ -1037,14 +1070,43 @@ def line_page(request: Request, line_id: str) -> Any:
     if found is None:
         return _back("/monthly")
     line, side = found
+    taken = {
+        x.pot_id for x in doc.outgoings if x.id != line.id and x.spent_on == "debt" and x.pot_id
+    }
     return templates.TemplateResponse(
-        request, "line.html", {"doc": doc, "today": _today(), "line": line, "side": side}
+        request,
+        "line.html",
+        {
+            "doc": doc,
+            "today": _today(),
+            "line": line,
+            "side": side,
+            "is_debt": side == "outgoing" and line.spent_on == "debt",
+            "linkable": [p for p in calc.debt_pots(doc) if p.id not in taken],
+        },
     )
+
+
+def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
+    """Link `line` to a debt pot no other debt line holds, or unlink it."""
+    if pot_id and pot_id != line.pot_id:
+        if pot_id not in {p.id for p in calc.debt_pots(doc)}:
+            raise InvalidInput("That pot isn't a debt pot.")
+        for other in doc.outgoings:
+            if other.id == line.id or other.pot_id != pot_id:
+                continue
+            if other.spent_on == "debt":
+                raise InvalidInput(
+                    f"That pot is already linked to {other.name}. Unlink it there first."
+                )
+            other.pot_id = None
+    line.pot_id = pot_id
 
 
 @router.post("/monthly/{line_id}/edit", include_in_schema=False)
 def line_edit(
     line_id: str,
+    posted: Posted,
     name: str = Form(default=""),
     amount: str = Form(default=""),
     side: str = Form(...),
@@ -1062,6 +1124,7 @@ def line_edit(
     group = _category(category) if category is not None else old
     title = forms.name(name, "A line")
     pence = forms.amount(amount)
+    terms = _debt_terms(posted)
 
     def change(doc: Document) -> Document:
         found = _find_line(doc, line_id)
@@ -1076,12 +1139,17 @@ def line_edit(
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
+            line.owed_pence = line.ends_on = line.pot_id = None
         else:
             forms.amount_out(amount, "Money out")
             # Money in only: on money out nothing shows or clears it.
             line.set_funds_payday(True)
             if category is not None or old is not None:
                 line.set_group(group)
+            for field, value in terms.items():
+                setattr(line, field, value)
+            if "pot_id" in posted and line.spent_on == "debt":
+                _link_pot(doc, line, posted["pot_id"] or None)
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]
@@ -1254,38 +1322,49 @@ def renewal_delete(renewal_id: str) -> Any:
 # --- debt ---------------------------------------------------------------------
 
 
-def _debt_items(doc: Document) -> tuple[list[Line], list[Pot]]:
-    """What the Debt page lists: debt lines (inactive too) and the pots Insights counts as debt."""
-    groups = calc.outgoings_by_category(doc)
-    lines = next((g.lines for g in groups if g.category == "debt"), [])
-    pots = [p for p in calc.held_pots(doc) if calc.pot_part(p) == "debt"]
-    return lines, pots
-
-
 @router.get("/debt", response_class=HTMLResponse, include_in_schema=False)
 def debt_page(request: Request) -> Any:
     doc, _etag = store.load()
+    today = _today()
     balances = calc.pot_balances(doc)
-    lines, pots = _debt_items(doc)
+    debts = calc.debts(doc, today)
+    pots = calc.debt_pots(doc)
     # The same rows as /insights/debt, so every pound of the headline has one.
     monthly = {item.href: item.amount_pence for item in calc.plan_breakdown(doc, "debt")}
-    line_monthly = {x.id: monthly.get(f"/monthly/{x.id}", 0) for x in lines if x.active}
+    line_monthly = {
+        d.line.id: monthly.get(f"/monthly/{d.line.id}", 0)
+        for d in debts
+        if d.line and d.line.active
+    }
     pot_monthly = {p.id: monthly[f"/pots/{p.id}"] for p in pots if f"/pots/{p.id}" in monthly}
+    line_debts = [d for d in debts if d.line]
+    pot_debts = [d for d in debts if not d.line]
     tracking = any(t.tracks_pots for t in doc.transfers)
+    countable = [d for d in debts if not d.line or d.line.active]
+    known = [(d.left, d.paid) for d in countable if d.left is not None and d.paid is not None]
     return templates.TemplateResponse(
         request,
         "debt.html",
         {
             "doc": doc,
-            "debt_pots": pots,
+            "today": today,
             "balances": balances,
-            "debt_lines": lines,
+            "line_debts": line_debts,
+            "pot_debts": pot_debts,
+            "has_pots": bool(pots),
             "line_monthly": line_monthly,
             "pot_monthly": pot_monthly,
             "monthly_total": sum(monthly.values()),
-            "lines_total": sum(line_monthly.values()),
-            "pots_monthly_total": sum(pot_monthly.values()),
+            # A linked pot's top-up is listed in its line's row.
+            "lines_total": sum(line_monthly.values())
+            + sum(pot_monthly.get(d.pot.id, 0) for d in line_debts if d.pot),
+            "pots_monthly_total": sum(pot_monthly.get(d.pot.id, 0) for d in pot_debts if d.pot),
+            "listed_balance": sum(balances[d.pot.id] for d in pot_debts if d.pot),
             "pot_balance": sum(balances[p.id] for p in pots),
+            "left_total": sum(left for left, _ in known) if known else None,
+            "paid_total": sum(paid for _, paid in known) if known else None,
+            "known": len(known),
+            "countable": len(countable),
             "payday_note": any(
                 not tracking or p.archived or not p.counts_toward_payday for p in pots
             ),

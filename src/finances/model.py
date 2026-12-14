@@ -160,6 +160,11 @@ class Line(BaseModel):
 
     # The category (`category` already holds the purpose). None means guessed from the name.
     group: Category | None = None
+    # Debt only. None when unset, so an older release can drop them.
+    owed_pence: int | None = None
+    ends_on: date | None = None
+    # The debt pot saving to clear it.
+    pot_id: str | None = None
 
     def set_group(self, group: Category | None) -> None:
         """Choose a category, or None to go back to the guess, keeping a
@@ -214,6 +219,9 @@ class Pot(BaseModel):
     category: Purpose | None = None
     debt: bool = False
     bills: bool = False
+    # Debt only, and not used while a line is linked to the pot.
+    owed_pence: int | None = None
+    ends_on: date | None = None
 
     @property
     def purpose(self) -> Purpose:
