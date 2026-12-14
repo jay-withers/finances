@@ -964,10 +964,9 @@ def pot_entry_delete(
 
     _apply(change)
     # Checked, since it lands in the Location header.
-    query = f"?month={month}" if _MONTH.fullmatch(month) else ""
-    if _from_debt(request):
-        query = f"{query}&from=debt" if query else "?from=debt"
-    return _back(f"/pots/{pot_id}{query}")
+    reopen = f"?month={month}" if _MONTH.fullmatch(month) else ""
+    debt = ("&from=debt" if reopen else "?from=debt") if _from_debt(request) else ""
+    return _back(f"/pots/{pot_id}{reopen}{debt}")
 
 
 # --- insights -----------------------------------------------------------------
