@@ -104,6 +104,8 @@
   td.tap label { display: inline; margin: 0; font-size: inherit; color: inherit; }
   td.tap a::after, td.tap label::after { content: ""; position: absolute; inset: 0; }
   td.tap input { position: relative; z-index: 1; }
+  /* A link with a tap target of its own, for a cell that holds two. */
+  .own-link { display: flex; align-items: center; min-height: 44px; text-decoration: none; }
 
   /* 16px minimum on inputs: anything smaller makes iOS Safari zoom the page on
      focus, and it never zooms back out. */

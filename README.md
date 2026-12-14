@@ -24,7 +24,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   as one, and Today warns as the end nears if the pot is short. Tick a debt
   Paid off once it is cleared.
 - **Renewals** — see what is coming up for renewal without opening anything.
-  Debts and their end dates are tracked under Debt, not here.
+  Debts and their end dates are tracked under Debt, not here. A renewal can be
+  linked to the money-out line that pays for it: each then shows the other, and
+  Today and the email say what a due one costs a month.
 - **Wealth** — record a valuation each quarter, and be told when the figures
   have gone stale.
 

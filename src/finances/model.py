@@ -278,6 +278,8 @@ class Renewal(BaseModel):
     # None means "use settings().default_notice_days".
     notice_days: int | None = None
     comment: str = ""
+    # The money-out line that pays for it. Ignored once that line is gone.
+    line_id: str | None = None
 
 
 class WealthAccount(BaseModel):

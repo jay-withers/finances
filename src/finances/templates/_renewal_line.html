@@ -1,0 +1,18 @@
+{# The money-out line a renewal is linked to: the select, and the link back. #}
+{% macro line_field(chosen, lines) %}
+  {% if lines %}
+    <div class="field">
+      <label for="line_id">Money-out line</label>
+      <select id="line_id" name="line_id">
+        <option value="">None</option>
+        {% for line in lines | sort(attribute='name') %}
+          <option value="{{ line.id }}" {{ 'selected' if chosen == line.id }}>{{ line.name or 'Unnamed line' }}{% if not line.active %} (inactive){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro line_link(line) %}
+  <a class="own-link" href="/monthly/{{ line.id }}">{{ line.name or 'Unnamed line' }} &middot; {{ line.amount_pence | money }} a month{% if not line.active %} &middot; inactive{% endif %}</a>
+{% endmacro %}

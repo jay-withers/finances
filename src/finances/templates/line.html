@@ -63,5 +63,25 @@
   <button type="submit">Save</button>
 </form>
 
+{% if renewals %}
+  <h2>Renewals</h2>
+  <table>
+    <tbody>
+    {% for renewal in renewals %}
+      <tr>
+        <td class="tap"><a href="/renewals/{{ renewal.id }}">{{ renewal.kind or 'Unnamed renewal' }}</a>
+          {% if renewal.company %}<br><span class="muted">{{ renewal.company }}</span>{% endif %}
+        </td>
+        <td class="num">
+          {% if renewal.rolling %}<span class="muted">rolling</span>
+          {% elif renewal.expires_on %}{{ renewal.expires_on.strftime('%-d %b %y') }}
+          {% else %}<span class="muted">no date</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+
 {{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line') }}
 {% endblock %}

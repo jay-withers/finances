@@ -586,6 +586,11 @@ def next_renewal(doc: Document, today: date) -> tuple[Renewal, int] | None:
     return None
 
 
+def renewal_line(doc: Document, renewal: Renewal) -> Line | None:
+    """The money-out line a renewal is linked to, if it is still there."""
+    return next((x for x in doc.outgoings if x.id == renewal.line_id), None)
+
+
 def due_renewals(doc: Document, today: date) -> list[Renewal]:
     return [r for r in renewals_by_date(doc, today) if is_due(r, today)]
 
@@ -830,6 +835,10 @@ def attention(doc: Document, today: date) -> Attention:
             detail = f"in {plural(days, 'day')}"
         if renewal.company:
             detail = f"{renewal.company} — {detail}"
+        if line := renewal_line(doc, renewal):
+            detail = f"{detail} \u00b7 {format_money(line.amount_pence)} a month"
+            if not line.active:
+                detail = f"{detail}, inactive"
         items.append(Item(title=renewal.kind, detail=detail, href="/renewals", urgent=days <= 14))
 
     items += _debt_warnings(doc, today)

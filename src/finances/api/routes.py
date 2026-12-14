@@ -1165,6 +1165,11 @@ def line_page(request: Request, line_id: str) -> Any:
             "line": line,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
+            "renewals": [
+                r
+                for r in calc.renewals_by_date(doc, _today())
+                if side == "outgoing" and r.line_id == line.id
+            ],
             "linkable": [p for p in pots if p.id not in taken],
             # Still offered, or saving the page would drop the link.
             "not_counting": linked if linked not in pots else None,
@@ -1318,7 +1323,10 @@ def renewals_page(request: Request) -> Any:
         {
             "doc": doc,
             "today": today,
-            "renewals": [(r, calc.days_until(r, today), calc.is_due(r, today)) for r in renewals],
+            "renewals": [
+                (r, calc.days_until(r, today), calc.is_due(r, today), calc.renewal_line(doc, r))
+                for r in renewals
+            ],
         },
     )
 
@@ -1330,8 +1338,16 @@ def _expiry(raw: str, rolling: str) -> date | None:
     return forms.day(raw, date(forms.LAST_YEAR, 12, 31))
 
 
+def _renewal_link(doc: Document, chosen: str, stored: str | None = None) -> str | None:
+    """The line a renewal's form picked; "" unlinks."""
+    if chosen and chosen != stored and chosen not in {x.id for x in doc.outgoings}:
+        raise InvalidInput("That money-out line no longer exists.")
+    return chosen or None
+
+
 @router.post("/renewals/add", include_in_schema=False)
 def renewal_add(
+    posted: Posted,
     kind: str = Form(default=""),
     company: str = Form(default=""),
     expires_on: str = Form(default=""),
@@ -1350,6 +1366,7 @@ def renewal_add(
                 expires_on=expires,
                 rolling=bool(rolling),
                 comment=comment.strip(),
+                line_id=_renewal_link(doc, posted.get("line_id", "")),
             )
         )
         return doc
@@ -1370,13 +1387,21 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
     if renewal is None:
         return _back("/renewals")
     return templates.TemplateResponse(
-        request, "renewal.html", {"doc": doc, "today": _today(), "renewal": renewal}
+        request,
+        "renewal.html",
+        {
+            "doc": doc,
+            "today": _today(),
+            "renewal": renewal,
+            "linked_line": calc.renewal_line(doc, renewal),
+        },
     )
 
 
 @router.post("/renewals/{renewal_id}", include_in_schema=False)
 def renewal_edit(
     renewal_id: str,
+    posted: Posted,
     kind: str = Form(default=""),
     company: str = Form(default=""),
     expires_on: str = Form(default=""),
@@ -1398,6 +1423,8 @@ def renewal_edit(
         renewal.expires_on = expires
         renewal.notice_days = notice
         renewal.comment = comment.strip()
+        if "line_id" in posted:
+            renewal.line_id = _renewal_link(doc, posted["line_id"], renewal.line_id)
         return doc
 
     _apply(change)
