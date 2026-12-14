@@ -381,6 +381,19 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "Renewals", "/renewals", calc.plural(len(doc.renewals), "renewal"), "none coming up"
         )
 
+    debt_monthly = summary.parts["debt"]
+    debt_lines, debt_pots = _debt_items(doc)
+    debt_tile = Tile(
+        "Debt",
+        "/debt",
+        format_money(debt_monthly),
+        "a month"
+        if debt_monthly
+        else "no monthly payments"
+        if debt_lines or debt_pots
+        else "nothing tracked yet",
+    )
+
     stale = calc.stale_wealth(doc, today) is not None
     wealth_tile = Tile(
         "Pensions",
@@ -405,6 +418,7 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         savings_tile,
         money_tile,
         renewal_tile,
+        debt_tile,
         wealth_tile,
         insights_tile,
     ]
@@ -1237,6 +1251,48 @@ def renewal_delete(renewal_id: str) -> Any:
     return _back("/renewals")
 
 
+# --- debt ---------------------------------------------------------------------
+
+
+def _debt_items(doc: Document) -> tuple[list[Line], list[Pot]]:
+    """What the Debt page lists: debt lines (inactive too) and the pots Insights counts as debt."""
+    groups = calc.outgoings_by_category(doc)
+    lines = next((g.lines for g in groups if g.category == "debt"), [])
+    pots = [p for p in calc.held_pots(doc) if calc.pot_part(p) == "debt"]
+    return lines, pots
+
+
+@router.get("/debt", response_class=HTMLResponse, include_in_schema=False)
+def debt_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    balances = calc.pot_balances(doc)
+    lines, pots = _debt_items(doc)
+    # The same rows as /insights/debt, so every pound of the headline has one.
+    monthly = {item.href: item.amount_pence for item in calc.plan_breakdown(doc, "debt")}
+    line_monthly = {x.id: monthly.get(f"/monthly/{x.id}", 0) for x in lines if x.active}
+    pot_monthly = {p.id: monthly[f"/pots/{p.id}"] for p in pots if f"/pots/{p.id}" in monthly}
+    tracking = any(t.tracks_pots for t in doc.transfers)
+    return templates.TemplateResponse(
+        request,
+        "debt.html",
+        {
+            "doc": doc,
+            "debt_pots": pots,
+            "balances": balances,
+            "debt_lines": lines,
+            "line_monthly": line_monthly,
+            "pot_monthly": pot_monthly,
+            "monthly_total": sum(monthly.values()),
+            "lines_total": sum(line_monthly.values()),
+            "pots_monthly_total": sum(pot_monthly.values()),
+            "pot_balance": sum(balances[p.id] for p in pots),
+            "payday_note": any(
+                not tracking or p.archived or not p.counts_toward_payday for p in pots
+            ),
+        },
+    )
+
+
 # --- wealth -------------------------------------------------------------------
 
 
@@ -1444,6 +1500,7 @@ SECTIONS = {
     "pots": "Savings",
     "monthly": "In / Out",
     "renewals": "Renewals",
+    "debt": "Debt",
     "wealth": "Pensions",
     "insights": "Insights",
 }

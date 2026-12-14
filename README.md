@@ -1,10 +1,10 @@
 # finances
 
-Household finance tracker: savings pots, recurring commitments, renewal dates
-and wealth. A small private web app on Azure Container Apps, replacing the
+Household finance tracker: savings pots, recurring commitments, debt tracking,
+renewal dates and wealth. A small private web app on Azure Container Apps, replacing the
 spreadsheet it was migrated from.
 
-It exists to make three recurring jobs quicker and harder to forget:
+It exists to make the recurring jobs quicker and harder to forget:
 
 - **Payday** — top up every savings pot in one click, then work through the
   transfer checklist. Each source of money in is switched on or off for
@@ -12,6 +12,10 @@ It exists to make three recurring jobs quicker and harder to forget:
   what is left: the money switched on less every transfer with an amount.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
+- **Debt** — see every debt in one place: the Debt & credit money-out lines
+  and the pots counted as debt, each linked to where it is edited. The
+  monthly figure is the Debt part of Insights, so every pound in it has a
+  row; the balance held in debt pots is shown beside it.
 - **Renewals** — see what is coming up for renewal without opening anything.
 - **Wealth** — record a valuation each quarter, and be told when the figures
   have gone stale.

@@ -21,6 +21,7 @@ PAGES = [
     "/pots",
     "/monthly",
     "/renewals",
+    "/debt",
     "/wealth",
     "/insights",
     "/insights/debt",
