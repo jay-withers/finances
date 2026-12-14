@@ -534,8 +534,7 @@ def _saved_for(line: Line | None, pot: Pot, saved: int, today: date) -> Debt:
         return Debt(line, pot, owed, ends_on, left=0, paid=owed)
     saved = max(0, saved)
     # Payments stop at the end date, when the rest falls to the pot.
-    now = typed_left(line, min(today, ends_on or today)) if line else None
-    if line and now is not None:
+    if line and (now := typed_left(line, min(today, ends_on or today))) is not None:
         target = typed_left(line, ends_on) if ends_on else None
         left = None if target is None else max(0, target - saved)
         return Debt(line, pot, target, ends_on, left=left, paid=saved, left_now=now)
