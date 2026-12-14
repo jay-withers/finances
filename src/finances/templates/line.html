@@ -1,15 +1,16 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
 {% from "_form.html" import problem, delete_step %}
+{% from "_debt.html" import debt_terms %}
 {% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
-{% block back %}<a class="back" href="/monthly"><span class="arrow">&larr;</span> In / Out</a>{% endblock %}
+{% block back %}<a class="back" href="{{ '/debt' if query else '/monthly' }}"><span class="arrow">&larr;</span> {{ 'Debt' if query else 'In / Out' }}</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a line is to change it. #}
 {% set form = form_at(request, '/monthly/' ~ line.id ~ '/edit') %}
 {% set to = form.value('side', side) %}
-<form method="post" action="/monthly/{{ line.id }}/edit" class="card">
+<form method="post" action="/monthly/{{ line.id }}/edit{{ query }}" class="card">
   {{ problem(form.error) }}
   <input type="hidden" name="was" value="{{ form.value('was', side) }}">
   <div class="field">
@@ -36,8 +37,31 @@
   </div>
   {# Money out only: a money-in line ignores it. #}
   {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
+  {% if is_debt %}
+    {{ debt_terms(form, line) }}
+    {% if linkable or not_counting %}
+      {% set chosen = form.value('pot_id', line.pot_id) %}
+      <div class="field">
+        <label for="pot_id">Savings pot to clear it at the end</label>
+        <select id="pot_id" name="pot_id">
+          <option value="">None</option>
+          {% for pot in linkable %}
+            <option value="{{ pot.id }}" {{ 'selected' if chosen == pot.id }}>{{ pot.name or 'Unnamed pot' }}</option>
+          {% endfor %}
+          {% if not_counting %}
+            <option value="{{ not_counting.id }}" {{ 'selected' if chosen == not_counting.id }}>{{ not_counting.name or 'Unnamed pot' }} (not counting now)</option>
+          {% endif %}
+        </select>
+      </div>
+      <p class="muted">With a pot linked, Total owed is the amount due at the end: monthly payments don't reduce it.</p>
+    {% endif %}
+    {% if not linkable %}
+      <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the
+        Debt purpose on <a href="/pots">Savings</a>.</p>
+    {% endif %}
+  {% endif %}
   <button type="submit">Save</button>
 </form>
 
-{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete', summary='Delete this line') }}
+{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line') }}
 {% endblock %}

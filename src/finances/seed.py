@@ -37,6 +37,13 @@ def sample_document(today: date | None = None) -> Document:
         # Two debts, so insights has debt to show apart from spending.
         Line(name="Mortgage", amount_pence=88_000, debt=True),
         Line(name="Credit card", amount_pence=15_000, debt=True),
+        Line(
+            name="Sofa finance",
+            amount_pence=5_000,
+            debt=True,
+            owed_pence=150_000,
+            ends_on=today + timedelta(days=400),
+        ),
         Line(name="Council Tax", amount_pence=19_500),
         Line(name="Energy", amount_pence=14_200),
         Line(name="Broadband", amount_pence=3_900),
@@ -59,6 +66,17 @@ def sample_document(today: date | None = None) -> Document:
         Pot(name="Savings", monthly_pence=0, counts_toward_payday=False),
     ]
     doc.pots = pots
+    # A lump left at the end, which the pot is for: due soon and short.
+    doc.outgoings.append(
+        Line(
+            name="Car finance",
+            amount_pence=12_000,
+            debt=True,
+            owed_pence=150_000,
+            ends_on=today + timedelta(days=45),
+            pot_id=pots[4].id,
+        )
+    )
 
     # A year of history; this month's payday is left unrun, so the attention panel nags.
     balances = [62_500, 4_000, 45_000, 18_000, 0, 25_000, 540_000]

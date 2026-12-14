@@ -1,0 +1,20 @@
+{# What is owed and by when, on a debt line's page or a debt pot's. #}
+{% macro debt_terms(form, item) %}
+  <div class="row">
+    <div class="field">
+      <label for="owed">Total owed</label>
+      <input type="number" id="owed" name="owed" step="0.01" inputmode="decimal" placeholder="optional"
+             value="{{ form.value('owed', '' if item.owed_pence is none else item.owed_pence | pounds) }}">
+    </div>
+    <div class="field">
+      <label for="ends_on">End date</label>
+      <input type="date" id="ends_on" name="ends_on"
+             value="{{ form.value('ends_on', item.ends_on.isoformat() if item.ends_on else '') }}">
+    </div>
+  </div>
+  <input type="hidden" name="has_paid_off" value="1">
+  <div class="field">
+    <label class="tick"><input type="checkbox" name="paid_off" value="1"
+           {{ 'checked' if form.ticked('paid_off', item.paid_off) }}> Paid off</label>
+  </div>
+{% endmacro %}

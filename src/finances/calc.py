@@ -6,6 +6,7 @@ takes the document and returns a value; none mutate.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
@@ -427,6 +428,99 @@ def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[C
     )
 
 
+# --- debt ---------------------------------------------------------------------
+
+
+def debt_pots(doc: Document) -> list[Pot]:
+    """The held pots that count as debt."""
+    return [p for p in held_pots(doc) if pot_part(p) == "debt"]
+
+
+def holds_pot(line: Line) -> bool:
+    """Whether a line's pot link counts, and so keeps the pot from other lines."""
+    return line.active and line.spent_on == "debt"
+
+
+def linked_pots(doc: Document) -> dict[str, Pot]:
+    """The pot saving to clear each linked debt line, by line id.
+
+    A link from an inactive or non-debt line, or to a pot not listed as debt,
+    is ignored.
+    """
+    free = {p.id: p for p in debt_pots(doc)}
+    links = {}
+    for line in doc.outgoings:
+        if holds_pot(line) and line.pot_id in free:
+            links[line.id] = free.pop(line.pot_id)
+    return links
+
+
+def payments_after(ends_on: date, today: date) -> int:
+    """Monthly payments still to come: on `ends_on`'s day (or a shorter month's
+    last), the last one on `ends_on`."""
+    months = (ends_on.year - today.year) * 12 + ends_on.month - today.month
+    this_month = min(ends_on.day, monthrange(today.year, today.month)[1])
+    return max(0, months + (this_month > today.day))
+
+
+@dataclass(frozen=True)
+class Debt:
+    """One debt: a payment line, a debt pot, or a line with the pot that clears it."""
+
+    line: Line | None
+    pot: Pot | None
+    owed: int | None
+    ends_on: date | None
+    # Both None when they can't be worked out.
+    left: int | None = None
+    paid: int | None = None
+
+    @property
+    def paid_off(self) -> bool:
+        terms = self.line or self.pot
+        return terms is not None and bool(terms.paid_off)
+
+
+def _saved_for(line: Line | None, pot: Pot, saved: int) -> Debt:
+    """A debt cleared from a pot: the line's total and end date when linked, else the pot's."""
+    terms = line or pot
+    owed, ends_on = terms.owed_pence, terms.ends_on
+    if terms.paid_off:
+        return Debt(line, pot, owed, ends_on, left=0, paid=owed)
+    if owed is None:
+        return Debt(line, pot, owed, ends_on)
+    saved = max(0, saved)
+    return Debt(line, pot, owed, ends_on, left=max(0, owed - saved), paid=saved)
+
+
+def _paid_monthly(line: Line, today: date) -> Debt:
+    owed, ends_on = line.owed_pence, line.ends_on
+    unknown = Debt(line, None, owed, ends_on)
+    if line.active and line.paid_off:
+        return Debt(line, None, owed, ends_on, left=0, paid=owed)
+    if not line.active or owed is None or ends_on is None:
+        return unknown
+    payments = payments_after(ends_on, today)
+    if payments and line.amount_pence <= 0:
+        return unknown
+    left = min(owed, payments * line.amount_pence)
+    return Debt(line, None, owed, ends_on, left=left, paid=owed - left)
+
+
+def debts(doc: Document, today: date) -> list[Debt]:
+    """Every debt once: lines (inactive too) in In / Out's order, then unlinked pots."""
+    balances = pot_balances(doc)
+    links = linked_pots(doc)
+    lines = next((g.lines for g in outgoings_by_category(doc) if g.category == "debt"), [])
+    found = []
+    for line in lines:
+        pot = links.get(line.id)
+        found.append(_saved_for(line, pot, balances[pot.id]) if pot else _paid_monthly(line, today))
+    linked = {p.id for p in links.values()}
+    found += [_saved_for(None, p, balances[p.id]) for p in debt_pots(doc) if p.id not in linked]
+    return found
+
+
 # --- renewals -----------------------------------------------------------------
 
 
@@ -651,9 +745,38 @@ class Attention:
     quiet_renewals: int = 0
 
 
+def _debt_warnings(doc: Document, today: date) -> list[Item]:
+    """Debts being saved for that are short and due, soonest first."""
+    due = []
+    for debt in debts(doc, today):
+        # A debt only paid monthly clears itself.
+        if debt.pot is None or debt.ends_on is None or not debt.left:
+            continue
+        days = (debt.ends_on - today).days
+        if days <= settings().default_notice_days:
+            due.append((days, debt.line.name if debt.line else debt.pot.name, debt.left))
+    items = []
+    for days, name, left in sorted(due):
+        if days < 0:
+            when = f"was due {plural(-days, 'day')} ago"
+        elif days == 0:
+            when = "due today"
+        else:
+            when = f"due in {plural(days, 'day')}"
+        items.append(
+            Item(
+                title=name,
+                detail=f"{format_money(left)} left to pay — {when}",
+                href="/debt",
+                urgent=days <= 14,
+            )
+        )
+    return items
+
+
 def attention(doc: Document, today: date) -> Attention:
-    """What needs attention, by how soon: payday, renewals by date, the
-    quarterly wealth nudge, then anything structurally wrong."""
+    """What needs attention, by how soon: payday, renewals then debts by date,
+    the quarterly wealth nudge, then anything structurally wrong."""
     items: list[Item] = []
 
     month = current_month(today)
@@ -683,6 +806,8 @@ def attention(doc: Document, today: date) -> Attention:
         if renewal.company:
             detail = f"{renewal.company} — {detail}"
         items.append(Item(title=renewal.kind, detail=detail, href="/renewals", urgent=days <= 14))
+
+    items += _debt_warnings(doc, today)
 
     stale = stale_wealth(doc, today)
     if stale is not None:

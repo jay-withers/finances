@@ -140,7 +140,7 @@ class Line(BaseModel):
     # `funds_payday`, write `set_funds_payday`.
     skips_payday: Literal[True] | None = None
 
-    @field_validator("skips_payday", mode="before")
+    @field_validator("skips_payday", "paid_off", mode="before")
     @classmethod
     def _on_is_none(cls, value: object) -> object:
         return None if value is False else value
@@ -160,6 +160,12 @@ class Line(BaseModel):
 
     # The category (`category` already holds the purpose). None means guessed from the name.
     group: Category | None = None
+    # Debt only. None when unset, so an older release can drop them.
+    owed_pence: int | None = None
+    ends_on: date | None = None
+    # The debt pot saving to clear it.
+    pot_id: str | None = None
+    paid_off: Literal[True] | None = None
 
     def set_group(self, group: Category | None) -> None:
         """Choose a category, or None to go back to the guess, keeping a
@@ -214,6 +220,15 @@ class Pot(BaseModel):
     category: Purpose | None = None
     debt: bool = False
     bills: bool = False
+    # Debt only, and not used while a line is linked to the pot.
+    owed_pence: int | None = None
+    ends_on: date | None = None
+    paid_off: Literal[True] | None = None
+
+    @field_validator("paid_off", mode="before")
+    @classmethod
+    def _off_is_none(cls, value: object) -> object:
+        return None if value is False else value
 
     @property
     def purpose(self) -> Purpose:

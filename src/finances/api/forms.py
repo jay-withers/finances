@@ -100,6 +100,21 @@ def day(raw: str, latest: date) -> date:
     return value
 
 
+def owed(raw: str) -> int | None:
+    """A debt's total. Blank is None."""
+    if not raw.strip():
+        return None
+    value = amount(raw)
+    if value <= 0:
+        raise InvalidInput("The total owed is more than 0, or empty if you don't know it.")
+    return value
+
+
+def optional_day(raw: str) -> date | None:
+    """A date that may be years ahead. Blank is None."""
+    return day(raw, date(LAST_YEAR, 12, 31)) if raw.strip() else None
+
+
 def recorded_day(raw: str, today: date) -> date:
     """The date of something that happened, up to a year ahead for early bookings."""
     return day(raw, today + timedelta(days=365))

@@ -718,7 +718,7 @@ def test_choosing_a_lines_category_saves_it_and_regroups_it(client, stored):
 def test_a_line_page_says_what_an_unchosen_category_looks_like(client, stored):
     mortgage = next(line for line in stored.outgoings if line.name == "Mortgage")
     page = client.get(f"/monthly/{mortgage.id}").text
-    assert '<option value="guess" selected>Not chosen (looks like Housing)</option>' in page
+    assert '<option value="guess" selected>Auto: Housing</option>' in page
 
 
 def test_not_chosen_goes_back_to_the_guess(client, stored):
@@ -1250,8 +1250,8 @@ def test_debt_page_with_items(client, stored):
 
     html = client.get("/debt").text
     pot = next(p for p in stored.pots if p.name == "Car loan")
-    assert f'href="/pots/{pot.id}"' in html
-    assert f'href="/monthly/{klarna.id}"' in html
+    assert f'href="/pots/{pot.id}?from=debt"' in html
+    assert f'href="/monthly/{klarna.id}?from=debt"' in html
     assert ">£15<" in html  # Klarna's monthly row
 
 

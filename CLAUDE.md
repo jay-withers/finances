@@ -50,6 +50,13 @@ with its own identity, Key Vault and storage account. Shaped like
   keep their purpose (bills/savings/spends/debt):
   they have no category, and `calc.pot_part` maps them into "where the
   income goes".
+- **A debt's left and paid figures are worked out, never typed.** Monthly
+  payments are assumed made on the end date's day of month. On a line linked
+  to a pot, the total is what the pot must clear at the end, so payments don't
+  reduce it. A link from an inactive or non-debt line, or to a pot that isn't
+  debt, is ignored rather than rejected, and such a line doesn't keep the pot
+  from another. Paying off can't be worked out (a pot spent on the debt looks
+  unsaved), so `paid_off` is ticked, stored as None when not.
 - **"Where the income goes" is the categories plus spends, and the bar
   colours only four.** Fourteen parts can't each have a hue colour-blind
   readers can tell apart, so `calc.BAR_PARTS` (debt, spends, savings,
