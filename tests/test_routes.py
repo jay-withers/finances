@@ -1249,10 +1249,10 @@ def test_debt_page_with_items(client, stored):
     _store.save(stored)
 
     html = client.get("/debt").text
-    assert "Car loan" in html
-    assert "/pots/" in html
-    assert "Klarna" in html
-    assert "/monthly/" in html
+    pot = next(p for p in stored.pots if p.name == "Car loan")
+    assert f'href="/pots/{pot.id}"' in html
+    assert f'href="/monthly/{klarna.id}"' in html
+    assert ">£15<" in html  # Klarna's monthly row
 
 
 def test_debt_tile_shows_monthly_total(client, stored, monkeypatch):
@@ -1266,8 +1266,13 @@ def test_debt_tile_shows_monthly_total(client, stored, monkeypatch):
 
     _store.save(stored)
 
+    stored.transfers = [Transfer(label="Pots", amount_pence=None, tracks_pots=True)]
+    _store.save(stored)
+
     tile = _tile(_home(client, monkeypatch, date(2026, 9, 20)), "Debt")
+    assert "£120" in tile
     assert "a month" in tile
+    assert 'href="/debt"' in tile
 
 
 def test_debt_tile_shows_nothing_tracked_when_empty(client, monkeypatch):
