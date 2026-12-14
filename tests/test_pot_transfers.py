@@ -9,6 +9,7 @@ from datetime import date
 
 import pytest
 from appkit import integrity as kit
+from test_forms import submit
 
 from finances import calc, digest, integrity, store
 from finances.model import Document, PaydayRun, Pot, PotEntry
@@ -95,6 +96,33 @@ def test_a_transfer_stores_no_new_entry_kind_and_nothing_on_other_entries(client
     _transfer(client, stored, "Holidays", "Car")
     assert {e.kind for e in _sides()} == {"adjustment"}
     assert integrity.check(store.load()[0]) == []
+
+
+def _submit_twice(client, stored: Document, **second: str) -> None:
+    """One page's form, sent twice, as a double tap or a resubmit does."""
+    holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
+    url = f"/pots/{holidays.id}"
+    page = client.get(url).text
+    action = f"{url}/transfer"
+    for changes in ({}, second):
+        typed = {"amount": "1275", "to": car.id, **changes}
+        assert submit(client, page, action, **typed).status_code == 200
+
+
+def test_a_transfer_submitted_twice_moves_the_money_once(client, stored):
+    _submit_twice(client, stored)
+    assert len(_sides()) == 2
+    assert _balance("Holidays") == 0
+
+
+def test_a_different_transfer_from_the_same_page_is_still_made(client, stored):
+    holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
+    url = f"/pots/{holidays.id}"
+    page = client.get(url).text
+    for amount in ("100", "200"):
+        submit(client, page, f"{url}/transfer", amount=amount, to=car.id)
+    assert len(_sides()) == 4
+    assert _balance("Holidays") == 127_500 - 30_000
 
 
 # --- 2. the ledger --------------------------------------------------------------

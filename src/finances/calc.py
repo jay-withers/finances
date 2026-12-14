@@ -505,6 +505,30 @@ def typed_left(line: Line, until: date) -> int | None:
     return max(0, line.left_pence - payments * max(0, line.amount_pence))
 
 
+def _last_payment(day: int, on: date) -> date:
+    """The latest payment date up to `on`."""
+    month = on
+    if on.day < min(day, monthrange(on.year, on.month)[1]):
+        month = on.replace(day=1) - timedelta(days=1)
+    return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
+
+
+def standing_left(doc: Document, line: Line, today: date) -> tuple[int, date] | None:
+    """The typed figure as it stands today, and the date it can count on from
+    without changing any payment already made. None when not typed."""
+    if line.left_pence is None or line.left_on is None:
+        return None
+    # Months it isn't being paid are never deducted.
+    if not holds_pot(line) or line.paid_off:
+        return line.left_pence, today
+    until = today
+    if line.ends_on and line.ends_on < today and line.id in linked_pots(doc):
+        until = line.ends_on  # its payments stopped there
+    day = (line.ends_on or line.left_on).day
+    since = today if until < today else max(line.left_on, _last_payment(day, today))
+    return typed_left(line, until) or 0, since
+
+
 @dataclass(frozen=True)
 class Debt:
     """One debt: a payment line, a debt pot, or a line with the pot that clears it."""
@@ -519,6 +543,13 @@ class Debt:
     # A linked line with a typed figure: still owed today, while `owed` is what
     # will be on the end date and `left` what the pot has still to find.
     left_now: int | None = None
+
+    @property
+    def headline_left(self) -> int | None:
+        """What Debt's "Left to pay" counts for it."""
+        if self.left_now is None:
+            return self.left
+        return max(0, self.left_now - (self.paid or 0))
 
     @property
     def paid_off(self) -> bool:

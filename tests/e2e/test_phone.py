@@ -161,6 +161,30 @@ def test_a_full_debt_page_fits_a_phone(page: Page, doc: Document, client: TestCl
     assert page.evaluate(WIDTH) <= NARROW
 
 
+def test_confirming_a_delete_keeps_the_ledger_inside_the_page(
+    page: Page, doc: Document, client: TestClient
+) -> None:
+    pot, other = doc.pots[0], doc.pots[1]
+    other.name = "Christmas"
+    doc.pot_entries += [
+        PotEntry(
+            pot_id=side.id,
+            on=date.today(),
+            amount_pence=signed,
+            kind="adjustment",
+            note="for the accommodation",
+            transfer_id="0123abcd",
+        )
+        for side, signed in ((pot, -123_456), (other, 123_456))
+    ]
+    store.save(doc, store.load()[1])
+    page.set_viewport_size({"width": NARROW, "height": 800})
+    html = client.get(f"/pots/{pot.id}").text
+    page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
+    page.evaluate(OPEN_TOGGLES)
+    assert page.evaluate(WIDTH) <= NARROW
+
+
 def test_every_choice_in_a_select_fits_its_box(signed_in: Page) -> None:
     """A browser cuts a select's text off without a sign that there is more."""
     page = signed_in

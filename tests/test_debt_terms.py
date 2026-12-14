@@ -451,9 +451,9 @@ def test_a_linked_line_and_pot_are_shown_once_as_one_debt(client):
     _save(document)
     page = client.get("/debt").text
     row = _row(page, "Sofa loan")
-    for words in ("To clear at end £900", "Saved £300", "Left £600", "Ends 5 Mar 27"):
+    for words in ("To clear at end £900", "Saved £300", "Still to find £600", "Ends 5 Mar 27"):
         assert words in row
-    assert "Paid" not in row and "Still to find" not in row
+    assert "Paid" not in row
     assert page.count("Clearing pot") == 1
     assert f'href="/pots/{document.pots[0].id}?from=debt"' in page
     assert f'href="/monthly/{document.outgoings[0].id}?from=debt"' in page
@@ -608,7 +608,7 @@ def test_an_overdrawn_pot_counts_as_nothing_saved(client):
     _save(_linked(saved=-5_000))
     page = client.get("/debt").text
     row = _row(page, "Sofa loan")
-    assert "Saved £0" in row and "Left £900" in row
+    assert "Saved £0" in row and "Still to find £900" in row
     assert _figure(page, "Paid or saved") == "£0"
 
 

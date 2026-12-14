@@ -40,7 +40,7 @@
     <label for="comment">Note</label>
     <input type="text" id="comment" name="comment" value="{{ form.value('comment', renewal.comment) }}">
   </div>
-  {{ line_field(form.value('line_id', renewal.line_id), doc.outgoings) }}
+  {{ line_field(form.value('line_id', renewal.line_id), doc.outgoings, not_counting) }}
   {% if linked_line %}{{ line_link(linked_line) }}{% endif %}
   <button type="submit">Save</button>
 </form>

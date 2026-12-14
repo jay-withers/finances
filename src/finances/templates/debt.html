@@ -64,8 +64,7 @@
             {% if typed %}<span>Left now {{ debt.left_now | money }}</span>{% endif %}
             {% if not typed or debt.ends_on %}<span>To clear at end {{ money_or_dash(debt.owed) }}</span>{% endif %}
             <span>Saved {{ [balances[pot.id], 0] | max | money }}</span>
-            {% if not typed %}<span>Left {{ money_or_dash(debt.left) }}</span>
-            {% elif debt.ends_on %}<span>Still to find {{ money_or_dash(debt.left) }}</span>{% endif %}
+            {% if not typed or debt.ends_on %}<span>Still to find {{ money_or_dash(debt.left) }}</span>{% endif %}
             {{ ends(debt.ends_on) }}
           {% elif line.active %}
             <span>Left {{ money_or_dash(debt.left) }}</span>

@@ -90,6 +90,7 @@
 {% set form = form_at(request, '/pots/' ~ pot.id ~ '/transfer') %}
 <form method="post" action="/pots/{{ pot.id }}/transfer{{ query }}" class="card">
   {{ problem(form.error) }}
+  <input type="hidden" name="new_transfer" value="{{ new_transfer }}">
   <div class="row">
     <div class="field">
       <label for="transfer_amount">Amount to move</label>

@@ -42,19 +42,20 @@
     <div class="field">
       <label for="left_now">Left now</label>
       <input type="number" id="left_now" name="left_now" step="0.01" inputmode="decimal" placeholder="optional"
-             value="{{ form.value('left_now', '' if line.left_pence is none else line.left_pence | pounds) }}">
+             value="{{ form.value('left_now', left_now) }}">
+      <input type="hidden" name="left_now_was" value="{{ form.value('left_now_was', left_now) }}">
     </div>
+    {% set wanted = 'still to find' if debt.pot else 'left' %}
     <p class="muted">
       {% if line.left_pence is none %}
-        Empty, so Debt uses the total and end date{% if automatic_left is not none %}: {{ automatic_left | money }} left.{% else %}, which don't give a figure yet.{% endif %}
+        Not set: {% if automatic_left is none %}no figure yet.{% else %}{% if not debt.pot %}Debt shows {% endif %}{{ automatic_left | money }} {{ wanted }}.{% endif %}
       {% else %}
-        Typed {{ line.left_on.strftime('%-d %b %Y') }}{% if not line.active %}. Debt works nothing out for an inactive line.
-        {% elif line.paid_off %}. Paid off is ticked, so Debt shows nothing left.
-        {% elif debt.left_now is none %}, and in use: Debt shows {{ debt.left | money }} left.
-        {% elif debt.ends_on %}, and in use: {{ debt.left_now | money }} left now, {{ debt.owed | money }} to clear at the end and {{ debt.left | money }} still to find.
-        {% else %}, and in use: {{ debt.left_now | money }} left now. Add an end date for a target to save towards.
+        {% set since = line.left_on.strftime('%-d %b %Y') %}
+        {% if not line.active %}From {{ since }}. Not worked out while inactive.
+        {% elif line.paid_off %}From {{ since }}. Paid off, so nothing is left.
+        {% elif debt.left is none %}From {{ since }}. Add an end date to see what's still to find.
+        {% else %}In use from {{ since }}: {{ debt.left | money }} {{ wanted }}.{% if automatic_left is not none %} Empty the box for {{ automatic_left | money }}.{% endif %}
         {% endif %}
-        Empty the box to go back to the total and end date{% if automatic_left is not none %} ({{ automatic_left | money }} left){% endif %}.
       {% endif %}
     </p>
     {% if linkable or not_counting %}
@@ -71,8 +72,7 @@
           {% endif %}
         </select>
       </div>
-      <p class="muted">With a pot linked, Total owed is the amount due at the end: monthly payments don't reduce it.
-        Left now replaces it: that does reduce monthly, and the pot saves for what will be owed on the end date.</p>
+      <p class="muted">Pot linked: Total owed is due at the end. Payments reduce Left now, not it.</p>
     {% endif %}
     {% if not linkable %}
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the

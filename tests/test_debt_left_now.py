@@ -11,6 +11,7 @@ import pytest
 from appkit import integrity as kit
 from hypothesis import given
 from hypothesis import strategies as st
+from test_forms import submit
 
 from finances import calc, integrity, store
 from finances.model import Document, Line, Pot, PotEntry
@@ -143,10 +144,18 @@ def test_payments_counted_in_two_stretches_add_up(day, dates):
 # --- 12. saving again ------------------------------------------------------------
 
 
+def _save_as_shown(client, line: Line, **changes: str | None):
+    """Press Save on the line's page, with only `changes` typed."""
+    url = f"/monthly/{line.id}"
+    response = submit(client, url, f"{url}/edit", **changes)
+    assert response.status_code == 200
+    return response
+
+
 def test_saving_again_without_changing_it_keeps_the_date(client):
     line = _typed(on=date(2026, 6, 1))
     _save(Document(outgoings=[line]))
-    _post(client, line, left_now="500")
+    _save_as_shown(client, line)
     assert (_stored().left_pence, _stored().left_on) == (50_000, date(2026, 6, 1))
     _post(client, line)
     assert (_stored().left_pence, _stored().left_on) == (50_000, date(2026, 6, 1))
@@ -201,6 +210,111 @@ def test_unset_it_is_stored_as_nothing_so_an_older_release_reads_it():
     assert kit.roundtrip(doc.to_json().encode(), integrity.parse, previous_release) == []
 
 
+# --- the box shows today's figure -------------------------------------------------
+
+
+def test_the_box_shows_todays_figure_and_untouched_changes_nothing(client, monkeypatch):
+    line = _typed()
+    _save(Document(outgoings=[line]))
+    monkeypatch.setattr("finances.api.routes._today", lambda: date(2026, 12, 25))
+    assert 'value="200.00"' in client.get(f"/monthly/{line.id}").text
+    _save_as_shown(client, line, name="Renamed")
+    assert (_stored().left_pence, _stored().left_on) == (50_000, TODAY)
+
+
+def test_typing_the_first_figure_again_restarts_from_today(client, monkeypatch):
+    line = _typed()
+    _save(Document(outgoings=[line]))
+    monkeypatch.setattr("finances.api.routes._today", lambda: date(2026, 12, 25))
+    _save_as_shown(client, line, left_now="500")
+    assert (_stored().left_pence, _stored().left_on) == (50_000, date(2026, 12, 25))
+
+
+def test_a_page_left_open_over_a_payment_day_does_not_undo_the_payment(client, monkeypatch):
+    line = _typed()
+    _save(Document(outgoings=[line]))
+    url = f"/monthly/{line.id}"
+    opened = client.get(url).text
+    monkeypatch.setattr("finances.api.routes._today", lambda: date(2026, 12, 25))
+    submit(client, opened, f"{url}/edit")
+    assert (_stored().left_pence, _stored().left_on) == (50_000, TODAY)
+
+
+# --- a later edit keeps the payments already made ---------------------------------
+
+
+def _left(today: date) -> int | None:
+    document = store.load()[0]
+    return calc.line_debt(document, document.outgoings[0], today).left
+
+
+def _on(monkeypatch, today: date) -> None:
+    monkeypatch.setattr("finances.api.routes._today", lambda: today)
+
+
+@pytest.mark.parametrize(
+    ("ends_on", "changes"),
+    [
+        (None, {"amount": "200.00"}),
+        (None, {"ends_on": "2028-01-05"}),
+        (date(2028, 1, 20), {"ends_on": "2028-01-05"}),
+        (date(2028, 1, 20), {"ends_on": ""}),
+    ],
+)
+def test_changing_a_line_keeps_the_payments_already_made(client, monkeypatch, ends_on, changes):
+    line = _typed(100_000, ends_on=ends_on)
+    _save(Document(outgoings=[line]))
+    _on(monkeypatch, date(2026, 12, 25))
+    _save_as_shown(client, line, **changes)
+    assert _left(date(2026, 12, 25)) == 70_000
+
+
+def test_changing_the_amount_keeps_the_payment_day(client, monkeypatch):
+    line = _typed(100_000)
+    _save(Document(outgoings=[line]))
+    _on(monkeypatch, date(2026, 12, 19))
+    _save_as_shown(client, line, amount="200.00")
+    assert _left(date(2026, 12, 19)) == 80_000
+    assert _left(date(2026, 12, 20)) == 60_000
+
+
+@pytest.mark.parametrize(
+    ("stop", "start"),
+    [({"active": None}, {"active": "1"}), ({"paid_off": "1"}, {"paid_off": None})],
+    ids=["inactive", "paid off"],
+)
+def test_months_a_line_is_not_being_paid_are_not_deducted(client, monkeypatch, stop, start):
+    line = _typed(100_000)
+    _save(Document(outgoings=[line]))
+    _on(monkeypatch, date(2026, 12, 25))
+    _save_as_shown(client, line, **stop)
+    _on(monkeypatch, date(2027, 2, 1))
+    assert 'value="700.00"' in client.get(f"/monthly/{line.id}").text
+    _save_as_shown(client, line, name="Still stopped")
+    _on(monkeypatch, date(2027, 3, 1))
+    _save_as_shown(client, line, **start)
+    assert _left(date(2027, 3, 1)) == 70_000
+    assert _left(date(2027, 4, 1)) == 60_000
+
+
+def test_extending_a_linked_lines_end_date_deducts_nothing_for_the_gap(client, monkeypatch):
+    document = _linked(ends_on=date(2026, 12, 25))
+    _save(document)
+    _on(monkeypatch, date(2027, 6, 1))
+    _save_as_shown(client, document.outgoings[0], ends_on="2028-12-25")
+    stored = store.load()[0]
+    debt = calc.line_debt(stored, stored.outgoings[0], date(2027, 6, 1))
+    assert debt.left_now == 60_000
+
+
+def test_unlinking_after_the_end_date_deducts_nothing_more(client, monkeypatch):
+    document = _linked(ends_on=date(2026, 12, 25))
+    _save(document)
+    _on(monkeypatch, date(2027, 6, 1))
+    _save_as_shown(client, document.outgoings[0], pot_id="")
+    assert _left(date(2027, 6, 1)) == 60_000
+
+
 # --- 13. the form says which is in use -------------------------------------------
 
 
@@ -209,17 +323,15 @@ def test_the_form_shows_when_it_was_typed_and_what_debt_works_out(client):
     _save(Document(outgoings=[line]))
     page = client.get(f"/monthly/{line.id}").text
     assert 'name="left_now"' in page
-    assert 'value="500.00"' in page
-    text = _text(page)
-    assert "Typed 1 Aug 2026, and in use: Debt shows £400 left." in text
-    assert "Empty the box to go back to the total and end date (£300 left)." in text
+    assert 'value="400.00"' in page
+    assert "In use from 1 Aug 2026: £400 left. Empty the box for £300." in _text(page)
 
 
 def test_the_form_says_the_automatic_figure_is_in_use(client):
     line = _line(owed_pence=200_000, ends_on=date(2026, 11, 25))
     _save(Document(outgoings=[line]))
     text = _text(client.get(f"/monthly/{line.id}").text)
-    assert "Empty, so Debt uses the total and end date: £300 left." in text
+    assert "Not set: Debt shows £300 left." in text
 
 
 def test_a_debt_pot_has_no_left_now(client):
@@ -238,7 +350,6 @@ def test_a_linked_debt_saves_for_what_will_be_owed_on_the_end_date(client):
     assert "To clear at end £600" in row
     assert "Saved £250" in row
     assert "Still to find £350" in row
-    assert "Left to pay £350" in _text(client.get("/debt").text)
 
 
 @pytest.mark.parametrize(
@@ -248,6 +359,17 @@ def test_a_linked_debt_saves_for_what_will_be_owed_on_the_end_date(client):
 def test_a_linked_debts_left_now_reduces_until_the_end_date(today, left_now):
     (debt,) = calc.debts(_linked(ends_on=date(2026, 12, 25)), today)
     assert (debt.left_now, debt.owed, debt.left) == (left_now, 60_000, 35_000)
+
+
+@pytest.mark.parametrize(
+    ("ends_on", "saved", "headline"),
+    [(date(2026, 12, 25), 25_000, "£750"), (None, 25_000, "£750"), (None, 150_000, "£0")],
+)
+def test_left_to_pay_counts_a_linked_typed_debt_as_left_now_less_the_pot(
+    client, ends_on, saved, headline
+):
+    _save(_linked(saved, ends_on=ends_on))
+    assert f"Left to pay {headline}" in _text(client.get("/debt").text)
 
 
 def test_without_a_monthly_amount_the_target_is_the_typed_figure():
@@ -272,7 +394,7 @@ def test_a_linked_debt_without_an_end_date_has_no_target_or_warning(client):
 
 
 def test_a_linked_lines_form_says_what_the_pot_is_saving_for(client):
-    document = _linked(ends_on=date(2026, 12, 25))
+    document = _linked(ends_on=date(2026, 12, 25), owed_pence=500_000)
     _save(document)
     text = _text(client.get(f"/monthly/{document.outgoings[0].id}").text)
-    assert "£1,000 left now, £600 to clear at the end and £350 still to find." in text
+    assert "In use from 20 Sep 2026: £350 still to find. Empty the box for £4,750." in text

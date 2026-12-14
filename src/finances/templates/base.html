@@ -169,6 +169,9 @@
   td details.delete[open] { margin-bottom: 0; }
   td details.delete button { max-width: 130px; }
   td details.delete summary { font-size: 12px; padding: 13px 0; }
+  /* A ledger's open confirm hangs left of its toggle, so it can't widen the table. */
+  .month td details.delete[open] button { width: 110px; margin-left: -60px; }
+  .month tr:has(details[open]) td { vertical-align: top; }
 </style>
 </head>
 <body>

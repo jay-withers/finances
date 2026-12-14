@@ -844,6 +844,7 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
             "transfers": _transfer_names(doc),
             "destinations": [p for p in doc.pots if p.id != pot_id and not p.archived],
+            "new_transfer": new_id(),
         },
     )
 
@@ -970,6 +971,7 @@ def pot_transfer(
     amount: str = Form(default=""),
     on: str = Form(default=""),
     note: str = Form(default=""),
+    new_transfer: str = Form(default=""),
 ) -> Any:
     """Move money between two pots, as one entry in each."""
     value = forms.amount_out(amount, "A transfer")
@@ -980,10 +982,20 @@ def pot_transfer(
         raise InvalidInput("Pick a pot to move it to.")
     if to == pot_id:
         raise InvalidInput("Pick a different pot to move it to.")
+    note = note.strip()
+    # The page chose the id, so submitting it again moves nothing.
+    key = new_transfer if _ID.fullmatch(new_transfer) else ""
     stored = ""
 
     def change(doc: Document) -> Document:
         nonlocal stored
+        sides = [e for e in doc.pot_entries if key and e.transfer_id == key]
+        if {(e.pot_id, e.amount_pence, e.on, e.note) for e in sides} == {
+            (pot_id, -value, when, note),
+            (to, value, when, note),
+        }:
+            stored = sides[0].pot_id
+            return doc
         source, target = doc.pot(pot_id), doc.pot(to)
         if source is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
@@ -994,14 +1006,14 @@ def pot_transfer(
         balance = calc.pot_balance(doc, pot_id)
         if value > balance:
             raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
-        transfer_id = new_id()
+        transfer_id = key if key and not sides else new_id()
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
                 on=when,
                 amount_pence=signed,
                 kind="adjustment",
-                note=note.strip(),
+                note=note,
                 transfer_id=transfer_id,
             )
             for pot, signed in ((source, -value), (target, value))
@@ -1157,6 +1169,7 @@ def line_page(request: Request, line_id: str) -> Any:
     pots = calc.debt_pots(doc)
     linked = doc.pot(line.pot_id) if line.pot_id else None
     today = _today()
+    standing = calc.standing_left(doc, line, today)
     automatic = line.model_copy(update={"left_pence": None, "left_on": None})
     return templates.TemplateResponse(
         request,
@@ -1166,6 +1179,7 @@ def line_page(request: Request, line_id: str) -> Any:
             "today": today,
             "line": line,
             "debt": calc.line_debt(doc, line, today),
+            "left_now": "" if standing is None else format_pounds(standing[0]),
             "automatic_left": calc.line_debt(doc, automatic, today).left,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
@@ -1180,6 +1194,16 @@ def line_page(request: Request, line_id: str) -> Any:
             "query": _from_debt(request),
         },
     )
+
+
+def _optional_amount(raw: str) -> int | None:
+    """What's left, as typed. Blank is None."""
+    return forms.amount_out(raw, "What's left") if raw.strip() else None
+
+
+def _countdown_terms(line: Line) -> tuple[object, ...]:
+    """What a typed "left now" is counted down by."""
+    return line.amount_pence, line.ends_on, calc.holds_pot(line), bool(line.paid_off), line.pot_id
 
 
 def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
@@ -1221,8 +1245,10 @@ def line_edit(
     title = forms.name(name, "A line")
     pence = forms.amount(amount)
     terms = _debt_terms(posted)
-    typed = posted.get("left_now", "").strip()
-    left_now = forms.amount_out(typed, "What's left") if typed else None
+    left_now = _optional_amount(posted.get("left_now", ""))
+    # What the box showed, so only a change to it counts.
+    was_shown = posted.get("left_now_was")
+    shown = None if was_shown is None else _optional_amount(was_shown)
     became_debt = False
 
     def change(doc: Document) -> Document:
@@ -1231,6 +1257,10 @@ def line_edit(
         if found is None:
             raise InvalidInput("That line no longer exists.", status.HTTP_404_NOT_FOUND)
         line, current = found
+        today = _today()
+        standing = calc.standing_left(doc, line, today)
+        terms_before = _countdown_terms(line)
+        day_before = line.ends_on.day if line.ends_on else None
         was_debt = current == "outgoing" and line.spent_on == "debt"
         line.name = title
         line.amount_pence = pence
@@ -1250,12 +1280,17 @@ def line_edit(
                 line.set_group(group)
             for field, value in terms.items():
                 setattr(line, field, value)
-            # Unchanged keeps its date, or every save would restart the countdown.
-            if "left_now" in posted and left_now != line.left_pence:
-                line.left_pence = left_now
-                line.left_on = None if left_now is None else _today()
             if "pot_id" in posted and line.spent_on == "debt":
                 _link_pot(doc, line, posted["pot_id"] or None)
+            box = shown if was_shown is not None else standing[0] if standing else None
+            if "left_now" in posted and left_now != box:
+                line.left_pence = left_now
+                line.left_on = None if left_now is None else today
+            elif standing and _countdown_terms(line) != terms_before:
+                line.left_pence, line.left_on = standing
+                # A new payment day mustn't reach back to days already gone.
+                if line.ends_on and line.ends_on.day != (day_before or standing[1].day):
+                    line.left_on = today
         if target != current:
             if current == "income":
                 doc.income = [x for x in doc.income if x.id != line_id]
@@ -1405,6 +1440,8 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
             "today": _today(),
             "renewal": renewal,
             "linked_line": calc.renewal_line(doc, renewal),
+            # Still offered, or saving the page would drop the link.
+            "not_counting": next((x for x in doc.income if x.id == renewal.line_id), None),
         },
     )
 
@@ -1480,7 +1517,7 @@ def debt_page(request: Request) -> Any:
     countable = [
         d for d in debts if (not d.line or d.line.active) and not (d.paid_off and d.owed is None)
     ]
-    lefts = [d.left for d in countable if d.left is not None]
+    lefts = [d.headline_left for d in countable if d.headline_left is not None]
     paids = [d.paid for d in countable if d.paid is not None]
     return templates.TemplateResponse(
         request,

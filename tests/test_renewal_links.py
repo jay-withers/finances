@@ -9,6 +9,7 @@ from datetime import date
 
 import pytest
 from appkit import integrity as kit
+from test_forms import submit
 
 from finances import calc, digest, integrity, store
 from finances.model import Document, Line, Renewal
@@ -116,7 +117,7 @@ def test_a_linked_renewal_shows_the_line_and_its_monthly_amount(client, linked):
     for url in ("/renewals", f"/renewals/{renewal.id}"):
         page = client.get(url).text
         assert f'href="/monthly/{line.id}"' in page, url
-        assert "Car insurance · £12.50 a month" in _text(page), url
+        assert "Money out: Car insurance · £12.50 a month" in _text(page), url
         assert "inactive" not in _text(page), url
 
 
@@ -137,6 +138,19 @@ def test_a_link_to_a_line_that_is_gone_is_ignored(client, linked):
         response = client.get(url)
         assert response.status_code == 200
         assert "a month" not in _text(response.text), url
+
+
+def test_a_link_survives_a_save_while_its_line_is_money_in(client, linked):
+    line, renewal = linked
+    store.save(Document(income=[line], renewals=[renewal]), store.load()[1])
+    url = f"/renewals/{renewal.id}"
+    page = client.get(url).text
+    assert "Car insurance (not counting now)" in _text(page)
+    assert "a month" not in _text(page)
+    assert submit(client, url, url, comment="rang them").status_code == 200
+    assert _renewal(renewal.id).line_id == line.id
+    assert submit(client, url, url, line_id="").status_code == 200
+    assert _renewal(renewal.id).line_id is None
 
 
 # --- 9. shown on the line -------------------------------------------------------
