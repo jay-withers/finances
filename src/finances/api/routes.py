@@ -786,6 +786,15 @@ async def payday_transfer_delete(request: Request, transfer_id: str) -> Any:
 # --- pots ---------------------------------------------------------------------
 
 
+def _transfer_names(doc: Document) -> dict[str, str]:
+    """The other pot's name, for each side of a transfer."""
+    names = {p.id: p.name or "Unnamed pot" for p in doc.pots}
+    return {
+        entry_id: names.get(other.pot_id, "Deleted pot")
+        for entry_id, other in calc.transfer_partners(doc).items()
+    }
+
+
 @router.get("/pots", response_class=HTMLResponse, include_in_schema=False)
 def pots_page(request: Request) -> Any:
     doc, _etag = store.load()
@@ -805,6 +814,7 @@ def pots_page(request: Request) -> Any:
             "monthly_total": calc.pots_monthly_total(doc),
             "months": calc.pots_ledger_months(doc),
             "pot_names": {p.id: p.name for p in doc.pots},
+            "transfers": _transfer_names(doc),
         },
     )
 
@@ -832,6 +842,8 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
             "is_debt": calc.pot_part(pot) == "debt",
             "query": _from_debt(request),
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
+            "transfers": _transfer_names(doc),
+            "destinations": [p for p in doc.pots if p.id != pot_id and not p.archived],
         },
     )
 
@@ -950,6 +962,57 @@ def pot_entry(
     return _back(f"/pots/{pot_id}{_from_debt(request)}")
 
 
+@router.post("/pots/{pot_id}/transfer", include_in_schema=False)
+def pot_transfer(
+    request: Request,
+    pot_id: str,
+    to: str = Form(default=""),
+    amount: str = Form(default=""),
+    on: str = Form(default=""),
+    note: str = Form(default=""),
+) -> Any:
+    """Move money between two pots, as one entry in each."""
+    value = forms.amount_out(amount, "A transfer")
+    if value == 0:
+        raise InvalidInput("An amount of zero moves nothing.")
+    when = forms.recorded_day(on, _today())
+    if not to:
+        raise InvalidInput("Pick a pot to move it to.")
+    if to == pot_id:
+        raise InvalidInput("Pick a different pot to move it to.")
+    stored = ""
+
+    def change(doc: Document) -> Document:
+        nonlocal stored
+        source, target = doc.pot(pot_id), doc.pot(to)
+        if source is None:
+            raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
+        if target is None:
+            raise InvalidInput("The pot to move it to no longer exists.")
+        if target.archived:
+            raise InvalidInput(f"{target.name} is archived.")
+        balance = calc.pot_balance(doc, pot_id)
+        if value > balance:
+            raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
+        transfer_id = new_id()
+        doc.pot_entries += [
+            PotEntry(
+                pot_id=pot.id,
+                on=when,
+                amount_pence=signed,
+                kind="adjustment",
+                note=note.strip(),
+                transfer_id=transfer_id,
+            )
+            for pot, signed in ((source, -value), (target, value))
+        ]
+        stored = source.id
+        return doc
+
+    _apply(change)
+    return _back(f"/pots/{stored}{_from_debt(request)}")
+
+
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
 def pot_entry_delete(
     request: Request, pot_id: str, entry_id: str, month: str = Form(default="")
@@ -958,7 +1021,10 @@ def pot_entry_delete(
 
     def change(doc: Document) -> Document:
         stored[:] = [p.id for p in doc.pots if p.id == pot_id]
-        doc.pot_entries = [e for e in doc.pot_entries if e.id != entry_id]
+        # A transfer goes from both pots, or money appears from nowhere.
+        other = calc.transfer_partners(doc).get(entry_id)
+        gone = {entry_id, other.id if other else entry_id}
+        doc.pot_entries = [e for e in doc.pot_entries if e.id not in gone]
         # So re-running that payday doesn't remove an entry that's gone.
         for run in doc.payday_runs:
             if entry_id in run.entry_ids:
@@ -1599,6 +1665,7 @@ _FORM_PAGES: dict[Callable[..., Any], Callable[..., Any]] = {
     pot_add: pots_page,
     pot_edit: pot_page,
     pot_entry: pot_page,
+    pot_transfer: pot_page,
     monthly_add: monthly_page,
     line_edit: line_page,
     renewal_add: renewals_page,

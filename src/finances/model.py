@@ -253,6 +253,9 @@ class PotEntry(BaseModel):
     amount_pence: int
     kind: EntryKind = "deposit"
     note: str = ""
+    # Shared by a transfer's two sides, which are adjustments so that neither
+    # reads as spending or saving, and an older release can still load them.
+    transfer_id: str | None = None
 
 
 class PaydayRun(BaseModel):

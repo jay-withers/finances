@@ -51,6 +51,20 @@ def pot_balances(doc: Document) -> dict[str, int]:
     return balances
 
 
+def transfer_partners(doc: Document) -> dict[str, PotEntry]:
+    """The other side of each transfer's two entries, by entry id."""
+    sides: dict[str, list[PotEntry]] = {}
+    for entry in doc.pot_entries:
+        if entry.transfer_id:
+            sides.setdefault(entry.transfer_id, []).append(entry)
+    partners: dict[str, PotEntry] = {}
+    for pair in sides.values():
+        if len(pair) == 2:
+            first, second = pair
+            partners[first.id], partners[second.id] = second, first
+    return partners
+
+
 def held_pots(doc: Document) -> list[Pot]:
     """The pots that hold the savings: every live one, and any archived with money in it."""
     balances = pot_balances(doc)
@@ -85,8 +99,8 @@ def pots_monthly_total(doc: Document) -> int:
 class LedgerMonth:
     """One calendar month of a ledger, with its totals.
 
-    Imports and corrections are kept apart from `paid_in`/`paid_out`: neither
-    is money that moved that month.
+    Imports, corrections and transfers are kept apart from `paid_in`/`paid_out`:
+    none is money saved or spent that month.
     """
 
     month: date  # the 1st of the month
@@ -95,6 +109,7 @@ class LedgerMonth:
     paid_out: int  # zero or negative
     imported: int
     adjusted: int
+    transferred: int
     closing: int
 
     @property
@@ -121,7 +136,10 @@ def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
                 paid_in=sum(a for a in moved if a > 0),
                 paid_out=sum(a for a in moved if a < 0),
                 imported=sum(e.amount_pence for e in items if e.kind == "opening"),
-                adjusted=sum(e.amount_pence for e in items if e.kind == "adjustment"),
+                adjusted=sum(
+                    e.amount_pence for e in items if e.kind == "adjustment" and not e.transfer_id
+                ),
+                transferred=sum(e.amount_pence for e in items if e.transfer_id),
                 closing=balance,
             )
         )
@@ -161,6 +179,7 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
     names = {p.id: p.name for p in doc.pots}
     moves: list[Movement] = []
     paydays: dict[date, list[PotEntry]] = {}
+    partners = transfer_partners(doc)
 
     for entry in doc.pot_entries:
         if entry.kind == "opening" or not since <= entry.on <= today:
@@ -169,8 +188,14 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
             paydays.setdefault(entry.on, []).append(entry)
             continue
         pot = names.get(entry.pot_id, "Deleted pot")
+        amount = entry.amount_pence
+        if other := partners.get(entry.id):
+            if amount > 0:  # one line per transfer, from the side it left
+                continue
+            pot = f"Transfer \u00b7 {pot} to {names.get(other.pot_id, 'Deleted pot')}"
+            amount = -amount
         label = f"{pot} \u00b7 {entry.note}" if entry.note else pot
-        moves.append(Movement(entry.on, label, entry.amount_pence, f"/pots/{entry.pot_id}"))
+        moves.append(Movement(entry.on, label, amount, f"/pots/{entry.pot_id}"))
 
     for on, entries in paydays.items():
         count = len(entries)

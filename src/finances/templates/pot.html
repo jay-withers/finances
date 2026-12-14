@@ -85,11 +85,46 @@
   <button type="submit">Record</button>
 </form>
 
+{% if destinations %}
+<h2>Transfer</h2>
+{% set form = form_at(request, '/pots/' ~ pot.id ~ '/transfer') %}
+<form method="post" action="/pots/{{ pot.id }}/transfer{{ query }}" class="card">
+  {{ problem(form.error) }}
+  <div class="row">
+    <div class="field">
+      <label for="transfer_amount">Amount to move</label>
+      <input type="number" id="transfer_amount" name="amount" step="0.01" inputmode="decimal"
+             value="{{ form.value('amount') }}" required>
+    </div>
+    <div class="field">
+      <label for="to">To</label>
+      <select id="to" name="to" required>
+        <option value="">Pick a pot</option>
+        {% for other in destinations %}
+          <option value="{{ other.id }}" {{ 'selected' if form.value('to') == other.id }}>{{ other.name or 'Unnamed pot' }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <div class="row">
+    <div class="field">
+      <label for="transfer_on">Date</label>
+      <input type="date" id="transfer_on" name="on" value="{{ form.value('on', today.isoformat()) }}" required>
+    </div>
+    <div class="field">
+      <label for="transfer_note">Note</label>
+      <input type="text" id="transfer_note" name="note" value="{{ form.value('note') }}" placeholder="optional">
+    </div>
+  </div>
+  <button type="submit">Transfer</button>
+</form>
+{% endif %}
+
 <h2>Ledger</h2>
 {# By month, newest open: the totals sit on each month's line, so a year of
    entries reads as twelve lines until one is opened. #}
 {% for m in months %}
-  {{ ledger_month(m, open=(m.month.strftime('%Y-%m') == open_month if open_month else loop.first), pot_id=pot.id, query=query) }}
+  {{ ledger_month(m, open=(m.month.strftime('%Y-%m') == open_month if open_month else loop.first), pot_id=pot.id, query=query, transfers=transfers) }}
 {% else %}
   <p class="muted">Nothing recorded yet.</p>
 {% endfor %}

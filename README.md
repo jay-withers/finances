@@ -12,6 +12,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   what is left: the money switched on less every transfer with an amount.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
+- **Transfers between pots** — move money from one pot to another on the pot's
+  page. Each ledger names the other pot, deleting either side removes both, and
+  it counts as neither spending nor saving.
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a
