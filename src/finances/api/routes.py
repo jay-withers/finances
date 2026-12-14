@@ -954,7 +954,10 @@ def pot_entry(
 def pot_entry_delete(
     request: Request, pot_id: str, entry_id: str, month: str = Form(default="")
 ) -> Any:
+    stored: list[str] = []
+
     def change(doc: Document) -> Document:
+        stored[:] = [p.id for p in doc.pots if p.id == pot_id]
         doc.pot_entries = [e for e in doc.pot_entries if e.id != entry_id]
         # So re-running that payday doesn't remove an entry that's gone.
         for run in doc.payday_runs:
@@ -963,11 +966,16 @@ def pot_entry_delete(
         return doc
 
     _apply(change)
-    # Checked, since it lands in the Location header.
-    reopen = f"?month={month}" if _MONTH.fullmatch(month) else ""
+    if not stored:
+        return _back("/pots")
+    # Rebuilt from stored and parsed values, since it lands in the Location header.
+    reopen = ""
+    if _MONTH.fullmatch(month):
+        year, number = (int(part) for part in month.split("-"))
+        reopen = f"?month={year:04d}-{number:02d}"
     if _from_debt(request):
         reopen += "&from=debt" if reopen else "?from=debt"
-    return _back(f"/pots/{pot_id}{reopen}")
+    return _back(f"/pots/{stored[0]}{reopen}")
 
 
 # --- insights -----------------------------------------------------------------
