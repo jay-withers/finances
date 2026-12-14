@@ -45,7 +45,7 @@
   {{ purpose_field(form.value('purpose', pot.purpose)) }}
   {% if linked_line %}
     <p class="muted">Linked to <a href="/monthly/{{ linked_line.id }}{{ query }}">{{ linked_line.name or 'Unnamed line' }}</a>:
-      its total owed, end date and Paid off tick are used.</p>
+      its total owed (or Left now), end date and Paid off tick are used.</p>
   {% elif is_debt %}
     {{ debt_terms(form, pot) }}
   {% endif %}

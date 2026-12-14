@@ -19,9 +19,12 @@ It exists to make the recurring jobs quicker and harder to forget:
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a
   row. A debt can have a total and an end date, which give what is left and
-  what has been paid (monthly payments) or saved (a debt pot). A debt line
-  can be linked to a debt pot that saves to clear it at the end: the two show
-  as one, and Today warns as the end nears if the pot is short. Tick a debt
+  what has been paid (monthly payments) or saved (a debt pot). On a debt line
+  "Left now" overrides that: it reduces by the monthly amount on each later
+  payment day (the end date's day, else the day it was typed) until emptied. A
+  debt line can be linked to a debt pot that saves to clear it at the end: the two show
+  as one, and Today warns as the end nears if the pot is short; with Left now,
+  the pot's target is what will still be owed on the end date. Tick a debt
   Paid off once it is cleared.
 - **Renewals** — see what is coming up for renewal without opening anything.
   Debts and their end dates are tracked under Debt, not here. A renewal can be

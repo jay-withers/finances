@@ -39,6 +39,24 @@
   {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
   {% if is_debt %}
     {{ debt_terms(form, line) }}
+    <div class="field">
+      <label for="left_now">Left now</label>
+      <input type="number" id="left_now" name="left_now" step="0.01" inputmode="decimal" placeholder="optional"
+             value="{{ form.value('left_now', '' if line.left_pence is none else line.left_pence | pounds) }}">
+    </div>
+    <p class="muted">
+      {% if line.left_pence is none %}
+        Empty, so Debt uses the total and end date{% if automatic_left is not none %}: {{ automatic_left | money }} left.{% else %}, which don't give a figure yet.{% endif %}
+      {% else %}
+        Typed {{ line.left_on.strftime('%-d %b %Y') }}{% if not line.active %}. Debt works nothing out for an inactive line.
+        {% elif line.paid_off %}. Paid off is ticked, so Debt shows nothing left.
+        {% elif debt.left_now is none %}, and in use: Debt shows {{ debt.left | money }} left.
+        {% elif debt.ends_on %}, and in use: {{ debt.left_now | money }} left now, {{ debt.owed | money }} to clear at the end and {{ debt.left | money }} still to find.
+        {% else %}, and in use: {{ debt.left_now | money }} left now. Add an end date for a target to save towards.
+        {% endif %}
+        Empty the box to go back to the total and end date{% if automatic_left is not none %} ({{ automatic_left | money }} left){% endif %}.
+      {% endif %}
+    </p>
     {% if linkable or not_counting %}
       {% set chosen = form.value('pot_id', line.pot_id) %}
       <div class="field">
@@ -53,7 +71,8 @@
           {% endif %}
         </select>
       </div>
-      <p class="muted">With a pot linked, Total owed is the amount due at the end: monthly payments don't reduce it.</p>
+      <p class="muted">With a pot linked, Total owed is the amount due at the end: monthly payments don't reduce it.
+        Left now replaces it: that does reduce monthly, and the pot saves for what will be owed on the end date.</p>
     {% endif %}
     {% if not linkable %}
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the

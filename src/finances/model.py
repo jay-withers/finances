@@ -166,6 +166,9 @@ class Line(BaseModel):
     # The debt pot saving to clear it.
     pot_id: str | None = None
     paid_off: Literal[True] | None = None
+    # What was typed as left to pay, and when, overriding what Debt works out.
+    left_pence: int | None = None
+    left_on: date | None = None
 
     def set_group(self, group: Category | None) -> None:
         """Choose a category, or None to go back to the guess, keeping a

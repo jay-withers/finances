@@ -50,10 +50,13 @@ with its own identity, Key Vault and storage account. Shaped like
   keep their purpose (bills/savings/spends/debt):
   they have no category, and `calc.pot_part` maps them into "where the
   income goes".
-- **A debt's left and paid figures are worked out, never typed.** Monthly
-  payments are assumed made on the end date's day of month. On a line linked
-  to a pot, the total is what the pot must clear at the end, so payments don't
-  reduce it. A link from an inactive or non-debt line, or to a pot that isn't
+- **A debt's left and paid figures are worked out; only "left now" is typed.**
+  Monthly payments are assumed made on the end date's day of month. On a line
+  linked to a pot, the total is what the pot must clear at the end, so payments
+  don't reduce it. A debt line's "left now" (`left_pence` and `left_on`, only
+  what was typed and when) overrides that, and counts down from that date. On a
+  linked line it stops at the end date, and what is owed then is the pot's
+  target. Debt pots have no override: their ledger is the truth. A link from an inactive or non-debt line, or to a pot that isn't
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
   from another. Paying off can't be worked out (a pot spent on the debt looks
   unsaved), so `paid_off` is ticked, stored as None when not.

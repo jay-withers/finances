@@ -33,8 +33,11 @@
     <div class="label">Paid or saved</div><div class="value">{{ money_or_dash(paid_total) }}</div>
   </div>
 </div>
-{% if known < countable %}
-<p class="muted">Left to pay and Paid or saved cover {{ known }} of {{ countable }} debts.
+{% if left_known < countable or paid_known < countable %}
+<p class="muted">
+  {% if left_known == paid_known %}Left to pay and Paid or saved cover {{ left_known }} of {{ countable }} debts.
+  {% else %}Left to pay covers {{ left_known }} of {{ countable }} debts and Paid or saved covers {{ paid_known }}.
+  {% endif %}
   Open a debt to add its total owed and end date.</p>
 {% endif %}
 {% if payday_note %}
@@ -57,9 +60,12 @@
           {% if debt.paid_off and line.active %}
             {{ paid_off(debt) }}
           {% elif pot %}
-            <span>To clear at end {{ money_or_dash(debt.owed) }}</span>
+            {% set typed = debt.left_now is not none %}
+            {% if typed %}<span>Left now {{ debt.left_now | money }}</span>{% endif %}
+            {% if not typed or debt.ends_on %}<span>To clear at end {{ money_or_dash(debt.owed) }}</span>{% endif %}
             <span>Saved {{ [balances[pot.id], 0] | max | money }}</span>
-            <span>Left {{ money_or_dash(debt.left) }}</span>
+            {% if not typed %}<span>Left {{ money_or_dash(debt.left) }}</span>
+            {% elif debt.ends_on %}<span>Still to find {{ money_or_dash(debt.left) }}</span>{% endif %}
             {{ ends(debt.ends_on) }}
           {% elif line.active %}
             <span>Left {{ money_or_dash(debt.left) }}</span>

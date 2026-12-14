@@ -1156,18 +1156,22 @@ def line_page(request: Request, line_id: str) -> Any:
     taken = {x.pot_id for x in doc.outgoings if x.id != line.id and calc.holds_pot(x)}
     pots = calc.debt_pots(doc)
     linked = doc.pot(line.pot_id) if line.pot_id else None
+    today = _today()
+    automatic = line.model_copy(update={"left_pence": None, "left_on": None})
     return templates.TemplateResponse(
         request,
         "line.html",
         {
             "doc": doc,
-            "today": _today(),
+            "today": today,
             "line": line,
+            "debt": calc.line_debt(doc, line, today),
+            "automatic_left": calc.line_debt(doc, automatic, today).left,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
             "renewals": [
                 r
-                for r in calc.renewals_by_date(doc, _today())
+                for r in calc.renewals_by_date(doc, today)
                 if side == "outgoing" and r.line_id == line.id
             ],
             "linkable": [p for p in pots if p.id not in taken],
@@ -1217,6 +1221,8 @@ def line_edit(
     title = forms.name(name, "A line")
     pence = forms.amount(amount)
     terms = _debt_terms(posted)
+    typed = posted.get("left_now", "").strip()
+    left_now = forms.amount_out(typed, "What's left") if typed else None
     became_debt = False
 
     def change(doc: Document) -> Document:
@@ -1235,6 +1241,7 @@ def line_edit(
         if target == "income":
             line.category, line.debt, line.group = None, False, None
             line.owed_pence = line.ends_on = line.pot_id = line.paid_off = None
+            line.left_pence = line.left_on = None
         else:
             forms.amount_out(amount, "Money out")
             # Money in only: on money out nothing shows or clears it.
@@ -1243,6 +1250,10 @@ def line_edit(
                 line.set_group(group)
             for field, value in terms.items():
                 setattr(line, field, value)
+            # Unchanged keeps its date, or every save would restart the countdown.
+            if "left_now" in posted and left_now != line.left_pence:
+                line.left_pence = left_now
+                line.left_on = None if left_now is None else _today()
             if "pot_id" in posted and line.spent_on == "debt":
                 _link_pot(doc, line, posted["pot_id"] or None)
         if target != current:
@@ -1469,7 +1480,8 @@ def debt_page(request: Request) -> Any:
     countable = [
         d for d in debts if (not d.line or d.line.active) and not (d.paid_off and d.owed is None)
     ]
-    known = [(d.left, d.paid) for d in countable if d.left is not None and d.paid is not None]
+    lefts = [d.left for d in countable if d.left is not None]
+    paids = [d.paid for d in countable if d.paid is not None]
     return templates.TemplateResponse(
         request,
         "debt.html",
@@ -1489,9 +1501,10 @@ def debt_page(request: Request) -> Any:
             "pots_monthly_total": sum(pot_monthly.get(d.pot.id, 0) for d in pot_debts if d.pot),
             "listed_balance": sum(balances[d.pot.id] for d in pot_debts if d.pot),
             "pot_balance": sum(balances[p.id] for p in pots),
-            "left_total": sum(left for left, _ in known) if known else None,
-            "paid_total": sum(paid for _, paid in known) if known else None,
-            "known": len(known),
+            "left_total": sum(lefts) if lefts else None,
+            "paid_total": sum(paids) if paids else None,
+            "left_known": len(lefts),
+            "paid_known": len(paids),
             "countable": len(countable),
             "payday_note": any(
                 not tracking or p.archived or not p.counts_toward_payday for p in pots
