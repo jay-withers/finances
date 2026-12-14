@@ -345,10 +345,10 @@ def _saving(ends_on: date | None, saved: int = 30_000, owed: int | None = 90_000
 @pytest.mark.parametrize(
     ("days", "detail", "urgent"),
     [
-        (60, "£600 still to find — due in 60 days", False),
-        (14, "£600 still to find — due in 14 days", True),
-        (0, "£600 still to find — due today", True),
-        (-3, "£600 still to find — was due 3 days ago", True),
+        (60, "£600 left to pay — due in 60 days", False),
+        (14, "£600 left to pay — due in 14 days", True),
+        (0, "£600 left to pay — due today", True),
+        (-3, "£600 left to pay — was due 3 days ago", True),
     ],
 )
 def test_a_debt_pot_short_of_its_total_near_the_end_date_warns(days, detail, urgent):
@@ -374,7 +374,7 @@ def test_no_debt_warning_without_a_shortfall_that_is_due(document):
 def test_today_and_the_home_tile_show_the_debt_warning(client):
     _save(_saving(TODAY + timedelta(days=5)))
     today = client.get("/today").text
-    assert 'href="/debt"' in today and "£600 still to find" in today
+    assert 'href="/debt"' in today and "£600 left to pay" in today
     home = client.get("/").text
     start = home.index('href="/debt"')
     tile = home[home.rindex("<a ", 0, start) : home.index("</a>", start)]
@@ -451,12 +451,12 @@ def test_a_linked_line_and_pot_are_shown_once_as_one_debt(client):
     _save(document)
     page = client.get("/debt").text
     row = _row(page, "Sofa loan")
-    for words in ("To clear at end £900", "Saved £300", "Still to find £600", "Ends 5 Mar 27"):
+    for words in ("To clear at end £900", "Saved £300", "Left £600", "Ends 5 Mar 27"):
         assert words in row
-    assert "Left" not in row and "Paid" not in row
+    assert "Paid" not in row and "Still to find" not in row
     assert page.count("Clearing pot") == 1
-    assert f'href="/pots/{document.pots[0].id}"' in page
-    assert f'href="/monthly/{document.outgoings[0].id}"' in page
+    assert f'href="/pots/{document.pots[0].id}?from=debt"' in page
+    assert f'href="/monthly/{document.outgoings[0].id}?from=debt"' in page
 
 
 def test_a_linked_debt_counts_once_and_the_monthly_sums_are_unchanged(client):
@@ -483,7 +483,7 @@ def test_a_link_to_a_pot_that_no_longer_counts_is_ignored(client, broken):
         pot.set_purpose("savings")
     _save(document)
     row = _row(client.get("/debt").text, "Sofa loan")
-    assert "Left £600" in row and "Still to find" not in row
+    assert "Left £600" in row and "To clear at end" not in row
     assert client.get(f"/monthly/{document.outgoings[0].id}").status_code == 200
     assert _debt_warnings(store.load()[0]) == []
 
@@ -493,7 +493,7 @@ def test_an_inactive_lines_link_is_ignored(client):
     document.outgoings[0].active = False
     _save(document)
     page = client.get("/debt").text
-    assert "Still to find" not in page
+    assert "To clear at end" not in page
     assert "Left £0" not in _row(page, "Sofa loan")
     assert "Clearing pot" in _row(page, "Clearing pot")
 
@@ -503,7 +503,7 @@ def test_an_inactive_lines_link_is_ignored(client):
 
 def test_a_linked_debt_warns_on_the_lines_total_and_end_date():
     [item] = _debt_warnings(_linked(ends_on=TODAY + timedelta(days=5)))
-    assert (item.title, item.detail) == ("Sofa loan", "£600 still to find — due in 5 days")
+    assert (item.title, item.detail) == ("Sofa loan", "£600 left to pay — due in 5 days")
 
 
 def test_a_linked_pots_own_total_and_date_are_not_used():
@@ -521,3 +521,174 @@ def test_the_pot_page_says_it_is_linked(client):
     assert 'name="owed"' not in page and 'name="ends_on"' not in page
     _post_pot(client, pot)
     assert _stored_pot(pot.id).owed_pence == 11_100
+
+
+# --- paid off -------------------------------------------------------------------
+
+
+def _tick(**extra: str) -> dict[str, str]:
+    return {"has_paid_off": "1", **extra}
+
+
+def test_a_debt_pot_ticked_paid_off_has_nothing_left_and_stops_warning(client):
+    pot = _pot(owed_pence=90_000, ends_on=TODAY)
+    _save(Document(pots=[pot]))
+    assert 'name="paid_off"' in client.get(f"/pots/{pot.id}").text
+    _post_pot(client, pot, owed="900", ends_on=TODAY.isoformat(), **_tick(paid_off="1"))
+    assert _stored_pot(pot.id).paid_off is True
+    page = client.get("/debt").text
+    row = _row(page, "Clearing pot")
+    assert "Paid off" in row and "Left £0" in row
+    assert _figure(page, "Left to pay") == "£0" and _figure(page, "Paid or saved") == "£900"
+    assert _debt_warnings(store.load()[0]) == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_debt_line_ticked_paid_off_has_nothing_left(client, linked):
+    document = _linked(ends_on=TODAY + timedelta(days=400))
+    if not linked:
+        document.outgoings[0].pot_id = None
+    _save(document)
+    line = document.outgoings[0]
+    assert 'name="paid_off"' in client.get(f"/monthly/{line.id}").text
+    _post_line(client, line, **_tick(paid_off="1"))
+    row = _row(client.get("/debt").text, "Sofa loan")
+    assert "Paid off" in row and "Left £0" in row and "Paid £900" in row
+    assert _debt_warnings(store.load()[0]) == []
+
+
+def test_paid_off_is_kept_by_an_old_page_and_unticked_is_stored_as_nothing(client):
+    line, pot = _line(paid_off=True), _pot(paid_off=True)
+    _save(Document(outgoings=[line], pots=[pot]))
+    _post_line(client, line)
+    _post_pot(client, pot)
+    assert _outgoing(line.id).paid_off and _stored_pot(pot.id).paid_off
+    _post_line(client, line, **_tick())
+    _post_pot(client, pot, **_tick())
+    assert _outgoing(line.id).paid_off is None and _stored_pot(pot.id).paid_off is None
+    assert Line.model_validate({"name": "x", "paid_off": False}).paid_off is None
+
+
+def test_a_paid_off_debt_with_no_total_needs_none(client):
+    _save(Document(outgoings=[_line(paid_off=True)]))
+    page = client.get("/debt").text
+    assert "Paid or saved cover" not in page
+
+
+# --- links that outlive the pot or line ----------------------------------------
+
+
+@pytest.mark.parametrize("change", ["not debt", "archived"])
+def test_saving_a_line_keeps_a_link_to_a_pot_that_stopped_counting(client, change):
+    document = _linked(saved=0)
+    pot, line = document.pots[0], document.outgoings[0]
+    if change == "not debt":
+        pot.set_purpose("savings")
+    else:
+        pot.archived, document.pot_entries = True, []
+    _save(document)
+    page = client.get(f"/monthly/{line.id}").text
+    assert re.search(rf'<option value="{pot.id}" selected>[^<]*not counting', page)
+    _post_line(client, line, pot_id=pot.id)
+    assert _outgoing(line.id).pot_id == pot.id
+    _post_line(client, line, pot_id="")
+    assert _outgoing(line.id).pot_id is None
+
+
+def test_an_inactive_line_does_not_reserve_its_pot(client):
+    pot = _pot()
+    old, new = _line("Old", active=False, pot_id=pot.id), _line("New")
+    _save(Document(outgoings=[old, new], pots=[pot]))
+    assert f'value="{pot.id}"' in client.get(f"/monthly/{new.id}").text
+    assert _post_line(client, new, pot_id=pot.id).status_code == 200
+    assert (_outgoing(new.id).pot_id, _outgoing(old.id).pot_id) == (pot.id, None)
+
+
+def test_an_overdrawn_pot_counts_as_nothing_saved(client):
+    _save(_linked(saved=-5_000))
+    page = client.get("/debt").text
+    row = _row(page, "Sofa loan")
+    assert "Saved £0" in row and "Left £900" in row
+    assert _figure(page, "Paid or saved") == "£0"
+
+
+# --- the form and the way around ------------------------------------------------
+
+
+def test_the_form_says_a_linked_total_is_due_at_the_end(client):
+    line = _line()
+    _save(Document(outgoings=[line], pots=[_pot()]))
+    assert "due at the end" in _text(client.get(f"/monthly/{line.id}").text)
+
+
+def test_with_no_free_pot_the_form_says_how_to_get_one(client):
+    line = _line()
+    _save(Document(outgoings=[line]))
+    page = client.get(f"/monthly/{line.id}").text
+    assert "No free debt pot" in page and 'href="/pots"' in page
+
+
+@pytest.mark.parametrize("category", ["debt", "guess"])
+def test_a_line_that_becomes_debt_stays_on_its_page(client, category):
+    line = Line(name="Sofa loan", amount_pence=100)
+    line.set_group("other")
+    _save(Document(outgoings=[line]))
+    response = _post_line(client, line, category=category)
+    assert response.url.path == f"/monthly/{line.id}"
+    assert 'name="owed"' in response.text
+    assert _post_line(client, line).url.path == "/monthly"
+
+
+def test_adding_a_debt_line_opens_it(client):
+    data = {"kind": "outgoing", "name": "Sofa", "amount": "1", "category": "debt"}
+    response = client.post("/monthly/add", data=data)
+    assert re.fullmatch(r"/monthly/[0-9a-f]{8}", response.url.path)
+    data["category"] = "housing"
+    assert client.post("/monthly/add", data=data).url.path == "/monthly"
+
+
+def test_the_debt_page_says_how_to_add_one_even_with_debts(client):
+    _save(Document(outgoings=[_line()], pots=[_pot()]))
+    page = client.get("/debt").text
+    assert "Add a debt" in page and 'href="/monthly"' in page and 'href="/pots"' in page
+
+
+def test_a_line_opened_from_debt_goes_back_there(client):
+    client.headers["accept"] = "text/html"
+    line = _line()
+    _save(Document(outgoings=[line]))
+    assert f'href="/monthly/{line.id}?from=debt"' in client.get("/debt").text
+    page = client.get(f"/monthly/{line.id}?from=debt").text
+    assert 'class="back" href="/debt"' in page
+    assert f'action="/monthly/{line.id}/edit?from=debt"' in page
+    data = {"name": "Sofa", "amount": "1", "side": "outgoing", "active": "1", "category": "debt"}
+    assert client.post(f"/monthly/{line.id}/edit?from=debt", data=data).url.path == "/debt"
+    data["amount"] = "-1"
+    refused = client.post(f"/monthly/{line.id}/edit?from=debt", data=data)
+    assert refused.status_code == 422 and 'class="back" href="/debt"' in refused.text
+    assert client.post(f"/monthly/{line.id}/delete?from=debt").url.path == "/debt"
+
+
+def test_a_pot_opened_from_debt_goes_back_there(client):
+    pot = _pot()
+    _save(Document(pots=[pot], pot_entries=[_holding(pot, 100)]))
+    assert f'href="/pots/{pot.id}?from=debt"' in client.get("/debt").text
+    page = client.get(f"/pots/{pot.id}?from=debt").text
+    assert 'class="back" href="/debt"' in page
+    assert f'action="/pots/{pot.id}/edit?from=debt"' in page
+    entry = client.post(f"/pots/{pot.id}/entry?from=debt", data={"amount": "1", "on": "2026-09-20"})
+    assert str(entry.url).endswith(f"/pots/{pot.id}?from=debt")
+    gone = store.load()[0].pot_entries[0].id
+    assert f'action="/pots/{pot.id}/entry/{gone}/delete?from=debt"' in entry.text
+    deleted = client.post(
+        f"/pots/{pot.id}/entry/{gone}/delete?from=debt", data={"month": "2026-09"}
+    )
+    assert str(deleted.url).endswith(f"/pots/{pot.id}?month=2026-09&from=debt")
+    data = {"name": "Pot", "monthly": "0", "purpose": "debt"}
+    assert client.post(f"/pots/{pot.id}/edit?from=debt", data=data).url.path == "/debt"
+
+
+def test_a_pot_opened_from_savings_still_goes_back_there(client):
+    pot = _pot()
+    _save(Document(pots=[pot]))
+    assert 'class="back" href="/pots"' in client.get(f"/pots/{pot.id}").text

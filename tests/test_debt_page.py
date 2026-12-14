@@ -125,10 +125,10 @@ def test_the_debt_page_links_every_debt_item_to_its_edit_page(client, debts):
     html = client.get("/debt").text
     for key in ("card", "guessed", "gone"):
         line = debts[key]
-        assert f'href="/monthly/{line.id}"' in html, key
+        assert f'href="/monthly/{line.id}?from=debt"' in html, key
     for key in ("live", "off_payday", "archived_held", "overdrawn"):
         pot = debts[key]
-        assert f'href="/pots/{pot.id}"' in html, key
+        assert f'href="/pots/{pot.id}?from=debt"' in html, key
 
 
 def test_the_debt_page_leaves_out_what_is_not_debt(client, debts):
@@ -301,7 +301,7 @@ def test_a_bills_pot_named_like_a_loan_is_listed_with_its_monthly(client):
         )
     )
     html = client.get("/debt").text
-    assert f'href="/pots/{pot.id}"' in html
+    assert f'href="/pots/{pot.id}?from=debt"' in html
     assert _figure(html, "Monthly") == "£100"
     assert _figure(html, "Monthly") == format_money(_listed_monthly(html))
 

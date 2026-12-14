@@ -156,7 +156,7 @@ def test_a_full_debt_page_fits_a_phone(page: Page, doc: Document, client: TestCl
     store.save(doc, store.load()[1])
     page.set_viewport_size({"width": NARROW, "height": 800})
     html = client.get("/debt").text
-    assert "Still to find" in html
+    assert "To clear at end" in html
     page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
     assert page.evaluate(WIDTH) <= NARROW
 
@@ -176,6 +176,23 @@ def test_every_choice_in_a_select_fits_its_box(signed_in: Page) -> None:
         }"""
     )
     assert cut == []
+
+
+def test_the_guessed_category_fits_its_box(page: Page, doc: Document, client: TestClient) -> None:
+    line = doc.outgoings[0]
+    line.name = "ISA savings"  # the longest category label
+    store.save(doc, store.load()[1])
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    html = client.get(f"/monthly/{line.id}").text
+    page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
+    over = page.locator("select#category").evaluate(
+        """(box) => {
+          const pen = document.createElement("canvas").getContext("2d");
+          pen.font = getComputedStyle(box).font;
+          return pen.measureText(box.selectedOptions[0].text).width - (box.clientWidth - 45);
+        }"""
+    )
+    assert over <= 0
 
 
 @pytest.fixture(params=[True, False], ids=["javascript", "no javascript"])

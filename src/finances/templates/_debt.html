@@ -12,4 +12,9 @@
              value="{{ form.value('ends_on', item.ends_on.isoformat() if item.ends_on else '') }}">
     </div>
   </div>
+  <input type="hidden" name="has_paid_off" value="1">
+  <div class="field">
+    <label class="tick"><input type="checkbox" name="paid_off" value="1"
+           {{ 'checked' if form.ticked('paid_off', item.paid_off) }}> Paid off</label>
+  </div>
 {% endmacro %}

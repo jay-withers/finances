@@ -6,7 +6,7 @@
    labelled with, and links to, its pot, and there is no delete button (that
    lives on the pot's own page, beside the entry it removes). #}
 {% from "_form.html" import delete_step %}
-{% macro ledger_month(m, open=false, pot_id=none, pot_names=none) %}
+{% macro ledger_month(m, open=false, pot_id=none, pot_names=none, query='') %}
 {% set key = m.month.strftime('%Y-%m') %}
 <details class="month" id="month-{{ key }}" {{ 'open' if open }}>
   <summary>
@@ -45,7 +45,7 @@
         <td class="shrink">
           {# The month, so the page comes back with it still open. The word joiner
              keeps a minus with its amount when the button wraps. #}
-          {{ delete_step(entry.amount_pence | money | replace('-', '-\u2060'), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete', hidden={'month': key}) }}
+          {{ delete_step(entry.amount_pence | money | replace('-', '-\u2060'), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete' ~ query, hidden={'month': key}) }}
         </td>
         {% endif %}
       </tr>

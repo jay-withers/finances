@@ -15,6 +15,11 @@
 {% macro ends(on) -%}
   <span>{% if on %}{{ 'Ended' if on < today else 'Ends' }} {{ on.strftime('%-d %b %y') }}{% else %}Ends &mdash;{% endif %}</span>
 {%- endmacro %}
+{% macro paid_off(debt) %}
+  <span>Paid off</span>
+  <span>Left &pound;0</span>
+  {% if debt.paid is not none %}<span>Paid {{ debt.paid | money }}</span>{% endif %}
+{% endmacro %}
 
 <div class="figures">
   <div class="figure">
@@ -48,31 +53,33 @@
     {% set line, pot = debt.line, debt.pot %}
     <tr{% if not line.active %} class="dim"{% endif %}>
       <td class="{{ 'name' if pot else 'tap' }}">
-        <a href="/monthly/{{ line.id }}"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
+        <a href="/monthly/{{ line.id }}?from=debt"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}
         <div class="terms">
-          {% if pot %}
+          {% if debt.paid_off and line.active %}
+            {{ paid_off(debt) }}
+          {% elif pot %}
             <span>To clear at end {{ money_or_dash(debt.owed) }}</span>
-            <span>Saved {{ balances[pot.id] | money }}</span>
-            <span>Still to find {{ money_or_dash(debt.left) }}</span>
+            <span>Saved {{ [balances[pot.id], 0] | max | money }}</span>
+            <span>Left {{ money_or_dash(debt.left) }}</span>
             {{ ends(debt.ends_on) }}
           {% elif line.active %}
             <span>Left {{ money_or_dash(debt.left) }}</span>
             <span>Paid {{ money_or_dash(debt.paid) }}</span>
             {{ ends(debt.ends_on) }}
-          {% elif debt.ends_on %}
-            {{ ends(debt.ends_on) }}
+          {% else %}
+            {% if debt.paid_off %}<span>Paid off</span>{% endif %}
+            {% if debt.ends_on %}{{ ends(debt.ends_on) }}{% endif %}
           {% endif %}
         </div>
-        {% if pot %}<a class="own-link" href="/pots/{{ pot.id }}">Pot: {{ pot.name or 'Unnamed pot' }}</a>{% endif %}
+        {% if pot %}<a class="own-link" href="/pots/{{ pot.id }}?from=debt">Pot: {{ pot.name or 'Unnamed pot' }}</a>{% endif %}
       </td>
       <td class="num">{{ line.amount_pence | money }}
         {% if pot and pot.id in pot_monthly and pot_monthly[pot.id] %}<br><span class="muted top-up">+{{ pot_monthly[pot.id] | money }} pot</span>{% endif %}
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="2" class="muted">No debt payments yet. Add a money-out line with the
-      &ldquo;Debt &amp; credit&rdquo; category from <a href="/monthly">In / Out</a>.</td></tr>
+    <tr><td colspan="2" class="muted">No debt payments yet.</td></tr>
   {% endfor %}
   </tbody>
   {% if line_debts %}
@@ -91,11 +98,15 @@
   {% for debt in pot_debts %}
     {% set pot = debt.pot %}
     <tr>
-      <td class="tap"><a href="/pots/{{ pot.id }}">{{ pot.name or 'Unnamed pot' }}</a>
+      <td class="tap"><a href="/pots/{{ pot.id }}?from=debt">{{ pot.name or 'Unnamed pot' }}</a>
         {% if pot.archived %}<span class="muted">&middot; archived</span>{% endif %}
         <div class="terms">
-          <span>Left {{ money_or_dash(debt.left) }}</span>
-          {{ ends(debt.ends_on) }}
+          {% if debt.paid_off %}
+            {{ paid_off(debt) }}
+          {% else %}
+            <span>Left {{ money_or_dash(debt.left) }}</span>
+            {{ ends(debt.ends_on) }}
+          {% endif %}
         </div>
       </td>
       <td class="num muted">
@@ -106,7 +117,7 @@
   {% else %}
     <tr><td colspan="3" class="muted">
     {% if has_pots %}Every debt pot is linked to a payment above.
-    {% else %}No debt pots yet. Add a pot with the Debt purpose from <a href="/pots">Savings</a>.{% endif %}
+    {% else %}No debt pots yet.{% endif %}
     </td></tr>
   {% endfor %}
   </tbody>
@@ -116,5 +127,8 @@
   </tfoot>
   {% endif %}
 </table>
+
+<p class="muted">Add a debt as a money-out line in the &ldquo;Debt &amp; credit&rdquo; category on
+  <a href="/monthly">In / Out</a>, or a pot with the Debt purpose on <a href="/pots">Savings</a>.</p>
 
 {% endblock %}

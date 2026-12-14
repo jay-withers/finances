@@ -123,6 +123,11 @@ _ID = re.compile(r"[0-9a-f]{8}")
 _MONTH = re.compile(r"\d{4}-\d{2}")
 
 
+def _from_debt(request: Request) -> str:
+    """The query that keeps a page's way back pointing at Debt."""
+    return "?from=debt" if request.query_params.get("from") == "debt" else ""
+
+
 def _back(path: str) -> RedirectResponse:
     return RedirectResponse(path, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -825,6 +830,7 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
             "months": months,
             "open_month": month if month in keys else "",
             "is_debt": calc.pot_part(pot) == "debt",
+            "query": _from_debt(request),
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
         },
     )
@@ -851,8 +857,11 @@ def pot_add(
 
 
 def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
-    """The total and end date posted; one absent from the page keeps what is stored."""
+    """The debt fields posted; one absent from the page keeps what is stored."""
     terms: dict[str, int | date | None] = {}
+    # An unticked box posts nothing, so the page says it had one.
+    if "has_paid_off" in posted:
+        terms["paid_off"] = True if "paid_off" in posted else None
     if "owed" in posted:
         terms["owed_pence"] = forms.owed(posted["owed"])
     if "ends_on" in posted:
@@ -866,6 +875,7 @@ Posted = Annotated[dict[str, str], Depends(forms.posted)]
 
 @router.post("/pots/{pot_id}/edit", include_in_schema=False)
 def pot_edit(
+    request: Request,
     pot_id: str,
     posted: Posted,
     name: str = Form(default=""),
@@ -903,11 +913,12 @@ def pot_edit(
         return doc
 
     _apply(change)
-    return _back(f"/pots/{pot_id}")
+    return _back("/debt" if _from_debt(request) else f"/pots/{pot_id}")
 
 
 @router.post("/pots/{pot_id}/entry", include_in_schema=False)
 def pot_entry(
+    request: Request,
     pot_id: str,
     amount: str = Form(default=""),
     kind: str = Form(default="deposit"),
@@ -936,11 +947,13 @@ def pot_entry(
         return doc
 
     _apply(change)
-    return _back(f"/pots/{pot_id}")
+    return _back(f"/pots/{pot_id}{_from_debt(request)}")
 
 
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
-def pot_entry_delete(pot_id: str, entry_id: str, month: str = Form(default="")) -> Any:
+def pot_entry_delete(
+    request: Request, pot_id: str, entry_id: str, month: str = Form(default="")
+) -> Any:
     def change(doc: Document) -> Document:
         doc.pot_entries = [e for e in doc.pot_entries if e.id != entry_id]
         # So re-running that payday doesn't remove an entry that's gone.
@@ -951,8 +964,10 @@ def pot_entry_delete(pot_id: str, entry_id: str, month: str = Form(default="")) 
 
     _apply(change)
     # Checked, since it lands in the Location header.
-    reopen = f"?month={month}" if _MONTH.fullmatch(month) else ""
-    return _back(f"/pots/{pot_id}{reopen}")
+    query = f"?month={month}" if _MONTH.fullmatch(month) else ""
+    if _from_debt(request):
+        query = f"{query}&from=debt" if query else "?from=debt"
+    return _back(f"/pots/{pot_id}{query}")
 
 
 # --- insights -----------------------------------------------------------------
@@ -1064,9 +1079,9 @@ def line_page(request: Request, line_id: str) -> Any:
     if found is None:
         return _back("/monthly")
     line, side = found
-    taken = {
-        x.pot_id for x in doc.outgoings if x.id != line.id and x.spent_on == "debt" and x.pot_id
-    }
+    taken = {x.pot_id for x in doc.outgoings if x.id != line.id and calc.holds_pot(x)}
+    pots = calc.debt_pots(doc)
+    linked = doc.pot(line.pot_id) if line.pot_id else None
     return templates.TemplateResponse(
         request,
         "line.html",
@@ -1076,7 +1091,10 @@ def line_page(request: Request, line_id: str) -> Any:
             "line": line,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
-            "linkable": [p for p in calc.debt_pots(doc) if p.id not in taken],
+            "linkable": [p for p in pots if p.id not in taken],
+            # Still offered, or saving the page would drop the link.
+            "not_counting": linked if linked not in pots else None,
+            "query": _from_debt(request),
         },
     )
 
@@ -1089,7 +1107,7 @@ def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
         for other in doc.outgoings:
             if other.id == line.id or other.pot_id != pot_id:
                 continue
-            if other.spent_on == "debt":
+            if calc.holds_pot(other):
                 raise InvalidInput(
                     f"That pot is already linked to {other.name}. Unlink it there first."
                 )
@@ -1099,6 +1117,7 @@ def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
 
 @router.post("/monthly/{line_id}/edit", include_in_schema=False)
 def line_edit(
+    request: Request,
     line_id: str,
     posted: Posted,
     name: str = Form(default=""),
@@ -1119,12 +1138,15 @@ def line_edit(
     title = forms.name(name, "A line")
     pence = forms.amount(amount)
     terms = _debt_terms(posted)
+    became_debt = False
 
     def change(doc: Document) -> Document:
+        nonlocal became_debt
         found = _find_line(doc, line_id)
         if found is None:
             raise InvalidInput("That line no longer exists.", status.HTTP_404_NOT_FOUND)
         line, current = found
+        was_debt = current == "outgoing" and line.spent_on == "debt"
         line.name = title
         line.amount_pence = pence
         line.active = bool(active)
@@ -1133,7 +1155,7 @@ def line_edit(
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
-            line.owed_pence = line.ends_on = line.pot_id = None
+            line.owed_pence = line.ends_on = line.pot_id = line.paid_off = None
         else:
             forms.amount_out(amount, "Money out")
             # Money in only: on money out nothing shows or clears it.
@@ -1151,10 +1173,14 @@ def line_edit(
             else:
                 doc.outgoings = [x for x in doc.outgoings if x.id != line_id]
                 doc.income.append(line)
+        became_debt = target == "outgoing" and line.spent_on == "debt" and not was_debt
         return doc
 
     _apply(change)
-    return _back("/monthly")
+    if became_debt:
+        # Its debt fields are only on the page it now has.
+        return _back(f"/monthly/{line_id}")
+    return _back("/debt" if _from_debt(request) else "/monthly")
 
 
 @router.post("/monthly/add", include_in_schema=False)
@@ -1176,28 +1202,32 @@ def monthly_add(
     # Money in may be negative (a deduction); money out may not.
     pence = forms.amount(amount) if kind == "income" else forms.amount_out(amount, "Money out")
 
+    opens = ""
+
     def change(doc: Document) -> Document:
+        nonlocal opens
         line = Line(name=title, amount_pence=pence)
         if kind == "income":
             doc.income.append(line)
         else:
             line.set_group(group)
             doc.outgoings.append(line)
+            opens = f"/{line.id}" if line.spent_on == "debt" else ""
         return doc
 
     _apply(change)
-    return _back("/monthly")
+    return _back(f"/monthly{opens}")
 
 
 @router.post("/monthly/{line_id}/delete", include_in_schema=False)
-def monthly_delete(line_id: str) -> Any:
+def monthly_delete(request: Request, line_id: str) -> Any:
     def change(doc: Document) -> Document:
         doc.income = [line for line in doc.income if line.id != line_id]
         doc.outgoings = [line for line in doc.outgoings if line.id != line_id]
         return doc
 
     _apply(change)
-    return _back("/monthly")
+    return _back("/debt" if _from_debt(request) else "/monthly")
 
 
 # --- renewals -----------------------------------------------------------------
@@ -1334,7 +1364,10 @@ def debt_page(request: Request) -> Any:
     line_debts = [d for d in debts if d.line]
     pot_debts = [d for d in debts if not d.line]
     tracking = any(t.tracks_pots for t in doc.transfers)
-    countable = [d for d in debts if not d.line or d.line.active]
+    # A paid off debt needs no total to have nothing left.
+    countable = [
+        d for d in debts if (not d.line or d.line.active) and not (d.paid_off and d.owed is None)
+    ]
     known = [(d.left, d.paid) for d in countable if d.left is not None and d.paid is not None]
     return templates.TemplateResponse(
         request,

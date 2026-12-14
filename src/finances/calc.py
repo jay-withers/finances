@@ -436,6 +436,11 @@ def debt_pots(doc: Document) -> list[Pot]:
     return [p for p in held_pots(doc) if pot_part(p) == "debt"]
 
 
+def holds_pot(line: Line) -> bool:
+    """Whether a line's pot link counts, and so keeps the pot from other lines."""
+    return line.active and line.spent_on == "debt"
+
+
 def linked_pots(doc: Document) -> dict[str, Pot]:
     """The pot saving to clear each linked debt line, by line id.
 
@@ -445,7 +450,7 @@ def linked_pots(doc: Document) -> dict[str, Pot]:
     free = {p.id: p for p in debt_pots(doc)}
     links = {}
     for line in doc.outgoings:
-        if line.active and line.spent_on == "debt" and line.pot_id in free:
+        if holds_pot(line) and line.pot_id in free:
             links[line.id] = free.pop(line.pot_id)
     return links
 
@@ -470,19 +475,29 @@ class Debt:
     left: int | None = None
     paid: int | None = None
 
+    @property
+    def paid_off(self) -> bool:
+        terms = self.line or self.pot
+        return terms is not None and bool(terms.paid_off)
+
 
 def _saved_for(line: Line | None, pot: Pot, saved: int) -> Debt:
     """A debt cleared from a pot: the line's total and end date when linked, else the pot's."""
     terms = line or pot
     owed, ends_on = terms.owed_pence, terms.ends_on
+    if terms.paid_off:
+        return Debt(line, pot, owed, ends_on, left=0, paid=owed)
     if owed is None:
         return Debt(line, pot, owed, ends_on)
+    saved = max(0, saved)
     return Debt(line, pot, owed, ends_on, left=max(0, owed - saved), paid=saved)
 
 
 def _paid_monthly(line: Line, today: date) -> Debt:
     owed, ends_on = line.owed_pence, line.ends_on
     unknown = Debt(line, None, owed, ends_on)
+    if line.active and line.paid_off:
+        return Debt(line, None, owed, ends_on, left=0, paid=owed)
     if not line.active or owed is None or ends_on is None:
         return unknown
     payments = payments_after(ends_on, today)
@@ -751,7 +766,7 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
         items.append(
             Item(
                 title=name,
-                detail=f"{format_money(left)} still to find — {when}",
+                detail=f"{format_money(left)} left to pay — {when}",
                 href="/debt",
                 urgent=days <= 14,
             )
