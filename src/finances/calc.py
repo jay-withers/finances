@@ -51,6 +51,20 @@ def pot_balances(doc: Document) -> dict[str, int]:
     return balances
 
 
+def transfer_partners(doc: Document) -> dict[str, PotEntry]:
+    """The other side of each transfer's two entries, by entry id."""
+    sides: dict[str, list[PotEntry]] = {}
+    for entry in doc.pot_entries:
+        if entry.transfer_id:
+            sides.setdefault(entry.transfer_id, []).append(entry)
+    partners: dict[str, PotEntry] = {}
+    for pair in sides.values():
+        if len(pair) == 2:
+            first, second = pair
+            partners[first.id], partners[second.id] = second, first
+    return partners
+
+
 def held_pots(doc: Document) -> list[Pot]:
     """The pots that hold the savings: every live one, and any archived with money in it."""
     balances = pot_balances(doc)
@@ -85,8 +99,8 @@ def pots_monthly_total(doc: Document) -> int:
 class LedgerMonth:
     """One calendar month of a ledger, with its totals.
 
-    Imports and corrections are kept apart from `paid_in`/`paid_out`: neither
-    is money that moved that month.
+    Imports, corrections and transfers are kept apart from `paid_in`/`paid_out`:
+    none is money saved or spent that month.
     """
 
     month: date  # the 1st of the month
@@ -95,6 +109,7 @@ class LedgerMonth:
     paid_out: int  # zero or negative
     imported: int
     adjusted: int
+    transferred: int
     closing: int
 
     @property
@@ -121,7 +136,10 @@ def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
                 paid_in=sum(a for a in moved if a > 0),
                 paid_out=sum(a for a in moved if a < 0),
                 imported=sum(e.amount_pence for e in items if e.kind == "opening"),
-                adjusted=sum(e.amount_pence for e in items if e.kind == "adjustment"),
+                adjusted=sum(
+                    e.amount_pence for e in items if e.kind == "adjustment" and not e.transfer_id
+                ),
+                transferred=sum(e.amount_pence for e in items if e.transfer_id),
                 closing=balance,
             )
         )
@@ -161,6 +179,7 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
     names = {p.id: p.name for p in doc.pots}
     moves: list[Movement] = []
     paydays: dict[date, list[PotEntry]] = {}
+    partners = transfer_partners(doc)
 
     for entry in doc.pot_entries:
         if entry.kind == "opening" or not since <= entry.on <= today:
@@ -169,8 +188,14 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
             paydays.setdefault(entry.on, []).append(entry)
             continue
         pot = names.get(entry.pot_id, "Deleted pot")
+        amount = entry.amount_pence
+        if other := partners.get(entry.id):
+            if amount > 0:  # one line per transfer, from the side it left
+                continue
+            pot = f"Transfer \u00b7 {pot} to {names.get(other.pot_id, 'Deleted pot')}"
+            amount = -amount
         label = f"{pot} \u00b7 {entry.note}" if entry.note else pot
-        moves.append(Movement(entry.on, label, entry.amount_pence, f"/pots/{entry.pot_id}"))
+        moves.append(Movement(entry.on, label, amount, f"/pots/{entry.pot_id}"))
 
     for on, entries in paydays.items():
         count = len(entries)
@@ -455,12 +480,53 @@ def linked_pots(doc: Document) -> dict[str, Pot]:
     return links
 
 
+def payments_between(day: int, after: date, until: date) -> int:
+    """Monthly payments after `after` up to and including `until`, made on `day`
+    of the month (or a shorter month's last)."""
+
+    def made(on: date) -> int:
+        due = min(day, monthrange(on.year, on.month)[1])
+        return on.year * 12 + on.month - (on.day < due)
+
+    return max(0, made(until) - made(after))
+
+
 def payments_after(ends_on: date, today: date) -> int:
-    """Monthly payments still to come: on `ends_on`'s day (or a shorter month's
-    last), the last one on `ends_on`."""
-    months = (ends_on.year - today.year) * 12 + ends_on.month - today.month
-    this_month = min(ends_on.day, monthrange(today.year, today.month)[1])
-    return max(0, months + (this_month > today.day))
+    """Monthly payments still to come, the last one on `ends_on`."""
+    return payments_between(ends_on.day, today, ends_on)
+
+
+def typed_left(line: Line, until: date) -> int | None:
+    """The typed "left now" less the payments since, up to `until`; None when not typed."""
+    if line.left_pence is None or line.left_on is None:
+        return None
+    day = (line.ends_on or line.left_on).day
+    payments = payments_between(day, line.left_on, until)
+    return max(0, line.left_pence - payments * max(0, line.amount_pence))
+
+
+def _last_payment(day: int, on: date) -> date:
+    """The latest payment date up to `on`."""
+    month = on
+    if on.day < min(day, monthrange(on.year, on.month)[1]):
+        month = on.replace(day=1) - timedelta(days=1)
+    return month.replace(day=min(day, monthrange(month.year, month.month)[1]))
+
+
+def standing_left(doc: Document, line: Line, today: date) -> tuple[int, date] | None:
+    """The typed figure as it stands today, and the date it can count on from
+    without changing any payment already made. None when not typed."""
+    if line.left_pence is None or line.left_on is None:
+        return None
+    # Months it isn't being paid are never deducted.
+    if not holds_pot(line) or line.paid_off:
+        return line.left_pence, today
+    until = today
+    if line.ends_on and line.ends_on < today and line.id in linked_pots(doc):
+        until = line.ends_on  # its payments stopped there
+    day = (line.ends_on or line.left_on).day
+    since = today if until < today else max(line.left_on, _last_payment(day, today))
+    return typed_left(line, until) or 0, since
 
 
 @dataclass(frozen=True)
@@ -471,9 +537,19 @@ class Debt:
     pot: Pot | None
     owed: int | None
     ends_on: date | None
-    # Both None when they can't be worked out.
+    # Each None when it can't be worked out.
     left: int | None = None
     paid: int | None = None
+    # A linked line with a typed figure: still owed today, while `owed` is what
+    # will be on the end date and `left` what the pot has still to find.
+    left_now: int | None = None
+
+    @property
+    def headline_left(self) -> int | None:
+        """What Debt's "Left to pay" counts for it."""
+        if self.left_now is None:
+            return self.left
+        return max(0, self.left_now - (self.paid or 0))
 
     @property
     def paid_off(self) -> bool:
@@ -481,15 +557,20 @@ class Debt:
         return terms is not None and bool(terms.paid_off)
 
 
-def _saved_for(line: Line | None, pot: Pot, saved: int) -> Debt:
+def _saved_for(line: Line | None, pot: Pot, saved: int, today: date) -> Debt:
     """A debt cleared from a pot: the line's total and end date when linked, else the pot's."""
     terms = line or pot
     owed, ends_on = terms.owed_pence, terms.ends_on
     if terms.paid_off:
         return Debt(line, pot, owed, ends_on, left=0, paid=owed)
+    saved = max(0, saved)
+    # Payments stop at the end date, when the rest falls to the pot.
+    if line and (now := typed_left(line, min(today, ends_on or today))) is not None:
+        target = typed_left(line, ends_on) if ends_on else None
+        left = None if target is None else max(0, target - saved)
+        return Debt(line, pot, target, ends_on, left=left, paid=saved, left_now=now)
     if owed is None:
         return Debt(line, pot, owed, ends_on)
-    saved = max(0, saved)
     return Debt(line, pot, owed, ends_on, left=max(0, owed - saved), paid=saved)
 
 
@@ -498,6 +579,9 @@ def _paid_monthly(line: Line, today: date) -> Debt:
     unknown = Debt(line, None, owed, ends_on)
     if line.active and line.paid_off:
         return Debt(line, None, owed, ends_on, left=0, paid=owed)
+    if line.active and (typed := typed_left(line, today)) is not None:
+        paid = None if owed is None else max(0, owed - typed)
+        return Debt(line, None, owed, ends_on, left=typed, paid=paid)
     if not line.active or owed is None or ends_on is None:
         return unknown
     payments = payments_after(ends_on, today)
@@ -505,6 +589,14 @@ def _paid_monthly(line: Line, today: date) -> Debt:
         return unknown
     left = min(owed, payments * line.amount_pence)
     return Debt(line, None, owed, ends_on, left=left, paid=owed - left)
+
+
+def line_debt(doc: Document, line: Line, today: date) -> Debt:
+    """One debt line, with the pot clearing it if one is linked."""
+    pot = linked_pots(doc).get(line.id)
+    if pot:
+        return _saved_for(line, pot, pot_balance(doc, pot.id), today)
+    return _paid_monthly(line, today)
 
 
 def debts(doc: Document, today: date) -> list[Debt]:
@@ -515,9 +607,13 @@ def debts(doc: Document, today: date) -> list[Debt]:
     found = []
     for line in lines:
         pot = links.get(line.id)
-        found.append(_saved_for(line, pot, balances[pot.id]) if pot else _paid_monthly(line, today))
+        found.append(
+            _saved_for(line, pot, balances[pot.id], today) if pot else _paid_monthly(line, today)
+        )
     linked = {p.id for p in links.values()}
-    found += [_saved_for(None, p, balances[p.id]) for p in debt_pots(doc) if p.id not in linked]
+    found += [
+        _saved_for(None, p, balances[p.id], today) for p in debt_pots(doc) if p.id not in linked
+    ]
     return found
 
 
@@ -559,6 +655,11 @@ def next_renewal(doc: Document, today: date) -> tuple[Renewal, int] | None:
         if days is not None and days >= 0:
             return renewal, days
     return None
+
+
+def renewal_line(doc: Document, renewal: Renewal) -> Line | None:
+    """The money-out line a renewal is linked to, if it is still there."""
+    return next((x for x in doc.outgoings if x.id == renewal.line_id), None)
 
 
 def due_renewals(doc: Document, today: date) -> list[Renewal]:
@@ -754,9 +855,10 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
             continue
         days = (debt.ends_on - today).days
         if days <= settings().default_notice_days:
-            due.append((days, debt.line.name if debt.line else debt.pot.name, debt.left))
+            wanted = "left to pay" if debt.left_now is None else "still to find"
+            due.append((days, debt.line.name if debt.line else debt.pot.name, debt.left, wanted))
     items = []
-    for days, name, left in sorted(due):
+    for days, name, left, wanted in sorted(due):
         if days < 0:
             when = f"was due {plural(-days, 'day')} ago"
         elif days == 0:
@@ -766,7 +868,7 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
         items.append(
             Item(
                 title=name,
-                detail=f"{format_money(left)} left to pay — {when}",
+                detail=f"{format_money(left)} {wanted} — {when}",
                 href="/debt",
                 urgent=days <= 14,
             )
@@ -805,6 +907,10 @@ def attention(doc: Document, today: date) -> Attention:
             detail = f"in {plural(days, 'day')}"
         if renewal.company:
             detail = f"{renewal.company} — {detail}"
+        if line := renewal_line(doc, renewal):
+            detail = f"{detail} \u00b7 {format_money(line.amount_pence)} a month"
+            if not line.active:
+                detail = f"{detail}, inactive"
         items.append(Item(title=renewal.kind, detail=detail, href="/renewals", urgent=days <= 14))
 
     items += _debt_warnings(doc, today)

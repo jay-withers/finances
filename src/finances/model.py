@@ -166,6 +166,9 @@ class Line(BaseModel):
     # The debt pot saving to clear it.
     pot_id: str | None = None
     paid_off: Literal[True] | None = None
+    # What was typed as left to pay, and when, overriding what Debt works out.
+    left_pence: int | None = None
+    left_on: date | None = None
 
     def set_group(self, group: Category | None) -> None:
         """Choose a category, or None to go back to the guess, keeping a
@@ -253,6 +256,9 @@ class PotEntry(BaseModel):
     amount_pence: int
     kind: EntryKind = "deposit"
     note: str = ""
+    # Shared by a transfer's two sides, which are adjustments so that neither
+    # reads as spending or saving, and an older release can still load them.
+    transfer_id: str | None = None
 
 
 class PaydayRun(BaseModel):
@@ -275,6 +281,8 @@ class Renewal(BaseModel):
     # None means "use settings().default_notice_days".
     notice_days: int | None = None
     comment: str = ""
+    # The money-out line that pays for it. Ignored once that line is gone.
+    line_id: str | None = None
 
 
 class WealthAccount(BaseModel):

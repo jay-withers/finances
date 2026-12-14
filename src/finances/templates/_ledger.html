@@ -6,7 +6,7 @@
    labelled with, and links to, its pot, and there is no delete button (that
    lives on the pot's own page, beside the entry it removes). #}
 {% from "_form.html" import delete_step %}
-{% macro ledger_month(m, open=false, pot_id=none, pot_names=none, query='') %}
+{% macro ledger_month(m, open=false, pot_id=none, pot_names=none, query='', transfers={}) %}
 {% set key = m.month.strftime('%Y-%m') %}
 <details class="month" id="month-{{ key }}" {{ 'open' if open }}>
   <summary>
@@ -17,6 +17,7 @@
       {% if m.paid_out %}<span class="neg">out {{ (-m.paid_out) | money }}</span>{% endif %}
       {% if m.imported %}<span>imported {{ m.imported | money }}</span>{% endif %}
       {% if m.adjusted %}<span>corrected {{ m.adjusted | money }}</span>{% endif %}
+      {% if m.transferred %}<span>transferred {{ m.transferred | money }}</span>{% endif %}
       <span class="closing {{ 'neg' if m.closing < 0 }}" title="Balance at the end of the month">
         &rarr; {{ m.closing | money }}
       </span>
@@ -25,16 +26,21 @@
   <table>
     <tbody>
     {% for entry in m.entries %}
+      {% set other = transfers.get(entry.id) %}
+      {% set move = ('To ' if entry.amount_pence < 0 else 'From ') ~ other if other else '' %}
       <tr>
         <td class="shrink muted">{{ entry.on.strftime('%-d %b') }}</td>
         <td{% if pot_names %} class="tap"{% endif %}>
           {% if pot_names %}
             <a href="/pots/{{ entry.pot_id }}">{{ pot_names[entry.pot_id] or 'Unnamed pot' }}</a>
-            {% if entry.note or entry.kind == 'opening' %}
+            {% if move %}
+              <br><span class="muted">{{ [move, entry.note] | select | join(' \u00b7 ') }}</span>
+            {% elif entry.note or entry.kind == 'opening' %}
               <br><span class="muted">{{ entry.note or 'imported' }}</span>
             {% endif %}
           {% else %}
-            {{ entry.note or entry.kind }}
+            {{ move or entry.note or entry.kind }}
+            {% if move and entry.note %}<br><span class="muted">{{ entry.note }}</span>{% endif %}
             {% if entry.kind == 'opening' %}<br><span class="muted">imported</span>{% endif %}
           {% endif %}
         </td>
@@ -45,7 +51,8 @@
         <td class="shrink">
           {# The month, so the page comes back with it still open. The word joiner
              keeps a minus with its amount when the button wraps. #}
-          {{ delete_step(entry.amount_pence | money | replace('-', '-\u2060'), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete' ~ query, hidden={'month': key}) }}
+          {% set what = entry.amount_pence | money | replace('-', '-\u2060') %}
+          {{ delete_step(what ~ (' here and in ' ~ other if other else ''), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete' ~ query, hidden={'month': key}) }}
         </td>
         {% endif %}
       </tr>

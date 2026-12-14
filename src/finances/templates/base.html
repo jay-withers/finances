@@ -104,6 +104,8 @@
   td.tap label { display: inline; margin: 0; font-size: inherit; color: inherit; }
   td.tap a::after, td.tap label::after { content: ""; position: absolute; inset: 0; }
   td.tap input { position: relative; z-index: 1; }
+  /* A link with a tap target of its own, for a cell that holds two. */
+  .own-link { display: flex; align-items: center; min-height: 44px; text-decoration: none; }
 
   /* 16px minimum on inputs: anything smaller makes iOS Safari zoom the page on
      focus, and it never zooms back out. */
@@ -167,6 +169,9 @@
   td details.delete[open] { margin-bottom: 0; }
   td details.delete button { max-width: 130px; }
   td details.delete summary { font-size: 12px; padding: 13px 0; }
+  /* A ledger's open confirm hangs left of its toggle, so it can't widen the table. */
+  .month td details.delete[open] button { width: 110px; margin-left: -60px; }
+  .month tr:has(details[open]) td { vertical-align: top; }
 </style>
 </head>
 <body>

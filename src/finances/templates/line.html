@@ -39,6 +39,25 @@
   {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
   {% if is_debt %}
     {{ debt_terms(form, line) }}
+    <div class="field">
+      <label for="left_now">Left now</label>
+      <input type="number" id="left_now" name="left_now" step="0.01" inputmode="decimal" placeholder="optional"
+             value="{{ form.value('left_now', left_now) }}">
+      <input type="hidden" name="left_now_was" value="{{ form.value('left_now_was', left_now) }}">
+    </div>
+    {% set wanted = 'still to find' if debt.pot else 'left' %}
+    <p class="muted">
+      {% if line.left_pence is none %}
+        Not set: {% if automatic_left is none %}no figure yet.{% else %}{% if not debt.pot %}Debt shows {% endif %}{{ automatic_left | money }} {{ wanted }}.{% endif %}
+      {% else %}
+        {% set since = line.left_on.strftime('%-d %b %Y') %}
+        {% if not line.active %}From {{ since }}. Not worked out while inactive.
+        {% elif line.paid_off %}From {{ since }}. Paid off, so nothing is left.
+        {% elif debt.left is none %}From {{ since }}. Add an end date to see what's still to find.
+        {% else %}In use from {{ since }}: {{ debt.left | money }} {{ wanted }}.{% if automatic_left is not none %} Empty the box for {{ automatic_left | money }}.{% endif %}
+        {% endif %}
+      {% endif %}
+    </p>
     {% if linkable or not_counting %}
       {% set chosen = form.value('pot_id', line.pot_id) %}
       <div class="field">
@@ -53,7 +72,7 @@
           {% endif %}
         </select>
       </div>
-      <p class="muted">With a pot linked, Total owed is the amount due at the end: monthly payments don't reduce it.</p>
+      <p class="muted">Pot linked: Total owed is due at the end. Payments reduce Left now, not it.</p>
     {% endif %}
     {% if not linkable %}
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the
@@ -62,6 +81,26 @@
   {% endif %}
   <button type="submit">Save</button>
 </form>
+
+{% if renewals %}
+  <h2>Renewals</h2>
+  <table>
+    <tbody>
+    {% for renewal in renewals %}
+      <tr>
+        <td class="tap"><a href="/renewals/{{ renewal.id }}">{{ renewal.kind or 'Unnamed renewal' }}</a>
+          {% if renewal.company %}<br><span class="muted">{{ renewal.company }}</span>{% endif %}
+        </td>
+        <td class="num">
+          {% if renewal.rolling %}<span class="muted">rolling</span>
+          {% elif renewal.expires_on %}{{ renewal.expires_on.strftime('%-d %b %y') }}
+          {% else %}<span class="muted">no date</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
 
 {{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line') }}
 {% endblock %}

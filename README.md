@@ -12,16 +12,26 @@ It exists to make the recurring jobs quicker and harder to forget:
   what is left: the money switched on less every transfer with an amount.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
+- **Transfers between pots** — move money from one pot to another on the pot's
+  page. Each ledger names the other pot, deleting either side removes both, and
+  it counts as neither spending nor saving.
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a
   row. A debt can have a total and an end date, which give what is left and
-  what has been paid (monthly payments) or saved (a debt pot). A debt line
-  can be linked to a debt pot that saves to clear it at the end: the two show
-  as one, and Today warns as the end nears if the pot is short. Tick a debt
+  what has been paid (monthly payments) or saved (a debt pot). On a debt line
+  "Left now" overrides that: it reduces by the monthly amount on each later
+  payment day (the end date's day, else the day it was typed) until emptied.
+  The box shows today's figure, and typing another restarts from today;
+  changing the line later keeps the payments already made. A debt line can be
+  linked to a debt pot that saves to clear it at the end: the two show
+  as one, and Today warns as the end nears if the pot is short; with Left now,
+  the pot's target is what will still be owed on the end date. Tick a debt
   Paid off once it is cleared.
 - **Renewals** — see what is coming up for renewal without opening anything.
-  Debts and their end dates are tracked under Debt, not here.
+  Debts and their end dates are tracked under Debt, not here. A renewal can be
+  linked to the money-out line that pays for it: each then shows the other, and
+  Today and the email say what a due one costs a month.
 - **Wealth** — record a valuation each quarter, and be told when the figures
   have gone stale.
 
