@@ -40,7 +40,7 @@ wheels = [
 [[package]]
 name = "appkit"
 version = "0.0.0"
-source = { git = "https://github.com/jay-withers/appkit?tag=v0.8.18#a09f6f7f1496f86a96fbd939b5bdffcdb106eb0a" }
+source = { git = "https://github.com/jay-withers/appkit?tag=v0.9.2#1115740d620f52e85c0fcf4c248d27b3f0e5d1b1" }
 
 [package.optional-dependencies]
 azure = [
@@ -669,8 +669,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", extras = ["azure", "backup", "web"], git = "https://github.com/jay-withers/appkit?tag=v0.8.18" },
-    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.8.18" },
+    { name = "appkit", extras = ["azure", "backup", "web"], git = "https://github.com/jay-withers/appkit?tag=v0.9.2" },
+    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.9.2" },
     { name = "azure-identity", specifier = ">=1.19" },
     { name = "azure-keyvault-secrets", specifier = ">=4.9" },
     { name = "azure-monitor-opentelemetry", specifier = ">=1.6" },
