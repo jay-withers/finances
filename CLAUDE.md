@@ -62,6 +62,9 @@ with its own identity, Key Vault and storage account. Shaped like
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
   from another. Paying off can't be worked out (a pot spent on the debt looks
   unsaved), so `paid_off` is ticked, stored as None when not.
+- **A typed figure with no end date may move its payment day.** The day comes
+  from `left_on`, so re-basing after an edit (a month-end date, or a line
+  switched back on) can shift it. Only a figure and a date are stored.
 - **"Where the income goes" is the categories plus spends, and the bar
   colours only four.** Fourteen parts can't each have a hue colour-blind
   readers can tell apart, so `calc.BAR_PARTS` (debt, spends, savings,
