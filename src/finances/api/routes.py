@@ -813,6 +813,7 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
         return _back("/pots")
     months = calc.ledger_months(doc.entries_for(pot_id))
     keys = {m.month.strftime("%Y-%m") for m in months}
+    links = calc.linked_pots(doc)
     return templates.TemplateResponse(
         request,
         "pot.html",
@@ -824,14 +825,7 @@ def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
             "months": months,
             "open_month": month if month in keys else "",
             "is_debt": calc.pot_part(pot) == "debt",
-            "linked_line": next(
-                (
-                    _find_line(doc, line_id)
-                    for line_id, linked in calc.linked_pots(doc).items()
-                    if linked.id == pot.id
-                ),
-                None,
-            ),
+            "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
         },
     )
 

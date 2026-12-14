@@ -471,9 +471,10 @@ class Debt:
     paid: int | None = None
 
 
-def _saved_for(
-    line: Line | None, pot: Pot, owed: int | None, ends_on: date | None, saved: int
-) -> Debt:
+def _saved_for(line: Line | None, pot: Pot, saved: int) -> Debt:
+    """A debt cleared from a pot: the line's total and end date when linked, else the pot's."""
+    terms = line or pot
+    owed, ends_on = terms.owed_pence, terms.ends_on
     if owed is None:
         return Debt(line, pot, owed, ends_on)
     return Debt(line, pot, owed, ends_on, left=max(0, owed - saved), paid=saved)
@@ -499,17 +500,9 @@ def debts(doc: Document, today: date) -> list[Debt]:
     found = []
     for line in lines:
         pot = links.get(line.id)
-        found.append(
-            _saved_for(line, pot, line.owed_pence, line.ends_on, balances[pot.id])
-            if pot
-            else _paid_monthly(line, today)
-        )
+        found.append(_saved_for(line, pot, balances[pot.id]) if pot else _paid_monthly(line, today))
     linked = {p.id for p in links.values()}
-    found += [
-        _saved_for(None, p, p.owed_pence, p.ends_on, balances[p.id])
-        for p in debt_pots(doc)
-        if p.id not in linked
-    ]
+    found += [_saved_for(None, p, balances[p.id]) for p in debt_pots(doc) if p.id not in linked]
     return found
 
 
