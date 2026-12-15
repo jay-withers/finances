@@ -4,7 +4,7 @@
 {% block subtitle %}Savings &middot; {{ pots_total | money }} across {{ held | pluralize_pot }}{% endblock %}
 {% block body %}
 
-<div class="figures">
+<div class="figures plain">
   <div class="figure">
     <div class="label">Total</div><div class="value {{ 'over' if pots_total < 0 }}">{{ pots_total | money }}</div>
   </div>

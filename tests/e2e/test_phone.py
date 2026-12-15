@@ -210,7 +210,7 @@ def test_every_choice_in_a_select_fits_its_box(signed_in: Page) -> None:
     page = signed_in
     page.set_viewport_size(PHONE)  # type: ignore[arg-type]
     page.goto("/pots")
-    page.goto(page.locator('a[href^="/pots/"]').first.get_attribute("href") + "/entry")
+    page.goto((page.locator('a[href^="/pots/"]').first.get_attribute("href") or "") + "/entry")
     cut = page.locator("select#kind").evaluate(
         """(box) => {
           const pen = document.createElement("canvas").getContext("2d");
@@ -265,3 +265,60 @@ def test_a_refused_payday_shows_the_total_of_its_boxes(either_way: Page) -> None
     expect(page.get_by_role("alert")).to_be_visible()
     expect(boxes.nth(0)).to_have_value("1234.10")
     expect(page.locator("#top-up-total")).to_have_text("£1,234.30")
+
+
+TILE_PAGES = ["/", "/pots", "/monthly", "/renewals", "/wealth", "/insights"]
+
+
+def _first_pot_path(page: Page) -> str:
+    page.goto("/pots")
+    return page.locator('a[href^="/pots/"]').first.get_attribute("href") or ""
+
+
+def test_no_tile_breaks_a_word_in_its_value_at_390(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    pot = _first_pot_path(page)
+    for path in [*TILE_PAGES, pot]:
+        page.goto(path)
+        cut = page.evaluate(
+            """() => [...document.querySelectorAll(".tile .value")]
+              .filter((v) => v.scrollWidth > v.clientWidth).map((v) => v.textContent.trim())"""
+        )
+        assert cut == [], path
+
+
+def test_headline_figures_stay_in_their_column_at_320(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 320, "height": 800})
+    pot = _first_pot_path(page)
+    for path in ["/pots", "/monthly", "/wealth", pot]:
+        page.goto(path)
+        over = page.evaluate(
+            """() => [...document.querySelectorAll(".figure .value")]
+              .filter((v) => v.scrollWidth > v.clientWidth).map((v) => v.textContent.trim())"""
+        )
+        assert over == [], path
+        assert page.evaluate(WIDTH) <= 320, path
+
+
+def test_two_column_form_labels_and_boxes_line_up_at_390(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    pot = _first_pot_path(page)
+    for path in ["/renewals/add", "/monthly/add", "/pots/add", f"{pot}/entry", f"{pot}/edit"]:
+        page.goto(path)
+        crooked = page.evaluate(
+            """() => [...document.querySelectorAll(".row")].flatMap((row) => {
+              const fields = [...row.children].filter((c) => c.classList.contains("field"));
+              if (fields.length < 2) return [];
+              const edge = (sel, side) => fields.map((f) => {
+                const el = f.querySelector(sel);
+                return el ? Math.round(el.getBoundingClientRect()[side]) : null;
+              }).filter((n) => n !== null);
+              const same = (list) => new Set(list).size <= 1;
+              return same(edge("label", "bottom")) && same(edge("input, select", "top"))
+                ? [] : [row.outerHTML.slice(0, 120)];
+            })"""
+        )
+        assert crooked == [], path

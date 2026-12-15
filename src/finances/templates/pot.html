@@ -4,7 +4,7 @@
 {% block subtitle %}{{ pot.name or 'Unnamed pot' }}{% endblock %}
 {% block body %}
 
-<div class="figures">
+<div class="figures plain">
   <div class="figure">
     <div class="label">{{ pot.name or 'Unnamed pot' }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
     <div class="value {{ 'over' if balance < 0 }}">{{ balance | money }}</div>

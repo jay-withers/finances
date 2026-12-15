@@ -69,13 +69,8 @@ def create_app() -> FastAPI:
     ) -> Response:
         """A confirmation is shown on the first page after its save, then dropped."""
         response = await call_next(request)
-        if (
-            routes.NOTICE_COOKIE in request.cookies
-            and request.method == "GET"
-            and response.status_code == status.HTTP_200_OK
-            and response.headers.get("content-type", "").startswith("text/html")
-        ):
-            response.delete_cookie(routes.NOTICE_COOKIE)
+        if getattr(request.state, "notice_shown", False):
+            response.delete_cookie(routes.NOTICE_COOKIE, **routes.notice_cookie_flags(request))
         return response
 
     app.include_router(routes.public)

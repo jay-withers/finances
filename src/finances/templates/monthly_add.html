@@ -15,7 +15,7 @@
     <label for="kind">Which side</label>
     <select id="kind" name="kind">
       <option value="outgoing">Money out</option>
-      <option value="income" {{ 'selected' if form.value('kind') == 'income' }}>Money in</option>
+      <option value="income" {{ 'selected' if form.value('kind', start) == 'income' }}>Money in</option>
     </select>
   </div>
   {{ category_field(form.value('category', none)) }}

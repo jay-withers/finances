@@ -19,7 +19,8 @@
   </div>
   <div class="field">
     <label for="expires_on">Expires</label>
-    <input type="date" id="expires_on" name="expires_on" value="{{ form.value('expires_on') }}">
+    <input type="date" id="expires_on" name="expires_on" value="{{ form.value('expires_on') }}"
+           {{ 'required' if not form.ticked('rolling') }}>
   </div>
   <div class="field">
     <label class="tick"><input type="checkbox" name="rolling" value="1"
@@ -33,4 +34,9 @@
   {{ line_field(form.value('line_id'), doc.outgoings) }}
   <button type="submit">Add</button>
 </form>
+<script nonce="{{ request.state.csp_nonce }}">
+  const rolling = document.querySelector('input[name="rolling"]');
+  const date = document.getElementById("expires_on");
+  rolling.addEventListener("change", () => { date.required = !rolling.checked; });
+</script>
 {% endblock %}

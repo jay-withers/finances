@@ -40,4 +40,7 @@
   </tfoot>
 </table>
 {% endif %}
+{% if not (doc.income if side == 'income' else doc.outgoings) %}
+<p><a class="btn" href="/monthly/add?kind={{ side_kind }}">+ Add a line</a></p>
+{% endif %}
 {% endblock %}

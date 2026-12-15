@@ -168,7 +168,7 @@ def test_an_unknown_notice_cookie_says_nothing(client, stored):
 def test_savings_is_a_total_and_a_tile_per_pot(client, stored):
     html = client.get("/pots").text
     expected = {p.name: f"/pots/{p.id}" for p in stored.pots}
-    expected |= {"By month": "/pots/months", "Add a pot": "/pots/add"}
+    expected |= {"By month": "/pots/months", "New pot": "/pots/add"}
     assert tiles(html) == expected
     assert "overdrawn" in tile(html, "Car") and "urgent" in tile(html, "Car")
     assert "£450 a month" in tile(html, "Holidays")
@@ -195,7 +195,7 @@ def test_pensions_is_totals_and_a_tile_per_account(client, stored):
     pension = stored.wealth_accounts[0]
     html = client.get("/wealth").text
     assert tiles(html)["A Pension"] == f"/wealth/{pension.id}"
-    assert tiles(html)["Add account"] == "/wealth/add"
+    assert tiles(html)["New account"] == "/wealth/add"
     shown = tile(html, "A Pension")
     assert "£23,679" in shown and "144 days ago" in shown and "out of date" in shown
     assert "<input" not in html.replace('type="hidden"', "")
@@ -242,7 +242,7 @@ def test_in_out_is_figures_and_three_tiles(client, stored):
     assert tiles(html) == {
         "Money in": "/monthly/in",
         "Money out": "/monthly/out",
-        "Add a line": "/monthly/add",
+        "New line": "/monthly/add",
     }
     assert "£5,000" in tile(html, "Money in")
     money_in, money_out = client.get("/monthly/in").text, client.get("/monthly/out").text
@@ -268,7 +268,7 @@ def test_insights_is_three_tiles(client, stored):
 
 def test_adding_a_renewal_is_a_page_of_its_own(client, stored):
     html = client.get("/renewals").text
-    assert tiles(html) == {"Add a renewal": "/renewals/add"}
+    assert tiles(html) == {"New renewal": "/renewals/add"}
     assert 'action="/renewals/add"' not in html
     assert f'href="/renewals/{stored.renewals[0].id}"' in html
     added = client.get("/renewals/add").text

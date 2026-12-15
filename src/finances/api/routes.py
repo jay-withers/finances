@@ -192,19 +192,22 @@ _NOTICES = {
     "valued": "Valuation recorded",
     "recorded": "Recorded {amount}",
     "moved": "Moved {amount} to {pot}",
+    "nowhere": "There is no other pot to move money to",
 }
 
 
-def _done(path: str, code: str, pence: int = 0, pot_id: str = "") -> RedirectResponse:
+def notice_cookie_flags(request: Request) -> dict[str, Any]:
+    """Set and delete must agree, or a browser keeps the cookie it was told to drop."""
+    return {"httponly": True, "samesite": "lax", "secure": request.url.scheme == "https"}
+
+
+def _done(
+    request: Request, path: str, code: str, pence: int = 0, pot_id: str = ""
+) -> RedirectResponse:
     """A save's redirect. What to say goes in a cookie, so no link can say it."""
     response = _back(path)
     response.set_cookie(
-        NOTICE_COOKIE,
-        f"{code}.{pence}.{pot_id}",
-        max_age=60,
-        httponly=True,
-        samesite="lax",
-        secure=True,
+        NOTICE_COOKIE, f"{code}.{pence}.{pot_id}", max_age=60, **notice_cookie_flags(request)
     )
     return response
 
@@ -217,6 +220,7 @@ def _notice(request: Request, doc: Document | None = None) -> str:
     if not text or not pence.isdecimal():
         return ""
     pot = doc.pot(pot_id) if doc else None
+    request.state.notice_shown = True
     return text.format(amount=_money(int(pence)), pot=(pot and pot.name) or "another pot")
 
 
@@ -739,7 +743,7 @@ def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
 def _settings_saved(request: Request, post: PaydayPost) -> Any:
     """Back to the payday page, with unrecorded top-ups still in their boxes (not the URL)."""
     if not post.has_top_ups:
-        return _done(f"/payday{_from(request)}", "saved")
+        return _done(request, f"/payday{_from(request)}", "saved")
     request.state.payday = post.top_ups()
     return payday_form(request)
 
@@ -838,7 +842,7 @@ async def payday_run(request: Request) -> Any:
 
     _apply(change)
     logger.info("payday run recorded for %s", month)
-    return _done(_way_back(request, "/pots", "")[0], "payday")
+    return _done(request, _way_back(request, "/pots", "")[0], "payday")
 
 
 @router.post("/payday/income", include_in_schema=False)
@@ -936,7 +940,12 @@ def pots_page(request: Request) -> Any:
             )
         )
     tiles.append(
-        Tile("Add a pot", "/pots/add", calc.plural(len(held), "pot") if held else "None yet")
+        Tile(
+            "New pot",
+            "/pots/add",
+            "+ Add a pot",
+            calc.plural(len(held), "pot") if held else "None yet",
+        )
     )
     if empty := len(doc.pots) - len(held):
         tiles.append(Tile("Archived", "/pots/archived", calc.plural(empty, "pot"), "empty"))
@@ -1007,15 +1016,15 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
         this = next(
             (m for m in calc.ledger_months(entries) if m.month == today.replace(day=1)), None
         )
-        value = "Nothing yet"
+        state = f"nothing yet in {today:%B}"
         if this and this.paid_out:
-            value = f"{format_money(-this.paid_out)} spent"
+            state = f"{format_money(-this.paid_out)} spent in {today:%B}"
         elif this and this.paid_in:
-            value = f"{format_money(this.paid_in)} added"
-        tiles.append(Tile("Record", f"{base}/entry{query}", value, f"in {today:%B}"))
+            state = f"{format_money(this.paid_in)} added in {today:%B}"
+        tiles.append(Tile("Record", f"{base}/entry{query}", "Spend or add", state))
     if _destinations(doc, pot) and (not pot.archived or balance > 0):
-        value = f"{format_money(balance)} to move" if balance > 0 else "Nothing to move"
-        tiles.append(Tile("Transfer", f"{base}/transfer{query}", value, "to another pot"))
+        state = f"{format_money(balance)} to move" if balance > 0 else "nothing to move"
+        tiles.append(Tile("Transfer", f"{base}/transfer{query}", "Move money", state))
     value, detail = "Nothing yet", ""
     if entries:
         last = entries[0]
@@ -1027,10 +1036,15 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
         Tile(
             "Edit pot",
             f"{base}/edit{query}",
-            f"{format_money(pot.monthly_pence)} a month"
-            if pot.counts_toward_payday and not pot.archived
-            else "Not topped up",
-            "archived" if pot.archived else pot.purpose,
+            "Change details",
+            " \u00b7 ".join(
+                [
+                    f"{format_money(pot.monthly_pence)} a month"
+                    if pot.counts_toward_payday and not pot.archived
+                    else "not topped up",
+                    "archived" if pot.archived else pot.purpose,
+                ]
+            ),
         )
     )
     return tiles
@@ -1078,8 +1092,10 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
     doc, _etag = store.load()
     pot = doc.pot(pot_id)
     destinations = _destinations(doc, pot) if pot else []
-    if not destinations:
+    if pot is None:
         return _back("/pots")
+    if not destinations:
+        return _done(request, f"/pots/{pot.id}{_from(request)}", "nowhere")
     return _pot_view(
         request, pot_id, "pot_transfer.html", destinations=destinations, new_transfer=new_id()
     )
@@ -1108,6 +1124,7 @@ def pot_edit_page(request: Request, pot_id: str) -> Any:
 
 @router.post("/pots/add", include_in_schema=False)
 def pot_add(
+    request: Request,
     name: str = Form(default=""),
     monthly: str = Form(default=""),
     purpose: str = Form(default="savings"),
@@ -1123,7 +1140,7 @@ def pot_add(
         return doc
 
     _apply(change)
-    return _done("/pots", "added")
+    return _done(request, "/pots", "added")
 
 
 def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
@@ -1186,7 +1203,7 @@ def pot_edit(
         return doc
 
     _apply(change)
-    return _done(_way_back(request, f"/pots/{stored}", "")[0], "saved")
+    return _done(request, _way_back(request, f"/pots/{stored}", "")[0], "saved")
 
 
 @router.post("/pots/{pot_id}/entry", include_in_schema=False)
@@ -1224,7 +1241,7 @@ def pot_entry(
         return doc
 
     _apply(change)
-    return _done(f"/pots/{stored}{_from(request)}", "recorded", value)
+    return _done(request, f"/pots/{stored}{_from(request)}", "recorded", value)
 
 
 @router.post("/pots/{pot_id}/transfer", include_in_schema=False)
@@ -1289,7 +1306,7 @@ def pot_transfer(
         return doc
 
     _apply(change)
-    return _done(f"/pots/{stored}{_from(request)}", "moved", value, moved_to)
+    return _done(request, f"/pots/{stored}{_from(request)}", "moved", value, moved_to)
 
 
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
@@ -1320,7 +1337,7 @@ def pot_entry_delete(
         reopen = f"?month={year:04d}-{number:02d}"
     if origin := _origin(request):
         reopen += f"{'&' if reopen else '?'}from={origin}"
-    return _done(f"/pots/{stored[0]}/ledger{reopen}", "deleted")
+    return _done(request, f"/pots/{stored[0]}/ledger{reopen}", "deleted")
 
 
 # --- insights -----------------------------------------------------------------
@@ -1479,7 +1496,9 @@ def monthly_page(request: Request) -> Any:
         Tile(title, path, format_money(totals[side]), calc.plural(counts[side], "line"))
         for side, (path, title) in _SIDES.items()
     ]
-    tiles.append(Tile("Add a line", "/monthly/add", calc.plural(sum(counts.values()), "line")))
+    tiles.append(
+        Tile("New line", "/monthly/add", "+ Add a line", calc.plural(sum(counts.values()), "line"))
+    )
     return templates.TemplateResponse(
         request, "monthly.html", {"doc": doc, "summary": summary, "tiles": tiles}
     )
@@ -1498,6 +1517,7 @@ def _lines_page(request: Request, side: str) -> Any:
             "side": side,
             "total": summary.income if side == "income" else summary.outgoings,
             "groups": calc.outgoings_by_category(doc) if side == "outgoing" else [],
+            "side_kind": side,
         },
     )
 
@@ -1513,10 +1533,13 @@ def money_out_page(request: Request) -> Any:
 
 
 @router.get("/monthly/add", response_class=HTMLResponse, include_in_schema=False)
-def monthly_add_page(request: Request) -> Any:
+def monthly_add_page(request: Request, kind: str = "") -> Any:
+    """`kind=income` opens it on Money in, as the empty Money in page does."""
     doc, _etag = store.load()
     return templates.TemplateResponse(
-        request, "monthly_add.html", {"doc": doc, "way_back": _IN_OUT}
+        request,
+        "monthly_add.html",
+        {"doc": doc, "way_back": _IN_OUT, "start": "income" if kind == "income" else "outgoing"},
     )
 
 
@@ -1679,12 +1702,13 @@ def line_edit(
     _apply(change)
     if became_debt:
         # Its debt fields are only on the page it now has.
-        return _done(f"/monthly/{stored}{_from(request)}", "saved")
-    return _done(_way_back(request, *_SIDES[goes_to])[0], "saved")
+        return _done(request, f"/monthly/{stored}{_from(request)}", "saved")
+    return _done(request, _way_back(request, *_SIDES[goes_to])[0], "saved")
 
 
 @router.post("/monthly/add", include_in_schema=False)
 def monthly_add(
+    request: Request,
     kind: str = Form(...),
     name: str = Form(default=""),
     amount: str = Form(default=""),
@@ -1717,7 +1741,7 @@ def monthly_add(
         return doc
 
     _apply(change)
-    return _done(opens, "added")
+    return _done(request, opens, "added")
 
 
 @router.post("/monthly/{line_id}/delete", include_in_schema=False)
@@ -1733,7 +1757,7 @@ def monthly_delete(request: Request, line_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _done(_way_back(request, *_SIDES[side])[0], "deleted")
+    return _done(request, _way_back(request, *_SIDES[side])[0], "deleted")
 
 
 # --- renewals -----------------------------------------------------------------
@@ -1746,10 +1770,12 @@ def renewals_page(request: Request) -> Any:
     renewals = calc.renewals_by_date(doc, today)
     ahead = calc.next_renewal(doc, today)
     add = Tile(
-        "Add a renewal",
+        "New renewal",
         "/renewals/add",
-        f"{len(doc.renewals)} tracked",
-        f"next in {calc.plural(ahead[1], 'day')}" if ahead else "",
+        "+ Add a renewal",
+        f"{len(doc.renewals)} tracked, next in {calc.plural(ahead[1], 'day')}"
+        if ahead
+        else f"{len(doc.renewals)} tracked",
     )
     return templates.TemplateResponse(
         request,
@@ -1774,12 +1800,17 @@ def renewal_add_page(request: Request) -> Any:
     )
 
 
-def _expiry(raw: str, rolling: str) -> date | None:
+_NEEDS_DATE = "Pick a date, or tick Rolling."
+
+
+def _expiry(raw: str, rolling: str, *, needed: bool = True) -> date | None:
     """Needed unless rolling, and never kept on one. Years ahead is normal."""
     if rolling:
         return None
     if not raw.strip():
-        raise InvalidInput("Pick a date, or tick Rolling.")
+        if needed:
+            raise InvalidInput(_NEEDS_DATE)
+        return None
     return forms.day(raw, date(forms.LAST_YEAR, 12, 31))
 
 
@@ -1792,6 +1823,7 @@ def _renewal_link(doc: Document, chosen: str, stored: str | None = None) -> str 
 
 @router.post("/renewals/add", include_in_schema=False)
 def renewal_add(
+    request: Request,
     posted: Posted,
     kind: str = Form(default=""),
     company: str = Form(default=""),
@@ -1817,7 +1849,7 @@ def renewal_add(
         return doc
 
     _apply(change)
-    return _done("/renewals", "added")
+    return _done(request, "/renewals", "added")
 
 
 def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
@@ -1859,13 +1891,15 @@ def renewal_edit(
     comment: str = Form(default=""),
 ) -> Any:
     title = forms.name(kind, "A renewal")
-    expires = _expiry(expires_on, rolling)
+    expires = _expiry(expires_on, rolling, needed=False)
     notice = forms.whole(notice_days, "The days of warning", 0, 3650)
 
     def change(doc: Document) -> Document:
         renewal = _find_renewal(doc, renewal_id)
         if renewal is None:
             raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        if expires is None and not rolling and renewal.expires_on is not None:
+            raise InvalidInput(_NEEDS_DATE)
         renewal.kind = title
         renewal.company = company.strip()
         renewal.rolling = bool(rolling)
@@ -1877,7 +1911,7 @@ def renewal_edit(
         return doc
 
     _apply(change)
-    return _done(_way_back(request, "/renewals", "")[0], "saved")
+    return _done(request, _way_back(request, "/renewals", "")[0], "saved")
 
 
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
@@ -1890,7 +1924,7 @@ def renewal_delete(request: Request, renewal_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _done(_way_back(request, "/renewals", "")[0], "deleted")
+    return _done(request, _way_back(request, "/renewals", "")[0], "deleted")
 
 
 # --- debt ---------------------------------------------------------------------
@@ -2013,7 +2047,7 @@ def wealth_page(request: Request) -> Any:
     accounts = sorted(doc.wealth_accounts, key=lambda a: not a.still_contributing)
     tiles = [_account_tile(_account_row(doc, a, today)) for a in accounts]
     count = calc.plural(len(accounts), "account") if accounts else "None yet"
-    tiles.append(Tile("Add account", "/wealth/add", count))
+    tiles.append(Tile("New account", "/wealth/add", "+ Add an account", count))
     return templates.TemplateResponse(
         request,
         "wealth.html",
@@ -2051,7 +2085,12 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
         way_back = (f"{base}{query}", _account_name(account))
     history = row["history"]
     tiles = [
-        Tile("New valuation", f"{base}/snapshot{query}", _age(row), "last valued"),
+        Tile(
+            "New valuation",
+            f"{base}/snapshot{query}",
+            "Add a valuation",
+            _age(row) if row["age"] is None else f"valued {_age(row)}",
+        ),
         Tile(
             "History",
             f"{base}/history{query}",
@@ -2060,8 +2099,9 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
         ),
     ]
     if account.editable:
-        value = "Contributing" if account.still_contributing else "Not contributing"
-        tiles.append(Tile("Edit account", f"{base}/edit{query}", value, account.notes))
+        state = "contributing" if account.still_contributing else "not contributing"
+        detail = f"{state} \u00b7 {account.notes}" if account.notes else state
+        tiles.append(Tile("Edit account", f"{base}/edit{query}", "Change details", detail))
     return templates.TemplateResponse(
         request,
         template,
@@ -2105,6 +2145,7 @@ def wealth_edit_page(request: Request, account_id: str) -> Any:
 
 @router.post("/wealth/accounts/add", include_in_schema=False)
 def wealth_account_add(
+    request: Request,
     company: str = Form(default=""),
     notes: str = Form(default=""),
     still_contributing: str = Form(default=""),
@@ -2122,7 +2163,7 @@ def wealth_account_add(
         return doc
 
     _apply(change)
-    return _done("/wealth", "added")
+    return _done(request, "/wealth", "added")
 
 
 @router.post("/wealth/accounts/{account_id}", include_in_schema=False)
@@ -2158,7 +2199,7 @@ def wealth_account_edit(
     _apply(change)
     if not stored:
         return _back("/wealth")
-    return _done(_way_back(request, f"/wealth/{stored}", "")[0], "saved")
+    return _done(request, _way_back(request, f"/wealth/{stored}", "")[0], "saved")
 
 
 @router.post("/wealth/{account_id}/snapshot", include_in_schema=False)
@@ -2215,7 +2256,7 @@ def wealth_snapshot_add(
         return doc
 
     _apply(change)
-    return _done(f"/wealth/{stored}{_from(request)}", "valued")
+    return _done(request, f"/wealth/{stored}{_from(request)}", "valued")
 
 
 @router.post("/wealth/{account_id}/snapshot/{snapshot_id}/delete", include_in_schema=False)
@@ -2241,7 +2282,7 @@ def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) 
     _apply(change)
     if not stored:
         return _back("/wealth")
-    return _done(f"/wealth/{stored}/history{_from(request)}", "deleted")
+    return _done(request, f"/wealth/{stored}/history{_from(request)}", "deleted")
 
 
 @router.post("/wealth/accounts/{account_id}/delete", include_in_schema=False)
@@ -2256,7 +2297,7 @@ def wealth_account_delete(request: Request, account_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _done(_way_back(request, *_PENSIONS)[0], "deleted")
+    return _done(request, _way_back(request, *_PENSIONS)[0], "deleted")
 
 
 # --- refusals -----------------------------------------------------------------
