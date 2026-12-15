@@ -1,7 +1,7 @@
 # finances
 
 Household finance tracker: savings pots, recurring commitments, debt tracking,
-renewal dates and wealth. A small private web app on Azure Container Apps, replacing the
+renewal dates and wealth. A small private web app on Google Cloud Run, replacing the
 spreadsheet it was migrated from.
 
 It exists to make the recurring jobs quicker and harder to forget:
@@ -79,7 +79,7 @@ category as In / Out, each heading with its lines.
 
 ## Running it locally
 
-No Azure, no credentials, no spreadsheet:
+No Google Cloud, no credentials, no spreadsheet:
 
 ```bash
 make install                        # hooks and the Python environment
@@ -87,10 +87,11 @@ make import FILE=Finances_3.xlsx    # or: make seed, for invented sample data
 make run                            # http://localhost:8000 (PORT=8001 for another), passcode "local"
 ```
 
-With `STATE_CONTAINER_URL` unset the document is a local `.finances.json` and
-secrets come from the environment, so nothing reaches or needs Azure. `make
-import` defaults to that local file — pass `REMOTE=1` to import into the
-deployed blob instead.
+With `STATE_BUCKET` unset the document is a local `.finances.json` and
+secrets come from the environment, so nothing reaches or needs Google Cloud.
+On Cloud Run an unset `STATE_BUCKET` is an error, never a local file. `make
+import` defaults to the local file — pass `REMOTE=1` to import into the
+deployed bucket instead.
 `.env.example` lists the settings a local run reads; copy it to `.env` to
 change any of them.
 
@@ -103,13 +104,14 @@ make lint           # every pre-commit hook against every file
 make digest         # print the reminder email without sending it
 ```
 
-Against the deployed app (`az login`):
+Against the deployed app (`gcloud auth login`, and
+`gcloud auth application-default login` for the ones that run the CLI here):
 
 ```
-make url            # the app's URL
+make url            # the app's URL (the custom domain once set)
 make show           # print the deployed document as JSON
-make logs           # tail the app's logs
-make secrets        # print the az commands that populate the Key Vault
+make logs           # tail the service's logs
+make secrets        # print the gcloud commands that populate the secrets
 make validate       # terraform validate, no credentials; plan/apply/fmt/init as usual
 ```
 
@@ -120,10 +122,11 @@ build step and no JavaScript framework — the same shape as
 [health][health], and for the same reason: there is nothing here a single
 rendered page cannot do.
 
-**There is no database.** The whole document is one JSON blob in Azure Storage,
+**There is no database.** The whole document is one JSON object in a Cloud Storage
+bucket,
 read whole on each request and written whole on each change. A payday run adds
 nine ledger entries and a renewal adds a row; a year is measured in tens of
-kilobytes, and there is no query to serve. A PostgreSQL Flexible Server would
+kilobytes, and there is no query to serve. A PostgreSQL server would
 bill about £13/month whether or not anything used it.
 
 **Money is integer pence, everywhere.** A budget is a long chain of additions
@@ -140,11 +143,11 @@ migration time they had drifted £28 apart.
 
 | | |
 |---|---|
-| `src/finances/model.py` | The document — everything, as held in the blob |
+| `src/finances/model.py` | The document — everything, as held in the bucket |
 | `src/finances/calc.py` | Balances, totals, what needs attention, and the insights figures (the email's too) |
 | `src/finances/charts.py` | The insights charts' geometry, drawn as inline SVG |
 | `src/finances/money.py` | Pence in, formatted strings out |
-| `src/finances/store.py` | Blob load/save, with an ETag precondition |
+| `src/finances/store.py` | Bucket load/save, with a generation precondition |
 | `src/finances/importer.py` | The one-off spreadsheet migration |
 | `src/finances/digest.py` | The weekly reminder email |
 | `src/finances/mailer.py` | Sending it, through Resend |
@@ -156,10 +159,9 @@ migration time they had drifted £28 apart.
 
 ### Getting in
 
-A single shared passcode, held in Key Vault as `APP-PASSCODE`, with an
-HMAC-signed session cookie lasting thirty days. Not Entra ID: Container Apps'
-built-in auth is not exposed by the `azurerm` provider and would need `azapi`,
-which nothing in this estate uses. Shared also suits the data — it is a
+A single shared passcode, held in Secret Manager as `APP-PASSCODE`, with an
+HMAC-signed session cookie lasting thirty days. Not a Google identity: Cloud
+Run's own sign-in would put every visitor behind a Google account. Shared suits the data — it is a
 household's, not a person's, so per-user identity would add a sign-in without
 adding a boundary.
 
@@ -169,18 +171,21 @@ The gate defaults **on**, so a missing passcode fails closed.
 
 **Releases deploy themselves.** When a merge publishes a new image,
 `cd-publish`'s `deploy` job runs this same `make deploy IMAGE_TAG=<release>`
-against dev, through the shared `container-apps-deploy.yml` (OIDC in the `dev`
-GitHub environment). To redeploy an existing tag — after a failed deploy, or an
+against dev, through the shared `container-apps-deploy.yml` with `cloud: gcp` (OIDC in the
+`dev` GitHub environment, exchanged for Google credentials by workload identity
+federation). To redeploy an existing tag — after a failed deploy, or an
 apply that recreated a workload — run `cd-publish` from the Actions tab with
 that tag. Running `make deploy` by hand is for anything else, such as a
 rollback.
 
 **Every deploy is smoke-tested, and a failed one rolls back.** Before deploying,
-the workflow records `make deployed-tag` (the tag on the app now). After it,
-`make smoke` (jay-withers/workflows' `scripts/smoke.sh`, fetched at the commit
-cd-publish pins) checks that the app and every job are configured with
-the new tag, that the app's `/healthz` reports it as `version` on its default
-FQDN (allowing five minutes for a cold start), and that `/readyz` answers 200.
+the workflow records `make deployed-tag` (the tag on the service now). After it,
+`make smoke` (jay-withers/workflows' `scripts/smoke-cloud-run.sh`, fetched at the
+commit cd-publish pins) checks that the service and every job are configured
+with the new tag, that the service's `/health` reports it as `version` on its
+`run.app` address (allowing five minutes for a cold start), and that `/ready`
+answers 200. The probes lack the `z` because Cloud Run's front end reserves some
+such paths; `/healthz` and `/readyz` still answer too.
 It then starts one run of each job with its args swapped for `finances selfcheck`,
 which checks the settings, secrets and storage a real run needs and does
 nothing else, and waits for each to succeed.
@@ -198,13 +203,55 @@ Images are published to `ghcr.io/jay-withers/finances/finances` by
 the commit SHA and never with a moving tag, matching [health][health] and
 [market-agent][ma].
 
-The app is served at `finances.jaywithers.uk` with an Azure-managed
-certificate. Its DNS records are in
-[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare)
-(`make dns` prints what they should be), and binding the certificate is a
-manual `make bind-domain` after the apply. See
-[terraform/README.md](terraform/README.md) for the first apply, the secrets
-and the domain.
+The app is served at `finances.jaywithers.uk`, a Cloud Run domain mapping with a
+Google-managed certificate. The mapping is made by hand (see
+[First-time setup](#first-time-setup)), and `custom_domain_name` in
+`environments/dev.tfvars` is the name the digest links to. Its CNAME to
+`ghs.googlehosted.com` is the `finances` entry in
+[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only.
+`make url` prints the address in use. See [terraform/README.md](terraform/README.md)
+for what Terraform creates.
+
+## First-time setup
+
+Ordering-sensitive, and the reason `make deploy` waits until the end:
+
+1. gcp-landingzone's bootstrap and foundation, and this repo's `gcp` block in
+   [jay-withers/github-repos](https://github.com/jay-withers/github-repos),
+   which puts `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` on the
+   `dev` environment.
+2. Run `cd-terraform` from the Actions tab.
+3. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
+   `RESEND-API-KEY`, `DIGEST-EMAIL-TO` and the backup's `R2-ACCESS-KEY-ID`,
+   `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)).
+4. **The GHCR package must be public**: there is no pull secret.
+5. Copy the data from Azure, once, with edits frozen (see below).
+6. Run `cd-publish` with a release tag. Until then the service serves the
+   placeholder and the jobs do nothing.
+7. Create the domain mapping once, signed into `gcloud` as an owner of
+   `jaywithers.uk` in Search Console. Terraform doesn't manage it, because the
+   pipeline identity isn't an owner.
+
+   ```bash
+   gcloud beta run domain-mappings create --service=finances --domain=finances.jaywithers.uk \
+     --region=europe-west1 --project=jaywithers-finances-dev
+   ```
+8. Point the `finances` DNS record at `ghs.googlehosted.com`. TLS errors for up
+   to an hour are expected while Google issues the certificate.
+
+### Moving the data from Azure
+
+`scripts/migrate-from-azure.sh` copies `finances.json` and the secrets from the
+Azure Key Vault and storage account in `rg-finances-dev` to the bucket and
+Secret Manager here (`az login` and `gcloud auth login` first). Stop editing in
+the old app, run it before the first release deploys, and compare what the new
+app shows with the old. It never replaces something that differs unless that one
+name is given with `--overwrite`, so re-running it is safe, and values are piped
+through shell variables, never to disk or a command line. A secret missing from
+the vault is named at the end, to be set by hand.
+
+The session cookie is unchanged (`finances_session`), but the cookie key
+derives from the passcode, which is copied as it is, so sessions survive.
 
 ## CI/CD
 
@@ -221,15 +268,14 @@ SHA.
   deployed as above.
 - **cd-terraform**: plans dev on merge and opens a `terraform-pending` issue;
   **Actions → cd-terraform → Run workflow** applies it.
-- **schedule-drift**: a nightly plan of dev, recorded in the platform's
-  `OpsEvents_CL` table. **manual-terraform-unlock** releases a stuck state
-  lock.
+- **schedule-drift**: a nightly plan of dev, recorded as an event for the
+  dashboards. **manual-terraform-unlock** releases a stuck state lock.
 
 ## Backups
 
-The document is one blob in one LRS storage account. Versioning, soft delete
-and the delete lock cover a bad write or a slip of the hand, but not losing
-the subscription. So the **backup job** (`finances backup`, 02:45 UTC daily)
+The document is one object in one regional bucket. Versioning, soft delete and
+gcp-landingzone's deny policy on deleting buckets cover a bad write or a slip of
+the hand, but not losing the project. So the **backup job** (`finances backup`, 02:45 UTC daily)
 copies `finances.json` to the cloudflare repo's R2 bucket `jw-app-backups`,
 encrypted with [age](https://age-encryption.org). It works the same way as
 health's:
@@ -243,15 +289,15 @@ Nothing is overwritten: a rerun adds a copy beside the earlier ones.
 Each copy is encrypted to two keys. One is **the owner's**, whose public half
 is `backup_age_recipient` in `environments/dev.tfvars` (the same key as
 health's) and whose private half lives only in a password manager. The other
-is a **drill key** in Key Vault (`BACKUP-AGE-DRILL-KEY`). After every upload
+is a **drill key** in Secret Manager (`BACKUP-AGE-DRILL-KEY`). After every upload
 the job downloads the copy, decrypts it with the drill key, checks it matches
 byte for byte and parses it as a `Document`. Any failure fails the job, and
-the platform's job-failure alert fires.
+the project's job-failure alert emails.
 
 **Setup (once):** put the R2 token's two halves (an Account API token with
-**Object Read & Write** on `jw-app-backups` only; health's works) in Key
-Vault as `R2-ACCESS-KEY-ID` and `R2-SECRET-ACCESS-KEY`, and generate the drill
-key straight into Key Vault. `make secrets` prints all three commands. Do it
+**Object Read & Write** on `jw-app-backups` only; health's works) in Secret
+Manager as `R2-ACCESS-KEY-ID` and `R2-SECRET-ACCESS-KEY`, and generate the drill
+key straight into Secret Manager. `make secrets` prints all three commands. Do it
 **before** a release with the backup job deploys: the job's selfcheck checks
 them, so a missing one fails the smoke test and rolls the release back.
 
@@ -265,9 +311,8 @@ LOCAL_STATE_PATH=finances.json uv run finances show | head
 rm ~/backup.key
 ```
 
-Put it back with `az storage blob upload --auth-mode login --overwrite` into
-the container `make show` reads, or into a new storage account after a
-rebuild.
+Put it back with `gcloud storage cp finances.json gs://jaywithers-finances-dev-state/finances.json`
+into the bucket `make show` reads, or into a new one after a rebuild.
 
 [health]: https://github.com/jay-withers/health
 [ma]: https://github.com/jay-withers/market-agent

@@ -8,11 +8,11 @@ code in this repository.
 ## What this repo does
 
 A household finance tracker (savings pots, payday transfers, debt, renewals, wealth)
-replacing `Finances_3.xlsx`. One container app (`finances serve`) and one
-scheduled job (`finances digest`, Sundays 17:00 UTC) on the **shared** Container
-Apps environment from
-[jay-withers/azure-container-apps](https://github.com/jay-withers/azure-container-apps),
-with its own identity, Key Vault and storage account. Shaped like
+replacing `Finances_3.xlsx`. One service (`finances serve`) and two scheduled
+jobs (`finances digest`, Sundays 17:00 UTC, and the nightly `finances backup`) on
+Google Cloud Run, in its own project (`jaywithers-finances-dev`, from gcp-landingzone) with its own
+service account, Secret Manager secrets and state bucket. It moved from Azure
+Container Apps in December 2026. Shaped like
 [health](https://github.com/jay-withers/health): when in doubt, follow it.
 
 ## Decisions not to re-litigate
@@ -102,28 +102,33 @@ with its own identity, Key Vault and storage account. Shaped like
   page is shown. The digest's links still point at the section roots.
 - **Money wraps nowhere.** The `money` filter puts a word joiner after the
   minus so a browser won't break "-£1,234" in two; tests strip `\u2060`.
-- **There is no database.** The whole document is one JSON blob, read whole and
-  written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
+- **There is no database.** The whole document is one JSON object in a bucket, read
+  whole and written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 
 ## Storage: the inversion from repo-agent
 
 `store.py` comes from health (which adapted repo-agent's), and **the error
 handling is deliberately the opposite of repo-agent's**: reads raise, writes
-raise, and the only tolerated absence is a blob that has never existed. An
+raise, and the only tolerated absence is an object that has never existed. An
 empty document returned on a bad read would show the savings as zero and the
 next save would write that back.
 
-- **Every write carries the ETag from its read.** No ETag means create-only.
-  A lost race is `ConflictError`, and `update()` retries once against the newer
+- **Every write carries the generation from its read.** No generation means
+  create-only (`if_generation_match=0`). A lost race is `ConflictError`, and `update()` retries once against the newer
   document. Two people share the passcode, so this race is real.
 - **`update(change)` may call `change` twice**, so it must be pure: no I/O, and
   no `new_id()` for anything outside the document it is handed.
-- **The storage account has `prevent_destroy` and a `CanNotDelete` lock.** The
-  pipeline can create the lock but not remove it; that is github-repos'
-  `manual-remove-lock` workflow, run by hand. While it stands, ARM deletes of
-  anything in the account fail, containers included.
-- `tests/test_store.py` covers all of this against a fake `BlobClient`. A change
-  to `store.py` needs a test there.
+- **A missing bucket is not a first run.** A 404 on the object is a first run only
+  if listing the bucket works; a mistyped or deleted bucket raises.
+- **On Cloud Run an unset `STATE_BUCKET` raises**, rather than falling back to the
+  local file, which goes with the instance. `settings.on_cloud_run()` (`K_SERVICE`
+  or `CLOUD_RUN_JOB`) is how the store tells.
+- **The bucket has `prevent_destroy`, versioning and a 30-day soft delete**, and
+  gcp-landingzone's deny policy stops a bucket delete. Every save is a version.
+- `tests/test_store.py` covers all of this against a fake `google.cloud.storage`
+  client that enforces generation preconditions, plus the real library against a
+  stubbed HTTP session (the conflict check rests on what the library reports and
+  sends back). A change to `store.py` needs a test there.
 - **`integrity.check` is the document's rules** (unique ids, no orphaned entry or
   snapshot, a payday run names only live entries, one run per month, a spend is
   never positive and a deposit or payday never negative). `store.save` refuses a
@@ -133,7 +138,7 @@ next save would write that back.
   nightly. **A new rule should hold for the live document**, or the backup
   fails every night until it's fixed: add it with the route change that keeps
   it, and fix any stored violation first. Problems name ids, never an
-  amount, a name or a note: they reach Log Analytics.
+  amount, a name or a note: they reach Cloud Logging.
 
 ## Shared code: appkit, and the copies that remain
 
@@ -143,35 +148,41 @@ CSP nonce), `appkit.csrf` (refuses cross-site POSTs, and the login form's
 `csrf_token`, checked before the passcode; tests sign in through
 `login_data()`), `appkit.manifest` (`/manifest.json`, opening on `/`),
 `appkit.passcode` (`api/deps.py` only names the cookie),
-`appkit.keyvault` (`settings.py` keeps `Settings` and the cached
-`secret`/`optional_secret`/`credential` wrappers the tests clear),
+`appkit.secretmanager` (`settings.py` keeps `Settings` and the cached
+`secret`/`optional_secret`/`storage_client` wrappers the tests clear),
 `appkit.backup` and `appkit.selfcheck` (`backup.py` and `selfcheck.py` keep
 what is finances'). It is pinned by tag in `pyproject.toml`'s
 `[tool.uv.sources]` (the builder image carries git). **Fix a bug in those in
 appkit, with its regression test there**; Renovate then raises the tag bump
-here, `uv lock` included. appkit's loggers aren't `finances`, so their lines reach
-Log Analytics as console logs, not App Insights traces.
+here, `uv lock` included. appkit's lines reach Cloud Logging through the same root
+handler as finances' own.
 
 The rest are still copies, each with a header naming where it came from. Fix a
 bug in every copy.
 
-- `telemetry.py`: from health ← repo-agent ← market-agent.
+- `telemetry.py`: from health. Logging only: JSON on stdout when `on_cloud_run()`
+  so Cloud Logging reads each line's severity, plain text otherwise. It is
+  configured in `cli.main` and again at the bottom of `api/main.py`, because
+  `--reload` serves from a child that only imports the app.
 - `mailer.py`: from market-agent. security-testing's `mailer.py` is adapted
   from this one ("fix contract bugs in both").
 - `scripts/check-tf-standards.sh`: shared verbatim with the Terraform repos.
 
-The smoke test is not a copy: `make smoke` fetches `scripts/smoke.sh` from
-jay-withers/workflows at the commit `cd-publish.yml` pins
+The smoke test is not a copy: `make smoke` fetches `scripts/smoke-cloud-run.sh`
+from jay-withers/workflows at the commit `cd-publish.yml` pins
 `container-apps-deploy.yml` to, so change it there. `browser-check: true`
 there also loads the login page in Chromium on every release and rolls back
 on a console error. `/healthz` and `/readyz` come from `appkit.health`
-(`api/main.py`'s `_ready` is finances' readiness read).
+(`api/main.py`'s `_ready` is finances' readiness read). **Cloud Run's front end
+may answer some `...z` paths itself**, so `_alias_probes` serves the same two
+handlers at `/health` and `/ready`, and the smoke script, the service's probes
+and Terraform use those.
 
 ## The passcode gate
 
-One shared passcode (`APP-PASSCODE` in Key Vault) and an HMAC-signed cookie
-lasting thirty days. Not Entra: Container Apps auth needs `azapi`, which the
-estate doesn't use, and the data is a household's, not a person's. **The gate
+One shared passcode (`APP-PASSCODE` in Secret Manager) and an HMAC-signed cookie
+lasting thirty days. Not a Google identity: the data is a household's, not a
+person's. **The gate
 defaults on, so a missing passcode fails closed.** The cookie key derives from
 the passcode unless `COOKIE_SECRET` is set, so rotating the passcode signs
 everyone out.
@@ -182,11 +193,15 @@ security-testing scan reports any missing header.
 
 ## Secrets and settings
 
-Secrets resolve from the environment, then `.env`, then Key Vault
+Secrets resolve from the environment, then `.env`, then Secret Manager
 (`secret("RESEND-API-KEY")` reads `$RESEND_API_KEY` first). That is what makes
-`make run` work with no Azure, and why Terraform creates **no**
-`azurerm_key_vault_secret` and no Container Apps Key Vault reference: `make
-secrets` prints the `az` commands to set them by hand.
+`make run` work with no Google Cloud, and why Terraform creates secret
+*containers* but **no** `google_secret_manager_secret_version`: `make secrets`
+prints the `gcloud` commands to set them by hand. Access is granted per secret,
+so a secret missing from `locals.tf`'s `secret_ids` reads as PermissionDenied,
+which raises even for an optional one; `tests/test_makefile.py` checks the list
+against what the code reads. Changing a secret needs a restart (the passcode is
+resolved at start-up, and values are cached).
 
 `selfcheck.SECRETS` / `OPTIONAL_SECRETS` must list every secret the digest
 reads, and `BACKUP_SECRETS` every secret the backup job reads (checked only in
@@ -202,23 +217,23 @@ email, no writes.
   script and `args` picks the subcommand. market-agent took a full outage in
   September 2026 from a stale `command` under `ignore_changes`.
 - `import` is the one-off spreadsheet migration (`make import FILE=...`, local
-  by default, `REMOTE=1` for the blob). It has run. Its tests against the real
+  by default, `REMOTE=1` for the bucket). It has run. Its tests against the real
   spreadsheet skip because the file was removed once the import was verified;
   the rest run against a synthetic workbook `tests/test_importer.py` builds in
   the sheet's layout (plain values, at the cell addresses `reconcile()` reads).
   Don't build on it.
 - `seed` writes invented sample data and refuses to run when
-  `STATE_CONTAINER_URL` is set.
+  `STATE_BUCKET` is set.
 - **The digest tells the app's story, not its own.** Its attention list is
   `calc.attention` (Today's), its income split `calc.income_split`
   (Insights') and its money out by category `calc.outgoings_by_category`
   (In / Out's), so compute a new figure for it in `calc.py`, never in
   `digest.py`.
-- **The digest logs a line on every run, including a quiet one.** The platform
-  can see a crashed job but not a schedule that never fired, so silence must
+- **The digest logs a line on every run, including a quiet one.** Cloud Run can
+  see a crashed job but not a schedule that never fired, so silence must
   never be a normal outcome. `mailer.send` never raises, for the same reason.
 - **`/healthz` answers from memory; `/readyz` reaches the document.** A liveness
-  probe that touched storage would turn a blob blip into a restart loop.
+  probe that touched storage would turn a bucket blip into a restart loop.
   `/healthz` must keep reporting `version` from `IMAGE_TAG`: the smoke test
   checks it. The tag, trimmed, shows beside the name in the header of every
   signed-in page (the `app_version` template global and `base.html`'s
@@ -226,50 +241,61 @@ email, no writes.
   page (`login.html` empties the block; a new public page should too). That is
   a choice about the page, not a secret, since `/healthz` reports it to anyone.
 
-## Deploys: az cli, not terraform apply
+## Deploys: gcloud, not terraform apply
 
-Terraform creates the app and job on dev-containers' `placeholder:latest`, never
-a guessed release tag. After that, `image` **and the whole `env` map** sit under
-`ignore_changes` and `make deploy IMAGE_TAG=vX.Y.Z` owns them. So a change to
-any value in `common_env` needs a `make deploy` to reach a running revision,
-even though `terraform plan` shows no diff. Moving tags (`latest`, `main`) are
-rejected: Container Apps makes no new revision for an unchanged template.
+Terraform creates the service and jobs on dev-containers' `placeholder:latest`
+(through gcp-landingzone's Artifact Registry proxy of ghcr.io, which Cloud Run
+needs), never a guessed release tag. After that, `image` **and the whole `env`
+map** sit under `ignore_changes` and `make deploy IMAGE_TAG=vX.Y.Z` owns them.
+So a change to any value in `common_env` needs a `make deploy` to reach a
+running revision, even though `terraform plan` shows no diff (`deploy` sets
+`STATE_BUCKET` and, on the backup job, the `BACKUP_*` values from outputs, so a
+new env var needs adding there too). Moving tags (`latest`, `main`) are
+rejected: a rollback names the tag that was live. Each job's env carries
+`CONTAINER_APP_JOB_NAME`, which is what makes the placeholder exit instead of
+serving until the task times out.
 
 On merge, `cd-tag` tags a release and calls `cd-publish` when `src/`,
 `Dockerfile`, `pyproject.toml` or `uv.lock` changed (keep that list in step with
 `ci-container-build.yml`'s filter and the Dockerfile's `COPY` lines).
 `cd-publish` pushes the image and deploys it to dev through the shared
-`container-apps-deploy.yml`: `make deployed-tag`, `make deploy`, `make smoke`
-(the app's `/healthz` and `/readyz`, then one `selfcheck` run of the job), and a
+`container-apps-deploy.yml` with `cloud: gcp`: `make deployed-tag`, `make deploy`,
+`make smoke` (the service's `/health` and `/ready`, then one `selfcheck` run of each job), and a
 rollback to the recorded tag on failure, raising a `deploy-failed` issue.
 Rolling back moves the image only, so **a release must not change the stored
 document in a way the previous version can't read.**
 
 ## Terraform
 
-- The environment and Application Insights are resolved **by name**
-  in `data.tf`, never by remote state. The resource group is github-repos'
-  (`create_resource_groups`), read by data source. Only `dev` exists, because
-  a plan against an environment the platform hasn't applied fails.
+- Google provider, gcs backend (`jaywithers-tfstate`, prefix `finances/dev`).
+  The project, its APIs and the deploy identity come from gcp-landingzone, and the
+  `dev` environment's `GCP_*` variables from github-repos, so this root creates no
+  project IAM: a grant that needs it belongs in gcp-landingzone. Only `dev` exists.
+- `terraform test` (`terraform/tests/finances.tftest.hcl`, run by `ci-terraform`'s
+  `test-directories`) pins what matters: a private versioned bucket, one
+  instance at most, `args` and no `command`, the crons, a grant per secret, the
+  backup alert's metric, and the alert address kept sensitive.
 - File layout is enforced by `scripts/check-tf-standards.sh`:
   `locals`/`variable`/`output`/`data` blocks in matching files or topic-scoped
-  variants (`main.container-apps.tf`, `variables.optional.tf`), and
+  variants (`main.cloud-run.tf`, `variables.optional.tf`), and
   `terraform{}`/`provider{}` in `versions.tf`. Required inputs go in
   `variables.required.tf`.
 - `.terraform.lock.hcl` needs hashes for linux_amd64, linux_arm64 and
   darwin_arm64, or CI's `init` rewrites it and pre-commit fails.
-- **Grants go to explicit object IDs** (`key_vault_administrator_object_ids`),
-  never to "whoever applies", or every pipeline run would try to move them to
-  itself. They aren't committed: CI reads
-  `TF_VAR_KEY_VAULT_ADMINISTRATOR_OBJECT_IDS`, which github-repos sets on the
-  `dev` environment, and a local plan needs it exported.
-- The custom domain is a local `make apply` plus `make bind-domain`
-  (provider bug #27362). Its DNS records live in jay-withers/cloudflare's
-  `app_domains`, and must resolve before the apply that issues the certificate.
-- The digest cron (`digest_cron_expression`) is UTC, and
-  `schedule_trigger_config` is ForceNew: changing it replaces the job, which
-  then runs the placeholder until the next deploy. Re-run `cd-publish` with
-  the current tag after any apply that creates or replaces a workload.
+- **The alert address stays out of the repo** (`alert_email_address`, sensitive):
+  CI reads `TF_VAR_ALERT_EMAIL_ADDRESS`, which github-repos sets on the `dev`
+  environment, and a local plan needs it exported.
+- **The domain mapping is a hand step**, since only an owner of the domain can
+  create one (see the README's First-time setup). Its DNS record lives in
+  jay-withers/cloudflare's `app_domains`, pointing at `ghs.googlehosted.com`.
+- The digest cron (`digest_cron_expression`) is UTC (the Scheduler job is given
+  `Etc/UTC`). Changing it only updates the Scheduler job.
+- The Azure resources, state and identity were left untouched as the rollback
+  when this moved; retiring them is a later step in the plan, not this repo's job.
+- `scripts/migrate-from-azure.sh` is the one-off copy of the document and secrets
+  (tested against stub `az` and `gcloud` in `tests/test_migrate.py`). It never
+  replaces what differs unless that name is given with `--overwrite`. Delete it,
+  with its test, once the Azure side is gone.
 
 ## Testing
 
@@ -277,9 +303,9 @@ document in a way the previous version can't read.**
 ["error"]`, with one ignore for starlette's `TestClient` import (health and
 market-agent carry the same one).
 
-- `conftest.py` clears `STATE_CONTAINER_URL`, `KEY_VAULT_URI` and
-  `APPLICATIONINSIGHTS_CONNECTION_STRING`, stubs `.env`, points
-  `LOCAL_STATE_PATH` at a tmp file and clears the `settings()`/`secret()`
+- `conftest.py` clears `STATE_BUCKET`, `GCP_PROJECT`, `K_SERVICE` and
+  `CLOUD_RUN_JOB`, stubs `.env`, points
+  `LOCAL_STATE_PATH` at a tmp file and clears the `settings()`/`secret()`/`storage_client()`
   caches around every test. A test that sets one of those must clear the cache
   itself.
 - `TestClient` uses `https://testserver`. The session cookie is `Secure`, and
@@ -293,7 +319,7 @@ market-agent carry the same one).
   pot. An autouse fixture fails any journey that leaves a console error; a
   CSP block is one, so **an inline script without its nonce fails here**.
   Add a new screen to `PAGES`. The server is session-scoped and starts
-  before `_isolated`, so its `env` sets the Azure variables empty itself
+  before `_isolated`, so its `env` sets those variables empty itself
   (empty, not removed, or `Settings` would read a `.env`). Journeys share
   one document, so make what a test writes unique. Locally they skip without
   Chromium (`make e2e` installs it); CI installs it (ci-python's
@@ -317,7 +343,7 @@ market-agent carry the same one).
 - **Total coverage must stay at 90% or more** (`coverage-min` in
   `ci-python.yml`), and so must the lines a PR changes. The table is in the
   job summary, not a PR comment. `pytest-cov` is not a dependency; the shared
-  workflow injects it. For a change to the blob path, the fake `BlobClient` in
+  workflow injects it. For a change to the bucket path, the fake storage client in
   `test_store.py` is the right test, since it checks what the code sends, not
   that a mock was called.
 
@@ -333,8 +359,7 @@ that only asserts a mock; test the behaviour.
   `python-app`, which **must be the same version**. The builder is built FROM
   the runtime, so they share one interpreter; a mismatch once gave health an
   image with no site-packages on `sys.path`.
-- Build `--platform linux/amd64` (the Makefile does). Container Apps is
-  amd64-only.
+- Build `--platform linux/amd64` (the Makefile does). Cloud Run is amd64-only.
 
 ## CI
 
@@ -344,7 +369,7 @@ SHA with the tag as a comment:
 
 - `ci-pre-commit` (`pre-commit / Pre-commit`), `ci-python` (`test / Test`,
   on `mise.toml`'s Python), `ci-codeql`.
-- `ci-terraform`: validate (`terraform / Terraform`), then a dev plan commented
+- `ci-terraform`: validate and `terraform test` (`terraform / Terraform`), then a dev plan commented
   on the PR, behind the always-reporting `terraform-plan` gate.
 - `ci-container-build`: builds the image behind the `container-build` gate,
   and checks its Python is the one `mise.toml` pins, which local runs and CI
@@ -352,26 +377,25 @@ SHA with the tag as a comment:
 - `cd-tag` → `cd-publish`, as above.
 - `cd-terraform`: plans dev on merge. A plan with changes opens a
   `terraform-pending` issue, and the user applies by running `cd-terraform`
-  from the Actions tab. Never `make apply` except for the custom domain or a
-  grant outside `rg-finances-dev`.
+  from the Actions tab. Never `make apply`.
 - `schedule-drift`, `manual-terraform-unlock`: the estate's standard pair.
 
 Required checks are set in github-repos, not here.
 
 ## The backup job: keep these true
 
-`finances backup` (backup.py, main.container-apps-job.backup.tf) runs
+`finances backup` (backup.py, main.cloud-run-job.backup.tf) runs
 appkit's backup job over finances' one document.
 README's Backups section covers setup and restoring.
 
-- **Copy bytes, not the model.** `store.load_raw` returns the blob exactly as
+- **Copy bytes, not the model.** `store.load_raw` returns the object exactly as
   stored. Round-tripping through `Document` would back up what *this* version
   writes, and a field it drops would be lost from every copy.
 - **Never delete from the bucket here.** R2's lifecycle rules (cloudflare
   repo) are the only retention. The R2 token is Object Read & Write on that
   one bucket.
-- **The owner's private key never goes near Azure or CI.** The drill key is
-  separate, and readable only by what can already read the blob.
+- **The owner's private key never goes near Google Cloud or CI.** The drill key is
+  separate, and readable only by what can already read the object.
 - The R2 keys and the drill key are in `selfcheck.BACKUP_SECRETS`, checked
   only in the job given `BACKUP_BUCKET`. Set them before the first release
   that has the job, or its selfcheck fails the smoke test and rolls back.
