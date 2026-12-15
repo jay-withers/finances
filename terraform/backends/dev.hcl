@@ -2,7 +2,7 @@
 #
 # The container must exist before the first init; see the README.
 resource_group_name  = "rg-tfstate-shared"
-storage_account_name = "sttfsharedjw"
+storage_account_name = "sttfsharedjw2"
 container_name       = "finances"
 key                  = "dev.terraform.tfstate"
 
