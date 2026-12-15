@@ -35,8 +35,10 @@
   <button type="submit">Add</button>
 </form>
 <script nonce="{{ request.state.csp_nonce }}">
-  const rolling = document.querySelector('input[name="rolling"]');
-  const date = document.getElementById("expires_on");
-  rolling.addEventListener("change", () => { date.required = !rolling.checked; });
+  (() => {
+    const rolling = document.querySelector('input[name="rolling"]');
+    const date = document.getElementById("expires_on");
+    if (rolling && date) rolling.addEventListener("change", () => { date.required = !rolling.checked; });
+  })();
 </script>
 {% endblock %}

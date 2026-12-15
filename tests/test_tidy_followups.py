@@ -132,15 +132,23 @@ def test_transfer_with_no_other_pot_goes_back_to_the_pot_and_says_why(client, st
 # --- the notice cookie --------------------------------------------------------
 
 
-def _request(scheme: str) -> Request:
+def _request(host: str) -> Request:
     return Request(
-        {"type": "http", "scheme": scheme, "server": ("x", 80), "path": "/", "headers": []}
+        {
+            "type": "http",
+            "scheme": "http",
+            "server": (host, 80),
+            "path": "/",
+            "headers": [(b"host", host.encode())],
+        }
     )
 
 
-def test_the_notice_cookie_is_secure_only_on_https():
-    assert routes.notice_cookie_flags(_request("https"))["secure"] is True
-    assert routes.notice_cookie_flags(_request("http"))["secure"] is False
+def test_the_notice_cookie_is_secure_except_on_a_local_address():
+    # Behind the platform's ingress the app sees plain http, so Secure is the default.
+    assert routes.notice_cookie_flags(_request("finances.jaywithers.uk"))["secure"] is True
+    assert routes.notice_cookie_flags(_request("localhost"))["secure"] is False
+    assert routes.notice_cookie_flags(_request("127.0.0.1"))["secure"] is False
 
 
 def test_a_save_sets_the_notice_cookie_secure_on_https(client, stored):

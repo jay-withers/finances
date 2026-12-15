@@ -198,7 +198,11 @@ _NOTICES = {
 
 def notice_cookie_flags(request: Request) -> dict[str, Any]:
     """Set and delete must agree, or a browser keeps the cookie it was told to drop."""
-    return {"httponly": True, "samesite": "lax", "secure": request.url.scheme == "https"}
+    return {
+        "httponly": True,
+        "samesite": "lax",
+        "secure": request.url.hostname not in ("localhost", "127.0.0.1"),
+    }
 
 
 def _done(
