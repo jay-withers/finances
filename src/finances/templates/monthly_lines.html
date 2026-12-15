@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} &middot; finances{% endblock %}
+{% block subtitle %}In / Out &middot; {{ title }} &middot; {{ total | money }}{% endblock %}
+{% block body %}
+
+{# Read only, like the pots list: a line opens on its own page, already in
+   edit mode. #}
+{% macro rows(lines) %}
+  {% for line in lines %}
+    <tr class="{{ '' if line.active else 'dim' }}">
+      <td class="tap"><a href="/monthly/{{ line.id }}">{{ line.name or 'Unnamed line' }}</a>
+        {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
+      <td class="num">{{ line.amount_pence | money }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="2" class="muted">Nothing yet.</td></tr>
+  {% endfor %}
+{% endmacro %}
+
+
+{% if side == 'income' %}
+<table>
+  <tbody>{{ rows(doc.income) }}</tbody>
+  <tfoot><tr><th>Total</th><th class="num">{{ total | money }}</th></tr></tfoot>
+</table>
+{% else %}
+{# Grouped by category (`calc.outgoings_by_category`), each heading with what
+   it costs a month. #}
+<table>
+  {% for group in groups %}
+  <tbody>
+    <tr class="group"><th>{{ group.label }}</th><th class="num">{{ group.amount_pence | money }}</th></tr>
+    {{ rows(group.lines) }}
+  </tbody>
+  {% else %}
+  <tbody>{{ rows([]) }}</tbody>
+  {% endfor %}
+  <tfoot>
+    <tr><th>Total</th><th class="num">{{ total | money }}</th></tr>
+  </tfoot>
+</table>
+{% endif %}
+{% endblock %}

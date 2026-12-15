@@ -465,7 +465,9 @@ def test_a_cleared_transfer_amount_can_be_typed_again(client, stored):
 )
 def test_a_valuation_missing_a_figure_is_refused(client, stored, company, typed):
     account = next(a for a in stored.wealth_accounts if a.company == company)
-    response = submit(client, "/wealth", f"/wealth/{account.id}/snapshot", **typed)
+    response = submit(
+        client, f"/wealth/{account.id}/snapshot", f"/wealth/{account.id}/snapshot", **typed
+    )
     assert response.status_code == 422
     refused = form(response.text, f"/wealth/{account.id}/snapshot")
     assert "last valuation had" in refused.text or "Type a figure" in refused.text
@@ -478,21 +480,21 @@ def test_an_older_valuation_needs_only_the_figures_it_has(client, stored):
     army = next(a.id for a in stored.wealth_accounts if a.company == "Army")
     older = {"current": "100", "projection": ""}
     action = f"/wealth/{army}/snapshot"
-    assert submit(client, "/wealth", action, as_of="2026-07-17", **older).status_code == 422
-    assert submit(client, "/wealth", action, as_of="2026-07-16", **older).status_code == 200
+    assert submit(client, action, action, as_of="2026-07-17", **older).status_code == 422
+    assert submit(client, action, action, as_of="2026-07-16", **older).status_code == 200
     assert calc.projection_total(reload()) == calc.projection_total(stored)
 
 
 def test_a_valuation_cannot_be_dated_after_today(client, stored):
     """It would be the newest until then, hiding every real one."""
     action = f"/wealth/{stored.wealth_accounts[0].id}/snapshot"
-    assert submit(client, "/wealth", action, as_of="2026-12-05").status_code == 422
-    assert submit(client, "/wealth", action, as_of="2026-12-03").status_code == 200
+    assert submit(client, action, action, as_of="2026-12-05").status_code == 422
+    assert submit(client, action, action, as_of="2026-12-03").status_code == 200
 
 
 def test_a_valuation_of_zero_is_a_figure(client, stored):
     pension = stored.wealth_accounts[0]
-    submit(client, "/wealth", f"/wealth/{pension.id}/snapshot", current="0")
+    submit(client, f"/wealth/{pension.id}/snapshot", f"/wealth/{pension.id}/snapshot", current="0")
     assert calc.wealth_total(reload()) == 0
 
 
@@ -501,7 +503,9 @@ def test_a_valuation_of_zero_is_a_figure(client, stored):
 
 def test_every_delete_is_behind_a_yes_delete_step(client, stored):
     seen = 0
-    pages = ["/payday", "/wealth", *(f"/pots/{p.id}" for p in stored.pots)]
+    pages = ["/payday", *(f"/pots/{p.id}/ledger" for p in stored.pots)]
+    for account in stored.wealth_accounts:
+        pages += [f"/wealth/{account.id}/history", f"/wealth/{account.id}/edit"]
     pages += [f"/monthly/{stored.income[0].id}", f"/renewals/{stored.renewals[0].id}"]
     for page in pages:
         for found in forms(client.get(page).text):
@@ -522,7 +526,7 @@ def test_every_delete_is_behind_a_yes_delete_step(client, stored):
 @pytest.mark.parametrize(("name", "why"), [("Holidays", "still holds £1,275"), ("Car", "£100")])
 def test_a_pot_with_a_balance_cannot_be_archived(client, stored, name, why):
     path = f"/pots/{pot(stored, name)}"
-    response = submit(client, path, f"{path}/edit", archived="1", monthly="77")
+    response = submit(client, f"{path}/edit", f"{path}/edit", archived="1", monthly="77")
     assert response.status_code == 422
     assert why in response.text
     fields = form(response.text, f"{path}/edit").fields
@@ -532,8 +536,8 @@ def test_a_pot_with_a_balance_cannot_be_archived(client, stored, name, why):
 
 def test_an_empty_pot_can_be_archived(client, stored):
     path = f"/pots/{pot(stored, 'Car')}"
-    submit(client, path, f"{path}/entry", amount="100", kind="deposit")
-    submit(client, path, f"{path}/edit", archived="1")
+    submit(client, f"{path}/entry", f"{path}/entry", amount="100", kind="deposit")
+    submit(client, f"{path}/edit", f"{path}/edit", archived="1")
     assert next(p for p in reload().pots if p.name == "Car").archived
 
 
@@ -542,15 +546,14 @@ def test_a_pot_archived_with_money_before_still_counts_everywhere(client, stored
     store.save(stored)
     page = client.get("/pots").text
     total = "£7,475"  # 1,275 - 100 + 6,300
-    assert total in page[: page.index("By month")]
-    assert total in page[page.index("By month") :]
-    # The rows above the total include it, so they add up.
-    assert "Holidays</a>" in page[: page.index("<tfoot>")]
+    assert total in page
+    # A tile for it, so the tiles add up to the total.
+    assert 'class="label">Holidays</div>' in page
     assert total in client.get("/").text
     assert "across 3" in visible(page)
     # It can still be edited while it stays archived.
     path = f"/pots/{stored.pots[0].id}"
-    submit(client, path, f"{path}/edit", name="Old holidays")
+    submit(client, f"{path}/edit", f"{path}/edit", name="Old holidays")
     assert reload().pots[0].name == "Old holidays"
 
 
@@ -576,34 +579,59 @@ def line(document: Document, name: str) -> str:
 
 
 REFUSED = [
-    ("/pots", "/pots/add", {"name": "   ", "monthly": "5"}, "A pot needs a name."),
-    ("/pots", "/pots/add", {"name": "", "monthly": "5"}, "A pot needs a name."),
-    ("/pots", "/pots/add", {"name": "X", "monthly": "-5"}, "negative"),
-    ("/pots/{pot}", "/pots/{pot}/edit", {"name": "  "}, "A pot needs a name."),
-    ("/pots/{pot}", "/pots/{pot}/edit", {"monthly": ""}, "Type an amount"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "0", "note": "x"}, "zero records nothing"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "", "note": "x"}, "Type an amount"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "-", "note": "x"}, "a number"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "5", "on": "0026-12-01"}, "year"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "5", "on": "2062-12-01"}, "year"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "5", "on": ""}, "Pick a date"),
-    ("/pots/{pot}", "/pots/{pot}/entry", {"amount": "5", "on": "soon"}, "a date"),
-    ("/monthly", "/monthly/add", {"name": " ", "amount": "5"}, "A line needs a name."),
-    ("/monthly", "/monthly/add", {"name": "Gym", "amount": ""}, "Type an amount"),
-    ("/monthly", "/monthly/add", {"name": "Gym", "amount": "-5"}, "negative"),
+    ("/pots/add", "/pots/add", {"name": "   ", "monthly": "5"}, "A pot needs a name."),
+    ("/pots/add", "/pots/add", {"name": "", "monthly": "5"}, "A pot needs a name."),
+    ("/pots/add", "/pots/add", {"name": "X", "monthly": "-5"}, "negative"),
+    ("/pots/{pot}/edit", "/pots/{pot}/edit", {"name": "  "}, "A pot needs a name."),
+    ("/pots/{pot}/edit", "/pots/{pot}/edit", {"monthly": ""}, "Type an amount"),
+    (
+        "/pots/{pot}/entry",
+        "/pots/{pot}/entry",
+        {"amount": "0", "note": "x"},
+        "zero records nothing",
+    ),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "", "note": "x"}, "Type an amount"),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "-", "note": "x"}, "a number"),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "5", "on": "0026-12-01"}, "year"),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "5", "on": "2062-12-01"}, "year"),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "5", "on": ""}, "Pick a date"),
+    ("/pots/{pot}/entry", "/pots/{pot}/entry", {"amount": "5", "on": "soon"}, "a date"),
+    ("/monthly/add", "/monthly/add", {"name": " ", "amount": "5"}, "A line needs a name."),
+    ("/monthly/add", "/monthly/add", {"name": "Gym", "amount": ""}, "Type an amount"),
+    ("/monthly/add", "/monthly/add", {"name": "Gym", "amount": "-5"}, "negative"),
     ("/monthly/{line}", "/monthly/{line}/edit", {"name": " "}, "A line needs a name."),
     ("/monthly/{line}", "/monthly/{line}/edit", {"amount": ""}, "Type an amount"),
     ("/monthly/{line}", "/monthly/{line}/edit", {"amount": "-5"}, "negative"),
-    ("/renewals", "/renewals/add", {"kind": " ", "company": "x"}, "A renewal needs a name."),
-    ("/renewals", "/renewals/add", {"kind": "x", "expires_on": "0026-01-01"}, "year"),
+    ("/renewals/add", "/renewals/add", {"kind": " ", "company": "x"}, "A renewal needs a name."),
+    ("/renewals/add", "/renewals/add", {"kind": "x", "expires_on": "0026-01-01"}, "year"),
     ("/renewals/{renewal}", "/renewals/{renewal}", {"kind": " "}, "A renewal needs a name."),
     ("/renewals/{renewal}", "/renewals/{renewal}", {"notice_days": "soon"}, "whole number"),
-    ("/wealth", "/wealth/accounts/add", {"company": " "}, "An account needs a name."),
-    ("/wealth", "/wealth/accounts/{account}", {"company": " "}, "An account needs a name."),
-    ("/wealth", "/wealth/accounts/{account}", {"target_retirement_year": "48"}, "2000"),
-    ("/wealth", "/wealth/accounts/{account}", {"assumed_growth_rate": "nan"}, "percentage"),
-    ("/wealth", "/wealth/accounts/{account}", {"assumed_growth_rate": "500"}, "percentage"),
-    ("/wealth", "/wealth/{account}/snapshot", {"as_of": "2062-01-01"}, "year"),
+    ("/wealth/add", "/wealth/accounts/add", {"company": " "}, "An account needs a name."),
+    (
+        "/wealth/{account}/edit",
+        "/wealth/accounts/{account}",
+        {"company": " "},
+        "An account needs a name.",
+    ),
+    (
+        "/wealth/{account}/edit",
+        "/wealth/accounts/{account}",
+        {"target_retirement_year": "48"},
+        "2000",
+    ),
+    (
+        "/wealth/{account}/edit",
+        "/wealth/accounts/{account}",
+        {"assumed_growth_rate": "nan"},
+        "percentage",
+    ),
+    (
+        "/wealth/{account}/edit",
+        "/wealth/accounts/{account}",
+        {"assumed_growth_rate": "500"},
+        "percentage",
+    ),
+    ("/wealth/{account}/snapshot", "/wealth/{account}/snapshot", {"as_of": "2062-01-01"}, "year"),
     ("/payday", "/payday/run", {"amount_{pot}": "-5"}, "negative"),
     ("/payday", "/payday/run", {"on": "0026-12-01"}, "year"),
     ("/payday", "/payday/transfers", {"transfer_{transfer}": "-5"}, "negative"),
@@ -652,7 +680,7 @@ def test_a_line_with_a_negative_amount_cannot_move_to_money_out(client, stored):
 
 def test_an_unticked_box_stays_unticked_on_a_refused_form(client, stored):
     path = f"/pots/{pot(stored, 'Car')}"
-    response = submit(client, path, f"{path}/edit", name=" ", counts=None, purpose="debt")
+    response = submit(client, f"{path}/edit", f"{path}/edit", name=" ", counts=None, purpose="debt")
     fields = form(response.text, f"{path}/edit").fields
     assert "counts" not in fields and fields["purpose"] == "debt"
 
@@ -670,7 +698,7 @@ def test_a_lost_race_keeps_what_was_typed(client, stored, monkeypatch):
     def conflicts(_change):
         raise store.ConflictError("the document changed")
 
-    page = client.get("/pots").text
+    page = client.get("/pots/add").text
     monkeypatch.setattr(store, "update", conflicts)
     response = submit(client, page, "/pots/add", name="Boat", monthly="5")
     assert response.status_code == 409
@@ -751,7 +779,11 @@ def test_odd_values_already_stored_still_load_and_show(client, stored):
         assert client.get(path).status_code == 200, path
     # An unnamed pot keeps a link to open and name it from.
     page = client.get("/pots").text
-    link = re.search(rf'<a href="/pots/{stored.pots[0].id}"[^>]*>(.*?)</a>', page, re.S)
+    link = re.search(
+        rf'<a class="tile[^"]*" href="/pots/{stored.pots[0].id}">\s*<div class="label">(.*?)</div>',
+        page,
+        re.S,
+    )
     assert link and link.group(1).strip() == "Unnamed pot"
 
 
@@ -776,8 +808,9 @@ def test_a_growth_rate_shows_as_it_was_typed(client, stored):
     """0.07 * 100 is 7.000000000000001, which the box's own step refuses, so
     the account couldn't be saved again."""
     path = f"/wealth/accounts/{stored.wealth_accounts[0].id}"
-    submit(client, "/wealth", path, assumed_growth_rate="7")
-    assert form(client.get("/wealth").text, path).fields["assumed_growth_rate"] == "7"
+    edit = f"/wealth/{stored.wealth_accounts[0].id}/edit"
+    submit(client, edit, path, assumed_growth_rate="7")
+    assert form(client.get(edit).text, path).fields["assumed_growth_rate"] == "7"
 
 
 def test_a_figure_missing_from_the_latest_valuation_is_the_last_known(client, stored):
@@ -790,10 +823,11 @@ def test_a_figure_missing_from_the_latest_valuation_is_the_last_known(client, st
     store.save(stored)
     assert calc.wealth_total(stored) == 2_367_900
     assert calc.projection_total(stored) == 2_000_000
-    page = client.get("/wealth").text
-    # The account's own row says it too, and from when.
+    page = client.get(f"/wealth/{pension.id}").text
+    # The account's own page says it too, and from when.
     assert "£23,679 from 29 Apr 26" in visible(page)
-    assert form(page, f"/wealth/{pension.id}/snapshot").fields["current"] == "23679.00"
+    new = client.get(f"/wealth/{pension.id}/snapshot").text
+    assert form(new, f"/wealth/{pension.id}/snapshot").fields["current"] == "23679.00"
 
 
 def test_the_trend_ends_on_a_same_day_correction(stored):

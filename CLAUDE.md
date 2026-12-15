@@ -97,6 +97,11 @@ with its own identity, Key Vault and storage account. Shaped like
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees
   with "By month" and Insights. New ones can't be archived until empty.
+- **A save's confirmation is a cookie, not a query string.** The address
+  can then never put text on a page. `main._say_once` clears it after one
+  page is shown. The digest's links still point at the section roots.
+- **Money wraps nowhere.** The `money` filter puts a word joiner after the
+  minus so a browser won't break "-£1,234" in two; tests strip `\u2060`.
 - **There is no database.** The whole document is one JSON blob, read whole and
   written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 

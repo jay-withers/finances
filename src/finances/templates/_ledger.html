@@ -36,10 +36,10 @@
             {% if move %}
               <br><span class="muted">{{ [move, entry.note] | select | join(' \u00b7 ') }}</span>
             {% elif entry.note or entry.kind == 'opening' %}
-              <br><span class="muted">{{ entry.note or 'imported' }}</span>
+              <br><span class="muted">{{ (entry | entry_note) or 'imported' }}</span>
             {% endif %}
           {% else %}
-            {{ move or entry.note or entry.kind }}
+            {{ move or (entry | entry_note) or entry_kinds[entry.kind] }}
             {% if move and entry.note %}<br><span class="muted">{{ entry.note }}</span>{% endif %}
             {% if entry.kind == 'opening' %}<br><span class="muted">imported</span>{% endif %}
           {% endif %}
@@ -51,7 +51,7 @@
         <td class="shrink">
           {# The month, so the page comes back with it still open. The word joiner
              keeps a minus with its amount when the button wraps. #}
-          {% set what = entry.amount_pence | money | replace('-', '-\u2060') %}
+          {% set what = entry.amount_pence | money %}
           {{ delete_step(what ~ (' here and in ' ~ other if other else ''), action='/pots/' ~ pot_id ~ '/entry/' ~ entry.id ~ '/delete' ~ query, hidden={'month': key}) }}
         </td>
         {% endif %}

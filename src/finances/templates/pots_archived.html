@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Archived &middot; finances{% endblock %}
+{% block subtitle %}Savings &middot; Archived{% endblock %}
+{% block body %}
+<table><tbody>
+{% for pot in pots %}
+  <tr class="dim">
+    <td class="tap"><a href="/pots/{{ pot.id }}">{{ pot.name or 'Unnamed pot' }}</a></td>
+    <td class="num">{{ balances[pot.id] | money }}</td>
+  </tr>
+{% else %}
+  <tr><td class="muted">Nothing archived.</td></tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_purpose.html" import purpose_field %}
+{% from "_form.html" import problem %}
+{% block title %}Add a pot &middot; finances{% endblock %}
+{% block subtitle %}Savings &middot; Add a pot{% endblock %}
+{% block body %}
+{% set form = form_at(request, '/pots/add') %}
+<form method="post" action="/pots/add" class="card">
+  {{ problem(form.error) }}
+  <div class="field">
+    <label for="name">Name</label>
+    <input type="text" id="name" name="name" value="{{ form.value('name') }}" required>
+  </div>
+  <div class="field">
+    <label for="monthly">Monthly amount</label>
+    {# Blank or zero means the pot is not topped up on payday: that is how
+       the general savings pot works. #}
+    <input type="number" id="monthly" name="monthly" step="0.01" inputmode="decimal"
+           value="{{ form.value('monthly') }}"
+           placeholder="0 for a pot that is not topped up monthly">
+  </div>
+  {{ purpose_field(form.value('purpose', 'savings')) }}
+  <button type="submit">Add</button>
+</form>
+{% endblock %}

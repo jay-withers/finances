@@ -209,6 +209,7 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
 
     for account in doc.wealth_accounts:
         history = doc.snapshots_for(account.id)  # newest first
+        href = f"/wealth/{account.id}"
         for i, snap in enumerate(history):
             if snap.current_pence is None or not since <= snap.as_of <= today:
                 continue
@@ -217,11 +218,11 @@ def recent_movements(doc: Document, today: date, days: int = 7) -> list[Movement
             )
             if earlier_pence is None:
                 label = f"{account.company} \u00b7 first valuation"
-                moves.append(Movement(snap.as_of, label, snap.current_pence, "/wealth"))
+                moves.append(Movement(snap.as_of, label, snap.current_pence, href))
             else:
                 label = f"{account.company} \u00b7 valuation"
                 change = snap.current_pence - earlier_pence
-                moves.append(Movement(snap.as_of, label, change, "/wealth"))
+                moves.append(Movement(snap.as_of, label, change, href))
 
     return sorted(moves, key=lambda m: m.on, reverse=True)
 
@@ -837,6 +838,8 @@ class Item:
     detail: str = ""
     href: str = "/today"
     urgent: bool = False
+    # A debt warning, which Home's Debt tile repeats.
+    debt: bool = False
 
 
 @dataclass(frozen=True)
@@ -856,9 +859,11 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
         days = (debt.ends_on - today).days
         if days <= settings().default_notice_days:
             wanted = "left to pay" if debt.left_now is None else "still to find"
-            due.append((days, debt.line.name if debt.line else debt.pot.name, debt.left, wanted))
+            name = debt.line.name if debt.line else debt.pot.name
+            href = f"/monthly/{debt.line.id}" if debt.line else f"/pots/{debt.pot.id}"
+            due.append((days, name, debt.left, wanted, href))
     items = []
-    for days, name, left, wanted in sorted(due):
+    for days, name, left, wanted, href in sorted(due):
         if days < 0:
             when = f"was due {plural(-days, 'day')} ago"
         elif days == 0:
@@ -869,8 +874,9 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
             Item(
                 title=name,
                 detail=f"{format_money(left)} {wanted} — {when}",
-                href="/debt",
+                href=href,
                 urgent=days <= 14,
+                debt=True,
             )
         )
     return items
@@ -888,7 +894,7 @@ def attention(doc: Document, today: date) -> Attention:
         items.append(
             Item(
                 title=f"Payday not yet run for {today:%B %Y}",
-                detail=f"{len(payday_pots(doc))} pots to top up",
+                detail=f"{plural(len(payday_pots(doc)), 'pot')} to top up",
                 href="/payday",
                 # A day's grace: the run can't happen before the 28th.
                 urgent=(today - payday_date).days >= 1,
@@ -911,7 +917,8 @@ def attention(doc: Document, today: date) -> Attention:
             detail = f"{detail} \u00b7 {format_money(line.amount_pence)} a month"
             if not line.active:
                 detail = f"{detail}, inactive"
-        items.append(Item(title=renewal.kind, detail=detail, href="/renewals", urgent=days <= 14))
+        href = f"/renewals/{renewal.id}"
+        items.append(Item(title=renewal.kind, detail=detail, href=href, urgent=days <= 14))
 
     items += _debt_warnings(doc, today)
 
@@ -920,10 +927,10 @@ def attention(doc: Document, today: date) -> Attention:
         account, snapshot, age = stale
         items.append(
             Item(
-                title="Wealth figures are out of date",
+                title="Pension figures are out of date",
                 detail=f"{account.company} last updated {snapshot.as_of:%-d %b %Y}"
                 f" — {age} days ago",
-                href="/wealth",
+                href=f"/wealth/{account.id}",
             )
         )
 

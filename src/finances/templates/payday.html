@@ -30,7 +30,7 @@
    button saves the money in and the transfers, and "Record payday" the top-ups
    too. `loaded` is how a page left open doesn't put back old values
    (`forms.PaydayPost`), `seen` the payday whose figures are shown here. #}
-<form method="post" action="/payday/transfers">
+<form method="post" action="/payday/transfers{{ query }}" id="payday">
   {# Enter in any box presses a form's first button, so the first one must
      never be the one that records a payday. #}
   <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
@@ -79,10 +79,10 @@
       {% endif %}
     </table>
     {% if rows and moving %}
-    <button type="submit" formaction="/payday/run" name="as" value="move">Move {{ moving.run_on.strftime('%B') }}'s payday</button>
-    <a class="btn ghost" href="/payday?on={{ boxes['on'] }}">Record a separate payday</a>
+    <button type="submit" formaction="/payday/run{{ query }}" name="as" value="move">Move {{ moving.run_on.strftime('%B') }}'s payday</button>
+    <a class="btn ghost" href="/payday?on={{ boxes['on'] }}{{ query.replace('?', '&') }}">Record a separate payday</a>
     {% elif rows %}
-    <button type="submit" formaction="/payday/run">
+    <button type="submit" formaction="/payday/run{{ query }}">
       {%- if existing %}Replace {{ existing.run_on.strftime('%B') }}'s payday{% else %}Record payday{% endif -%}
     </button>
     {% endif %}
@@ -118,12 +118,15 @@
       </tfoot>
       {% endif %}
     </table>
-    {% if income %}<button type="submit" formaction="/payday/income">Save money in</button>{% endif %}
+    {% if income %}<button type="submit" formaction="/payday/income{{ query }}">Save money in</button>{% endif %}
   </div>
 
   <div class="card" id="transfers">
     {{ problem(refusal.message if refusal and refusal.part == 'transfers') }}
     <table>
+      <thead>
+        <tr><th>To</th><th class="num">Amount</th></tr>
+      </thead>
       <tbody>
       {% for transfer, amount in transfers %}
         <tr>
@@ -143,9 +146,10 @@
               {# Not editable on purpose. This figure is the savings' monthly
                  total; the spreadsheet kept a second copy of it and the two
                  drifted £28 apart. Change it by changing a pot. #}
-              {{ amount | money }}
+              <span class="muted">Pot top-ups</span><br>{{ amount | money }}
             {% else %}
               {% if transfer.id == remainder_id %}
+                <span class="muted">Left over</span><br>
                 {# The last step is whatever is left: the money in switched on
                    above less every transfer with an amount, shown as the
                    amount itself, and red when the transfers move more. A dash
@@ -197,7 +201,7 @@
         <label for="tnote">Note</label>
         <input type="text" id="tnote" name="note" value="{{ boxes.note }}" maxlength="200">
       </div>
-      <button type="submit" formaction="/payday/transfers/add">Add</button>
+      <button type="submit" formaction="/payday/transfers/add{{ query }}">Add</button>
     </div>
   </details>
 
@@ -209,7 +213,7 @@
       <tr>
         <td class="name">{{ transfer.label }}</td>
         <td class="shrink">
-          {{ delete_step(transfer.label, formaction='/payday/transfers/' ~ transfer.id ~ '/delete') }}
+          {{ delete_step(transfer.label, formaction='/payday/transfers/' ~ transfer.id ~ '/delete' ~ query) }}
         </td>
       </tr>
     {% endfor %}
@@ -221,7 +225,7 @@
 <script nonce="{{ request.state.csp_nonce }}">
   // The totals as typed. Only shown: what is posted is the boxes, and the server
   // adds them up itself. Whole pence, written as `format_money` writes them.
-  const form = document.querySelector('form[action="/payday/transfers"]');
+  const form = document.getElementById("payday");
   const all = (selector) => [...form.querySelectorAll(selector)];
   const output = (id) => document.getElementById(id) || {};
   const money = (pence) => "£" + Math.trunc(pence / 100).toLocaleString("en-GB")

@@ -2,7 +2,7 @@
    group it under. "guess" (routes.GUESS) leaves it to the guess from the
    name: not an empty value, which the route would read as "keep it". #}
 {% macro category_field(current, guess=none, id="category") %}
-  <div class="field">
+  <div class="field category-field">
     <label for="{{ id }}">Category</label>
     <select id="{{ id }}" name="category">
       <option value="guess" {{ 'selected' if current in (none, '', 'guess') }}>{% if guess %}Auto: {{ category_labels[guess] }}{% else %}Guess from the name{% endif %}</option>

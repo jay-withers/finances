@@ -1,11 +1,7 @@
 {% extends "base.html" %}
-{% from "_ledger.html" import ledger_month %}
-{% from "_purpose.html" import purpose_field %}
-{% from "_form.html" import problem %}
-{% from "_debt.html" import debt_terms %}
+{% from "_tiles.html" import tiles as tile_grid %}
 {% block title %}{{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ pot.name or 'Unnamed pot' }}{% endblock %}
-{% block back %}<a class="back" href="{{ '/debt' if query else '/pots' }}"><span class="arrow">&larr;</span> {{ 'Debt' if query else 'Savings' }}</a>{% endblock %}
 {% block body %}
 
 <div class="figures">
@@ -21,113 +17,10 @@
   </div>
 </div>
 
-{# Opens in edit mode, as a line on In / Out does. #}
-{% set form = form_at(request, '/pots/' ~ pot.id ~ '/edit') %}
-<form method="post" action="/pots/{{ pot.id }}/edit{{ query }}" class="card">
-  {{ problem(form.error) }}
-  <div class="field">
-    <label for="name">Name</label>
-    <input type="text" id="name" name="name" value="{{ form.value('name', pot.name) }}" required>
-  </div>
-  <div class="field">
-    <label for="monthly">Monthly amount</label>
-    <input type="number" id="monthly" name="monthly" step="0.01" inputmode="decimal"
-           value="{{ form.value('monthly', pot.monthly_pence | pounds) }}">
-  </div>
-  <div class="field">
-    <label class="tick"><input type="checkbox" name="counts" value="1"
-           {{ 'checked' if form.ticked('counts', pot.counts_toward_payday) }}> Top up on payday</label>
-  </div>
-  <div class="field">
-    <label class="tick"><input type="checkbox" name="archived" value="1"
-           {{ 'checked' if form.ticked('archived', pot.archived) }}> Archived</label>
-  </div>
-  {{ purpose_field(form.value('purpose', pot.purpose)) }}
-  {% if linked_line %}
-    <p class="muted">Linked to <a href="/monthly/{{ linked_line.id }}{{ query }}">{{ linked_line.name or 'Unnamed line' }}</a>:
-      its total owed (or Left now), end date and Paid off tick are used.</p>
-  {% elif is_debt %}
-    {{ debt_terms(form, pot) }}
-  {% endif %}
-  <button type="submit">Save</button>
-</form>
-
-<h2>Record</h2>
-{% set form = form_at(request, '/pots/' ~ pot.id ~ '/entry') %}
-<form method="post" action="/pots/{{ pot.id }}/entry{{ query }}" class="card">
-  {{ problem(form.error) }}
-  <div class="row">
-    <div class="field">
-      <label for="amount">Amount</label>
-      <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
-             value="{{ form.value('amount') }}" required>
-    </div>
-    <div class="field">
-      <label for="kind">Direction</label>
-      {# The handler takes the absolute value and applies the sign from this,
-         so typing "-100" into a spend does not cancel out into a deposit. #}
-      <select id="kind" name="kind">
-        <option value="spend">Spent</option>
-        <option value="deposit" {{ 'selected' if form.value('kind') == 'deposit' }}>Added</option>
-      </select>
-    </div>
-  </div>
-  <div class="row">
-    <div class="field">
-      <label for="on">Date</label>
-      <input type="date" id="on" name="on" value="{{ form.value('on', today.isoformat()) }}" required>
-    </div>
-    <div class="field">
-      <label for="note">What for</label>
-      <input type="text" id="note" name="note" value="{{ form.value('note') }}" placeholder="optional">
-    </div>
-  </div>
-  <button type="submit">Record</button>
-</form>
-
-{% if destinations %}
-<h2>Transfer</h2>
-{% set form = form_at(request, '/pots/' ~ pot.id ~ '/transfer') %}
-<form method="post" action="/pots/{{ pot.id }}/transfer{{ query }}" class="card">
-  {{ problem(form.error) }}
-  <input type="hidden" name="new_transfer" value="{{ new_transfer }}">
-  <div class="row">
-    <div class="field">
-      <label for="transfer_amount">Amount to move</label>
-      <input type="number" id="transfer_amount" name="amount" step="0.01" inputmode="decimal"
-             value="{{ form.value('amount') }}" required>
-    </div>
-    <div class="field">
-      <label for="to">To</label>
-      <select id="to" name="to" required>
-        <option value="">Pick a pot</option>
-        {% for other in destinations %}
-          <option value="{{ other.id }}" {{ 'selected' if form.value('to') == other.id }}>{{ other.name or 'Unnamed pot' }}</option>
-        {% endfor %}
-      </select>
-    </div>
-  </div>
-  <div class="row">
-    <div class="field">
-      <label for="transfer_on">Date</label>
-      <input type="date" id="transfer_on" name="on" value="{{ form.value('on', today.isoformat()) }}" required>
-    </div>
-    <div class="field">
-      <label for="transfer_note">Note</label>
-      <input type="text" id="transfer_note" name="note" value="{{ form.value('note') }}" placeholder="optional">
-    </div>
-  </div>
-  <button type="submit">Transfer</button>
-</form>
+{% if linked_line %}
+  <p class="muted">Linked to <a href="/monthly/{{ linked_line.id }}{{ query }}">{{ linked_line.name or 'Unnamed line' }}</a>:
+    its total owed (or Left now), end date and Paid off tick are used.</p>
 {% endif %}
 
-<h2>Ledger</h2>
-{# By month, newest open: the totals sit on each month's line, so a year of
-   entries reads as twelve lines until one is opened. #}
-{% for m in months %}
-  {{ ledger_month(m, open=(m.month.strftime('%Y-%m') == open_month if open_month else loop.first), pot_id=pot.id, query=query, transfers=transfers) }}
-{% else %}
-  <p class="muted">Nothing recorded yet.</p>
-{% endfor %}
-
+{{ tile_grid(tiles) }}
 {% endblock %}

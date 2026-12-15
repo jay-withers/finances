@@ -16,6 +16,6 @@
   {% endif %}
 {% endmacro %}
 
-{% macro line_link(line) %}
-  <a class="own-link" href="/monthly/{{ line.id }}">Money out: {{ line.name or 'Unnamed line' }} &middot; {{ line.amount_pence | money }} a month{% if not line.active %} &middot; inactive{% endif %}</a>
+{% macro line_link(line, query='') %}
+  <a class="own-link" href="/monthly/{{ line.id }}{{ query }}">Money out: {{ line.name or 'Unnamed line' }} &middot; {{ line.amount_pence | money }} a month{% if not line.active %} &middot; inactive{% endif %}</a>
 {% endmacro %}

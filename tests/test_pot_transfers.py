@@ -23,7 +23,8 @@ def _on_the_day(monkeypatch):
 
 
 def _text(fragment: str) -> str:
-    return " ".join(html_lib.unescape(re.sub(r"<[^>]*>", " ", fragment)).split())
+    text = html_lib.unescape(re.sub(r"<[^>]*>", " ", fragment))
+    return " ".join(text.replace("\u2060", "").split())
 
 
 def _pot(document: Document, name: str) -> Pot:
@@ -51,7 +52,7 @@ def _sides() -> list[PotEntry]:
 
 def test_a_pot_offers_a_transfer_to_the_other_pots_dated_today(client, stored):
     holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
-    page = client.get(f"/pots/{holidays.id}").text
+    page = client.get(f"/pots/{holidays.id}/transfer").text
     form = page.split(f'action="/pots/{holidays.id}/transfer"')[1].split("</form>")[0]
     assert f'value="{car.id}"' in form
     assert f'value="{holidays.id}"' not in form
@@ -102,7 +103,7 @@ def _submit_twice(client, stored: Document, **second: str) -> None:
     """One page's form, sent twice, as a double tap or a resubmit does."""
     holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
     url = f"/pots/{holidays.id}"
-    page = client.get(url).text
+    page = client.get(f"{url}/transfer").text
     action = f"{url}/transfer"
     for changes in ({}, second):
         typed = {"amount": "1275", "to": car.id, **changes}
@@ -118,7 +119,7 @@ def test_a_transfer_submitted_twice_moves_the_money_once(client, stored):
 def test_a_different_transfer_from_the_same_page_is_still_made(client, stored):
     holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
     url = f"/pots/{holidays.id}"
-    page = client.get(url).text
+    page = client.get(f"{url}/transfer").text
     for amount in ("100", "200"):
         submit(client, page, f"{url}/transfer", amount=amount, to=car.id)
     assert len(_sides()) == 4
@@ -130,11 +131,11 @@ def test_a_different_transfer_from_the_same_page_is_still_made(client, stored):
 
 def test_each_pots_ledger_names_the_other_pot(client, stored):
     _transfer(client, stored, "Holidays", "Car", note="tyres")
-    out = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}").text)
-    into = _text(client.get(f"/pots/{_pot(stored, 'Car').id}").text)
+    out = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}/ledger").text)
+    into = _text(client.get(f"/pots/{_pot(stored, 'Car').id}/ledger").text)
     assert "To Car tyres -£100" in out
     assert "From Holidays tyres £100" in into
-    by_month = _text(client.get("/pots").text)
+    by_month = _text(client.get("/pots/months").text)
     assert "Holidays To Car · tyres" in by_month
     assert "Car From Holidays · tyres" in by_month
 
@@ -146,7 +147,7 @@ def test_a_months_totals_call_a_transfer_neither_in_out_nor_corrected(client, st
     assert (month.paid_in, month.paid_out, month.adjusted) == (0, 0, 0)
     assert month.transferred == -10_000
     assert month.closing == 117_500
-    page = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}").text)
+    page = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}/ledger").text)
     assert "transferred -£100" in page
 
 
@@ -165,8 +166,8 @@ def test_deleting_either_side_removes_both(client, stored, side):
 
 def test_the_delete_step_says_both_sides_go(client, stored):
     _transfer(client, stored, "Holidays", "Car")
-    page = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}").text)
-    assert "Yes, delete -\u2060£100 here and in Car" in page
+    page = _text(client.get(f"/pots/{_pot(stored, 'Holidays').id}/ledger").text)
+    assert "Yes, delete -£100 here and in Car" in page
 
 
 # --- 4. refusals ----------------------------------------------------------------

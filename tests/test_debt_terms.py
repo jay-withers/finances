@@ -138,7 +138,7 @@ def test_a_bad_total_or_end_date_is_refused(client, fields):
 def test_a_debt_pots_total_and_end_date_are_saved_kept_and_cleared(client):
     pot = _pot()
     _save(Document(pots=[pot]))
-    page = client.get(f"/pots/{pot.id}").text
+    page = client.get(f"/pots/{pot.id}/edit").text
     assert 'name="owed"' in page and 'name="ends_on"' in page
     _post_pot(client, pot, owed="900", ends_on="2027-03-05")
     _post_pot(client, pot)
@@ -153,7 +153,7 @@ def test_a_bills_pot_counted_as_debt_by_its_name_has_the_fields(client):
     pot = Pot(name="Car loan")
     pot.set_purpose("bills")
     _save(Document(pots=[pot]))
-    assert 'name="owed"' in client.get(f"/pots/{pot.id}").text
+    assert 'name="owed"' in client.get(f"/pots/{pot.id}/edit").text
 
 
 def test_only_debt_has_the_fields(client):
@@ -334,7 +334,7 @@ def test_the_totals_are_dashes_when_nothing_can_be_worked_out(client):
 
 
 def _debt_warnings(document: Document) -> list[calc.Item]:
-    return [i for i in calc.attention(document, TODAY).items if i.href == "/debt"]
+    return [i for i in calc.attention(document, TODAY).items if i.debt]
 
 
 def _saving(ends_on: date | None, saved: int = 30_000, owed: int | None = 90_000) -> Document:
@@ -374,7 +374,7 @@ def test_no_debt_warning_without_a_shortfall_that_is_due(document):
 def test_today_and_the_home_tile_show_the_debt_warning(client):
     _save(_saving(TODAY + timedelta(days=5)))
     today = client.get("/today").text
-    assert 'href="/debt"' in today and "£600 left to pay" in today
+    assert '?from=today"' in today and "£600 left to pay" in today
     home = client.get("/").text
     start = home.index('href="/debt"')
     tile = home[home.rindex("<a ", 0, start) : home.index("</a>", start)]
@@ -516,7 +516,7 @@ def test_the_pot_page_says_it_is_linked(client):
     document = _linked()
     _save(document)
     pot, line = document.pots[0], document.outgoings[0]
-    page = client.get(f"/pots/{pot.id}").text
+    page = client.get(f"/pots/{pot.id}/edit").text
     assert "Linked to" in page and f'href="/monthly/{line.id}"' in page
     assert 'name="owed"' not in page and 'name="ends_on"' not in page
     _post_pot(client, pot)
@@ -533,7 +533,7 @@ def _tick(**extra: str) -> dict[str, str]:
 def test_a_debt_pot_ticked_paid_off_has_nothing_left_and_stops_warning(client):
     pot = _pot(owed_pence=90_000, ends_on=TODAY)
     _save(Document(pots=[pot]))
-    assert 'name="paid_off"' in client.get(f"/pots/{pot.id}").text
+    assert 'name="paid_off"' in client.get(f"/pots/{pot.id}/edit").text
     _post_pot(client, pot, owed="900", ends_on=TODAY.isoformat(), **_tick(paid_off="1"))
     assert _stored_pot(pot.id).paid_off is True
     page = client.get("/debt").text
@@ -636,7 +636,7 @@ def test_a_line_that_becomes_debt_stays_on_its_page(client, category):
     response = _post_line(client, line, category=category)
     assert response.url.path == f"/monthly/{line.id}"
     assert 'name="owed"' in response.text
-    assert _post_line(client, line).url.path == "/monthly"
+    assert _post_line(client, line).url.path == "/monthly/out"
 
 
 def test_adding_a_debt_line_opens_it(client):
@@ -644,7 +644,7 @@ def test_adding_a_debt_line_opens_it(client):
     response = client.post("/monthly/add", data=data)
     assert re.fullmatch(r"/monthly/[0-9a-f]{8}", response.url.path)
     data["category"] = "housing"
-    assert client.post("/monthly/add", data=data).url.path == "/monthly"
+    assert client.post("/monthly/add", data=data).url.path == "/monthly/out"
 
 
 def test_the_debt_page_says_how_to_add_one_even_with_debts(client):
@@ -673,17 +673,18 @@ def test_a_pot_opened_from_debt_goes_back_there(client):
     pot = _pot()
     _save(Document(pots=[pot], pot_entries=[_holding(pot, 100)]))
     assert f'href="/pots/{pot.id}?from=debt"' in client.get("/debt").text
-    page = client.get(f"/pots/{pot.id}?from=debt").text
-    assert 'class="back" href="/debt"' in page
+    assert 'class="back" href="/debt"' in client.get(f"/pots/{pot.id}?from=debt").text
+    page = client.get(f"/pots/{pot.id}/edit?from=debt").text
     assert f'action="/pots/{pot.id}/edit?from=debt"' in page
     entry = client.post(f"/pots/{pot.id}/entry?from=debt", data={"amount": "1", "on": "2026-09-20"})
     assert str(entry.url).endswith(f"/pots/{pot.id}?from=debt")
     gone = store.load()[0].pot_entries[0].id
-    assert f'action="/pots/{pot.id}/entry/{gone}/delete?from=debt"' in entry.text
+    ledger = client.get(f"/pots/{pot.id}/ledger?from=debt").text
+    assert f'action="/pots/{pot.id}/entry/{gone}/delete?from=debt"' in ledger
     deleted = client.post(
         f"/pots/{pot.id}/entry/{gone}/delete?from=debt", data={"month": "2026-09"}
     )
-    assert str(deleted.url).endswith(f"/pots/{pot.id}?month=2026-09&from=debt")
+    assert str(deleted.url).endswith(f"/pots/{pot.id}/ledger?month=2026-09&from=debt")
     data = {"name": "Pot", "monthly": "0", "purpose": "debt"}
     assert client.post(f"/pots/{pot.id}/edit?from=debt", data=data).url.path == "/debt"
 

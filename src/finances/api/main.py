@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from appkit import csrf, headers, health
@@ -62,6 +62,21 @@ def create_app() -> FastAPI:
     headers.install(app)
 
     health.install(app, environment=cfg.environment, ready=_ready)
+
+    @app.middleware("http")
+    async def _say_once(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """A confirmation is shown on the first page after its save, then dropped."""
+        response = await call_next(request)
+        if (
+            routes.NOTICE_COOKIE in request.cookies
+            and request.method == "GET"
+            and response.status_code == status.HTTP_200_OK
+            and response.headers.get("content-type", "").startswith("text/html")
+        ):
+            response.delete_cookie(routes.NOTICE_COOKIE)
+        return response
 
     app.include_router(routes.public)
     app.include_router(routes.router, dependencies=[Depends(deps.require_session)])

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Savings balance &middot; finances{% endblock %}
+{% block subtitle %}Insights &middot; Savings balance{% endblock %}
+{% block body %}
+{% include "_insights_style.html" %}
+{% if doc.pot_entries %}
+{# --- the balance ------------------------------------------------------------ #}
+<div class="card">
+  <h3>Every pot, at each month's end</h3>
+  {% set c = balance_chart %}
+  <div class="chart" data-chart>
+    <svg viewBox="0 0 {{ W }} {{ H }}" preserveAspectRatio="none" role="img"
+         aria-label="Savings balance at each month's end; the table below has the figures">
+      {% for t in c.ticks %}
+        <line class="{{ 'zero' if t.label == '£0' else 'grid' }}" x1="{{ LEFT }}" x2="{{ W - RIGHT }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+      {% endfor %}
+      <path d="{{ c.area }}" fill="var(--c-line)" fill-opacity=".1" stroke="none"/>
+      <path d="{{ c.line }}" fill="none" stroke="var(--c-line)" stroke-width="2"
+            stroke-linejoin="round" stroke-linecap="round"/>
+      {% for s in c.slots %}
+        <rect class="hit" x="{{ s.left }}" y="0" width="{{ s.width }}" height="{{ H }}"
+              tabindex="0" data-tip="{{ s.tip }}" data-x="{{ s.percent }}"/>
+      {% endfor %}
+    </svg>
+    {% for t in c.ticks %}<span class="tick" style="top:{{ t.percent }}%">{{ t.label }}</span>{% endfor %}
+    {% set last = c.points | last %}
+    <span class="end" style="left:{{ last.left }}%;top:{{ last.top }}%"></span>
+    <span class="end-label" style="left:{{ last.left }}%;top:{{ last.top }}%">{{ (flows | last).closing | money }}</span>
+    <div class="tip" hidden></div>
+  </div>
+  <div class="months">
+    {% for s in c.slots if s.show_label %}<span style="left:{{ s.percent }}%">{{ s.label }}</span>{% endfor %}
+  </div>
+  <details class="table">
+    <summary>As a table</summary>
+    <table>
+      <thead><tr><th>Month</th><th class="num">Balance</th></tr></thead>
+      <tbody>
+      {% for f in flows | reverse %}
+        <tr><td>{{ f.month.strftime('%B %Y') }}</td><td class="num">{{ f.closing | money }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</div>
+
+
+<script nonce="{{ request.state.csp_nonce }}">
+  // The tooltip: one per chart, filled from the hovered (or focused) month's
+  // data-tip. Optional: every figure is also in the table under the chart.
+  document.querySelectorAll("[data-chart]").forEach((chart) => {
+    const tip = chart.querySelector(".tip");
+    const show = (target) => {
+      tip.textContent = target.dataset.tip;
+      const x = Math.min(Math.max(parseFloat(target.dataset.x), 18), 82);
+      tip.style.left = x + "%";
+      tip.hidden = false;
+    };
+    chart.querySelectorAll("[data-tip]").forEach((target) => {
+      target.addEventListener("pointerenter", () => show(target));
+      target.addEventListener("focus", () => show(target));
+      // A tap fires pointerleave straight after, so on touch the tip stays
+      // until focus moves elsewhere.
+      target.addEventListener("pointerleave", (event) => {
+        if (event.pointerType !== "touch") tip.hidden = true;
+      });
+      target.addEventListener("blur", () => { tip.hidden = true; });
+    });
+  });
+</script>
+{% else %}
+<p class="muted">Nothing saved yet. The balance appears once a pot has an entry.</p>
+{% endif %}
+{% endblock %}

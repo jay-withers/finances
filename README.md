@@ -40,7 +40,16 @@ beside it and what was typed kept. Deletes take a second tap, and a pot has to b
 empty before it can be archived.
 
 The home screen is a tile for each area, each saying whether it needs
-opening; every other page links back to it or to its section. **Today** lists what needs attention right now. **Insights** opens
+opening; every other page links back to it or to its section. Areas with
+several jobs open on tiles too, in the same style: a pot offers Record,
+Transfer, Ledger and Edit pot; Savings a tile per pot, By month, Add a pot
+and Archived; In / Out Money in, Money out and Add a line; Insights Where it
+goes, Savings balance and Pot trends; Pensions a tile per account, and each
+account New valuation, History and Edit account; Renewals Add a renewal.
+Every save returns with a short confirmation, kept in a one-minute cookie
+(never read from the address). A page opened from another (Today, Debt,
+Renewals, Insights) returns there: `?from=` takes only a fixed list of
+origins. A renewal needs a date unless it is Rolling. **Today** lists what needs attention right now. **Insights** opens
 on where the monthly income goes, split into the same categories as Money
 out plus "Spends & left over", then charts the last twelve months of the
 savings balance and how each pot is heading. Each part opens what makes it up.

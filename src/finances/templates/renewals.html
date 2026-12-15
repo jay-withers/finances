@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem %}
-{% from "_renewal_line.html" import line_field, line_link %}
+{% from "_tiles.html" import tiles as tile_grid %}
+{% from "_renewal_line.html" import line_link %}
 {% block title %}Renewals &middot; finances{% endblock %}
 {% block subtitle %}Renewals &middot; {{ doc.renewals | length }} tracked{% endblock %}
 {% block body %}
@@ -8,18 +8,20 @@
 {# Read only, like In / Out: a renewal's name opens it on its own page,
    already in edit mode. A name is required now, but one stored blank before
    that still needs text to click. #}
+<style>
+  tr.has-line td { border-bottom: 0; }
+  tr.line-row td { padding-top: 0; }
+</style>
 <table>
   <thead>
     <tr><th>What</th><th>Company</th><th class="num">When</th></tr>
   </thead>
   <tbody>
   {% for renewal, days, due, line in renewals %}
-    <tr class="{{ '' if due else 'dim' }}">
-      {# A linked renewal's cell holds two links, so neither can cover the cell. #}
-      <td class="{{ 'name' if line else 'tap' }}">
-        <a href="/renewals/{{ renewal.id }}"{% if line %} class="own-link"{% endif %}>{{ renewal.kind or 'Unnamed renewal' }}</a>
-        {% if renewal.comment %}{% if not line %}<br>{% endif %}<span class="muted">{{ renewal.comment }}</span>{% endif %}
-        {% if line %}{{ line_link(line) }}{% endif %}
+    <tr class="{{ '' if due else 'dim' }}{{ ' has-line' if line }}">
+      <td class="tap">
+        <a href="/renewals/{{ renewal.id }}">{{ renewal.kind or 'Unnamed renewal' }}</a>
+        {% if renewal.comment %}<br><span class="muted">{{ renewal.comment }}</span>{% endif %}
       </td>
       <td class="muted">{{ renewal.company or '—' }}</td>
       <td class="num">
@@ -37,6 +39,10 @@
         {% endif %}
       </td>
     </tr>
+    {% if line %}
+    {# Under its renewal, across the row, so neither link has to squeeze into a column. #}
+    <tr class="line-row{{ '' if due else ' dim' }}"><td colspan="3">{{ line_link(line, '?from=renewals') }}</td></tr>
+    {% endif %}
   {% else %}
     <tr><td colspan="3" class="muted">Nothing tracked yet.</td></tr>
   {% endfor %}
@@ -45,37 +51,6 @@
 
 <p class="muted">Loans and other debts are tracked under <a href="/debt">Debt</a>.</p>
 
-{% set form = form_at(request, '/renewals/add') %}
-<details{% if form.error %} open{% endif %}>
-  <summary>Add a renewal</summary>
-  <form method="post" action="/renewals/add" class="card">
-    {{ problem(form.error) }}
-    <div class="row">
-      <div class="field">
-        <label for="kind">What</label>
-        <input type="text" id="kind" name="kind" value="{{ form.value('kind') }}" required>
-      </div>
-      <div class="field">
-        <label for="company">Company</label>
-        <input type="text" id="company" name="company" value="{{ form.value('company') }}">
-      </div>
-    </div>
-    <div class="field">
-      <label for="expires_on">Expires</label>
-      <input type="date" id="expires_on" name="expires_on" value="{{ form.value('expires_on') }}">
-    </div>
-    <div class="field">
-      <label class="tick"><input type="checkbox" name="rolling" value="1"
-             {{ 'checked' if form.ticked('rolling') }}>
-        Rolling — no end date, never chase it</label>
-    </div>
-    <div class="field">
-      <label for="comment">Note</label>
-      <input type="text" id="comment" name="comment" value="{{ form.value('comment') }}">
-    </div>
-    {{ line_field(form.value('line_id'), doc.outgoings) }}
-    <button type="submit">Add</button>
-  </form>
-</details>
+{{ tile_grid(tiles) }}
 
 {% endblock %}

@@ -19,11 +19,22 @@ PAGES = [
     "/today",
     "/payday",
     "/pots",
+    "/pots/months",
+    "/pots/add",
+    "/pots/archived",
     "/monthly",
+    "/monthly/in",
+    "/monthly/out",
+    "/monthly/add",
     "/renewals",
+    "/renewals/add",
     "/debt",
     "/wealth",
+    "/wealth/add",
     "/insights",
+    "/insights/income",
+    "/insights/balance",
+    "/insights/trends",
     "/insights/debt",
     "/insights/spends",
 ]
@@ -64,21 +75,44 @@ def test_every_page_renders_cleanly(signed_in: Page, path: str) -> None:
 
 
 # One of each page below a section: the first link on a section's page into it.
-BELOW = ["/pots", "/monthly", "/renewals"]
+# Where each section lists its pages, and the links into them.
+LISTINGS = {
+    "/pots": ("/pots", "/pots/"),
+    "/monthly": ("/monthly/out", "/monthly/"),
+    "/renewals": ("/renewals", "/renewals/"),
+    "/wealth": ("/wealth", "/wealth/"),
+}
+BELOW = [
+    *(f"{section}/*" for section in LISTINGS),
+    *(f"/pots/*{sub}" for sub in ("/entry", "/transfer", "/ledger", "/edit")),
+    *(f"/wealth/*{sub}" for sub in ("/snapshot", "/history", "/edit")),
+]
 
 
-def _open_first(page: Page, section: str) -> None:
-    page.goto(section)
-    page.goto(page.locator(f'a[href^="{section}/"]').first.get_attribute("href") or "")
+def _open_first(page: Page, path: str) -> None:
+    """Opens the first page below a section, then the sub-page the path ends in."""
+    section, _, sub = path.partition("/*")
+    listing, prefix = LISTINGS[section]
+    page.goto(listing)
+    links = page.locator(f'a[href^="{prefix}"]')
+    hrefs = [h for h in links.evaluate_all("(a) => a.map((x) => x.getAttribute('href'))")]
+    own = [
+        h
+        for h in hrefs
+        if h.count("/") == prefix.count("/")
+        and not h.endswith(("/add", "/months", "/archived", "/in", "/out"))
+    ]
+    assert own, path
+    page.goto(own[0] + sub)
 
 
-@pytest.mark.parametrize("path", [*PAGES, *(f"{section}/*" for section in BELOW)])
+@pytest.mark.parametrize("path", [*PAGES, *BELOW])
 def test_every_box_has_a_name_and_every_tap_target_is_big_enough(
     signed_in: Page, path: str
 ) -> None:
     page = signed_in
-    if path.endswith("/*"):
-        _open_first(page, path.removesuffix("/*"))
+    if "/*" in path:
+        _open_first(page, path)
     else:
         page.goto(path)
     # Open every toggle, or what is inside has no size.
@@ -161,8 +195,8 @@ def test_a_pot_opens_from_the_pots_list(signed_in: Page) -> None:
 
 def test_a_line_opens_in_edit_mode_from_in_out(signed_in: Page) -> None:
     page = signed_in
-    page.goto("/monthly")
-    link = page.locator('a[href^="/monthly/"]').first
+    page.goto("/monthly/out")
+    link = page.locator('a[href^="/monthly/"]:not([href$="/add"])').first
     href = link.get_attribute("href")
     link.click()
     page.wait_for_load_state("load")
@@ -173,7 +207,7 @@ def test_a_line_opens_in_edit_mode_from_in_out(signed_in: Page) -> None:
 def test_a_renewal_opens_in_edit_mode_from_its_name(signed_in: Page) -> None:
     page = signed_in
     page.goto("/renewals")
-    link = page.locator('a[href^="/renewals/"]').first
+    link = page.locator('a[href^="/renewals/"]:not([href$="/add"])').first
     href = link.get_attribute("href")
     link.click()
     page.wait_for_load_state("load")
@@ -212,8 +246,7 @@ def test_a_bad_amount_in_a_closed_section_never_stops_a_button(
 def test_a_new_pot_is_listed_after_a_reload(signed_in: Page) -> None:
     page = signed_in
     name = f"Holiday {uuid.uuid4().hex[:6]}"
-    page.goto("/pots")
-    page.get_by_text("Add a pot").click()  # the form sits in a closed <details>
+    page.goto("/pots/add")
     form = page.locator('form[action="/pots/add"]')
     form.locator('input[name="name"]').fill(name)
     form.locator('input[name="monthly"]').fill("25")
@@ -226,8 +259,7 @@ def test_a_new_pot_is_listed_after_a_reload(signed_in: Page) -> None:
 
 def _add_renewal(page: Page, kind: str) -> str:
     """Adds a renewal through the list's form and returns its page's path."""
-    page.goto("/renewals")
-    page.get_by_text("Add a renewal").click()  # the form sits in a closed <details>
+    page.goto("/renewals/add")
     form = page.locator('form[action="/renewals/add"]')
     form.locator('input[name="kind"]').fill(kind)
     form.locator('input[name="expires_on"]').fill("2030-01-15")
@@ -242,9 +274,7 @@ def test_the_renewals_list_has_no_edit_everything_toggle(signed_in: Page) -> Non
     page = signed_in
     page.goto("/renewals")
     expect(page.locator("summary", has_text="Edit")).to_have_count(0)
-    expect(page.locator('form[action^="/renewals/"]:not([action="/renewals/add"])')).to_have_count(
-        0
-    )
+    expect(page.locator('form[action^="/renewals/"]')).to_have_count(0)
 
 
 def test_a_renewal_is_edited_and_saved_from_its_name(signed_in: Page) -> None:

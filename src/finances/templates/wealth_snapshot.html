@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% from "_form.html" import problem %}
+{% block title %}New valuation &middot; finances{% endblock %}
+{% block subtitle %}{{ name }} &middot; New valuation{% endblock %}
+{% block body %}
+{% set valued, projected = row.valued, row.projected %}
+{% set form = form_at(request, '/wealth/' ~ account.id ~ '/snapshot') %}
+<form method="post" action="/wealth/{{ account.id }}/snapshot{{ query }}" class="card">
+    {{ problem(form.error) }}
+    <div class="row">
+      <div class="field">
+        <label for="as_of-{{ account.id }}">As of</label>
+        <input type="date" id="as_of-{{ account.id }}" name="as_of" value="{{ form.value('as_of', today.isoformat()) }}" required>
+      </div>
+      <div class="field">
+        <label for="current-{{ account.id }}">Current</label>
+        <input type="number" id="current-{{ account.id }}" name="current" step="0.01" inputmode="decimal"
+               value="{{ form.value('current', valued.current_pence | pounds if valued else '') }}">
+      </div>
+    </div>
+    <div class="field">
+      <label for="projection-{{ account.id }}">Yearly projection</label>
+      <input type="number" id="projection-{{ account.id }}" name="projection" step="0.01" inputmode="decimal"
+             value="{{ form.value('projection', projected.yearly_projection_pence | pounds if projected else '') }}">
+    </div>
+    {# Year growth is no longer typed in — it is worked out from this
+       valuation against the previous one and just shown, above. #}
+    <button type="submit">Record</button>
+  </form>
+
+{% endblock %}

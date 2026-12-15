@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_ledger.html" import ledger_month %}
+{% block title %}By month &middot; finances{% endblock %}
+{% block subtitle %}Savings &middot; By month{% endblock %}
+{% block body %}
+{# Every pot's entries together, archived ones too, so "what went in and out
+   of savings in March" is one line rather than a visit to every pot. #}
+{% for m in months %}
+  {{ ledger_month(m, open=loop.first, pot_names=pot_names, transfers=transfers) }}
+{% else %}
+  <p class="muted">Nothing recorded yet.</p>
+{% endfor %}
+{% endblock %}

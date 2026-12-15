@@ -63,4 +63,4 @@ def test_the_sample_shows_each_kind_of_debt_figure():
     assert any(d.line and not d.pot and d.left and d.paid for d in debts)
     assert any(d.line and d.pot and d.left for d in debts)
     assert any(d.left is None for d in debts)
-    assert any(i.href == "/debt" for i in calc.attention(doc, today).items)
+    assert any(i.debt for i in calc.attention(doc, today).items)

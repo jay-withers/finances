@@ -35,7 +35,9 @@ def _rows(section: str) -> list[str]:
 
 
 def _visible(fragment: str) -> str:
-    return htmllib.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", fragment)))
+    return htmllib.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", fragment))).replace(
+        "\u2060", ""
+    )
 
 
 def _toggle_row(page: str, line_id: str) -> str:
@@ -66,7 +68,8 @@ def _final_amount(client, doc: Document) -> str:
     row = _final_row(client.get("/payday").text, doc)
     cell = re.findall(r'<td class="num".*?</td>', row, flags=re.S)
     assert cell, row
-    return _visible(cell[0]).strip()
+    shown = re.search(r"<output[^>]*>(.*?)</output>", cell[0], re.S)
+    return _visible(shown[1] if shown else cell[0]).strip()
 
 
 def _save_toggles(client, doc: Document, on: set[str]) -> None:
@@ -389,6 +392,6 @@ def test_names_stored_blank_still_say_something(client, stored):
     payday = client.get("/payday").text
     assert "Unnamed line" in _visible(_money_in_form(payday))
     assert 'aria-label="Unnamed line funds payday"' in payday
-    assert "Unnamed pot" in _visible(client.get("/insights").text)
+    assert "Unnamed pot" in _visible(client.get("/insights/trends").text)
     assert "Unnamed line" in _visible(client.get("/insights/other").text)
     assert '<div class="label">Unnamed pot' in client.get(f"/pots/{stored.pots[0].id}").text

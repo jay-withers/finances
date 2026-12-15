@@ -92,6 +92,7 @@
   {% endif %}
 </table>
 
+{% if pot_debts or not has_pots %}
 <h2>Debt pots</h2>
 <table>
   <thead>
@@ -118,10 +119,7 @@
       <td class="num {{ 'neg' if balances[pot.id] < 0 }}">{{ balances[pot.id] | money }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="3" class="muted">
-    {% if has_pots %}Every debt pot is linked to a payment above.
-    {% else %}No debt pots yet.{% endif %}
-    </td></tr>
+    <tr><td colspan="3" class="muted">No debt pots yet.</td></tr>
   {% endfor %}
   </tbody>
   {% if pot_debts %}
@@ -130,6 +128,7 @@
   </tfoot>
   {% endif %}
 </table>
+{% endif %}
 
 <p class="muted">Add a debt as a money-out line in the &ldquo;Debt &amp; credit&rdquo; category on
   <a href="/monthly">In / Out</a>, or a pot with the Debt purpose on <a href="/pots">Savings</a>.</p>

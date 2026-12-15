@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Pot trends &middot; finances{% endblock %}
+{% block subtitle %}Insights &middot; Pot trends{% endblock %}
+{% block body %}
+{% include "_insights_style.html" %}
+{# --- each pot ---------------------------------------------------------------- #}
+<p class="muted" style="margin-top:0">An average month over the last twelve full months
+  (or as many as a newer pot has had), worst first.</p>
+<table>
+  <thead><tr><th>Pot</th><th class="num">A month</th><th class="num">Balance</th><th>Heading</th></tr></thead>
+  <tbody>
+  {% for h in health %}
+    <tr>
+      <td class="tap"><a href="/pots/{{ h.pot.id }}?from=trends">{{ h.pot.name or 'Unnamed pot' }}</a></td>
+      <td class="num {{ 'neg' if h.average_net < 0 }}">{{ h.average_net | money }}</td>
+      <td class="num {{ 'neg' if h.balance < 0 }}">{{ h.balance | money }}</td>
+      <td>
+        {% if h.verdict == 'overdrawn' %}<span class="verdict bad">&#9888; overdrawn</span>
+        {% elif h.verdict == 'empty' %}<span class="verdict bad">&#9888; empty, still spending</span>
+        {% elif h.verdict == 'running down' %}<span class="verdict warn">&#9660; empty in ~{{ h.months_left }} mo</span>
+        {% elif h.verdict == 'new' %}<span class="verdict muted">new this month</span>
+        {% elif h.verdict == 'growing' %}<span class="verdict good">&#9650; growing</span>
+        {% else %}<span class="verdict muted">&#9644; steady</span>{% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">No pots yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}

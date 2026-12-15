@@ -245,7 +245,7 @@ def test_a_pot_archived_since_keeps_its_recorded_top_up(client):
 def test_a_pot_no_longer_topped_up_keeps_its_recorded_top_up(client):
     record(client, Holidays="5", Car="6")
     path = f"/pots/{pot_id('Car')}"
-    open_page(client, path).press(f"{path}/edit", untick=("counts",))
+    open_page(client, f"{path}/edit").press(f"{path}/edit", untick=("counts",))
     record(client, Holidays="50")
     assert topped_up("2026-09") == {"Holidays": 5000, "Car": 600}
 
@@ -384,7 +384,7 @@ def test_an_open_page_puts_nothing_in_a_pot_that_left_payday(client, change):
     stale = open_page(client, "/payday")
     path = f"/pots/{pot_id('Gifts')}"
     flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
-    assert not open_page(client, path).press(f"{path}/edit", **flip).refused
+    assert not open_page(client, f"{path}/edit").press(f"{path}/edit", **flip).refused
     done = stale.press("/payday/run")
     assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
     # Recorded for the others, or refused: never neither.
@@ -399,10 +399,10 @@ def test_an_open_correction_adds_nothing_to_a_pot_that_left_payday(client, chang
     store.save(document, store.load()[1])
     record(client, Gifts="25")
     path = f"/pots/{pot_id('Gifts')}"
-    open_page(client, path).press(f"{path}/entry", amount="25")  # spent, so it is empty
+    open_page(client, f"{path}/entry").press(f"{path}/entry", amount="25")  # spent, so it is empty
     stale = open_page(client, "/payday")
     flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
-    assert not open_page(client, path).press(f"{path}/edit", **flip).refused
+    assert not open_page(client, f"{path}/edit").press(f"{path}/edit", **flip).refused
     stale.press("/payday/run", **{f"amount_{pot_id('Gifts')}": "50"})
     assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
 
@@ -429,7 +429,9 @@ def test_a_run_stored_with_no_entries_is_not_replaced_unseen(client):
 
 def value(client: Any, company: str, **typed: str) -> Screen:
     account = next(a for a in reload().wealth_accounts if a.company == company)
-    return open_page(client, "/wealth").press(f"/wealth/{account.id}/snapshot", **typed)
+    return open_page(client, f"/wealth/{account.id}/snapshot").press(
+        f"/wealth/{account.id}/snapshot", **typed
+    )
 
 
 def snapshots(company: str) -> list[WealthSnapshot]:
@@ -486,7 +488,9 @@ def test_deleting_the_newest_valuation_falls_back_on_one_with_a_value(client):
     value(client, "A Pension", as_of="2026-04-30", current="", projection="1000")
     newest = snapshots("A Pension")[0]
     account = newest.account_id
-    open_page(client, "/wealth").press(f"/wealth/{account}/snapshot/{newest.id}/delete")
+    open_page(client, f"/wealth/{account}/history").press(
+        f"/wealth/{account}/snapshot/{newest.id}/delete"
+    )
     assert "£23,679" in open_page(client, "/").text
 
 
@@ -504,8 +508,9 @@ def test_no_delete_is_one_tap(client):
     seen = 0
     for path in (
         "/payday",
-        "/wealth",
-        f"/pots/{pot.id}",
+        f"/wealth/{document.wealth_accounts[0].id}/history",
+        f"/wealth/{document.wealth_accounts[0].id}/edit",
+        f"/pots/{pot.id}/ledger",
         f"/monthly/{line.id}",
         f"/renewals/{renewal.id}",
     ):
@@ -598,7 +603,7 @@ def test_a_stale_edit_page_does_not_overwrite_a_figure_changed_elsewhere(
 ):
     path = _ids(start)
     stale = open_page(client, path)
-    open_page(client, path).press(f"{path}/edit", **{box: changed})
+    open_page(client, f"{path}/edit").press(f"{path}/edit", **{box: changed})
     stale.press(f"{path}/edit", **{other: "Renamed"})
     assert read(reload()) == 50_000
 
@@ -608,8 +613,8 @@ def test_a_stale_edit_page_does_not_overwrite_a_figure_changed_elsewhere(
 
 def test_a_pot_that_holds_money_cannot_be_archived_out_of_the_totals(client):
     path = f"/pots/{pot_id('Holidays')}"
-    open_page(client, path).press(f"{path}/edit", tick=("archived",))
-    for page in ("/", "/pots", "/insights"):
+    open_page(client, f"{path}/edit").press(f"{path}/edit", tick=("archived",))
+    for page in ("/", "/pots", "/insights/balance"):
         assert "£7,475" in open_page(client, page).text, page
 
 
@@ -617,7 +622,7 @@ def test_the_savings_totals_agree_for_a_pot_archived_before(client):
     document = reload()
     document.pots[0].archived = True
     store.save(document, store.load()[1])
-    for page in ("/", "/pots", "/insights"):
+    for page in ("/", "/pots", "/insights/balance"):
         assert "£7,475" in open_page(client, page).text, page
 
 
@@ -650,31 +655,35 @@ SPACES = ["   ", "\t", "\u00a0\u2003"]
 
 # The form, what is typed into it, and what the refusal leaves unchanged.
 BAD: list[tuple[str, str, dict[str, str]]] = [
-    ("/pots", "/pots/add", {"name": " ", "monthly": "5"}),
-    ("/pots", "/pots/add", {"name": "New", "monthly": "-5"}),
-    ("/pots", "/pots/add", {"name": "New", "monthly": "five"}),
-    ("/pots/POT", "/pots/POT/edit", {"name": " "}),
-    ("/pots/POT", "/pots/POT/edit", {"monthly": "-1"}),
-    ("/pots/POT", "/pots/POT/entry", {"amount": "", "note": "lunch"}),
-    ("/pots/POT", "/pots/POT/entry", {"amount": "5", "on": "0026-01-05", "note": "lunch"}),
-    ("/pots/POT", "/pots/POT/entry", {"amount": "5", "on": "", "note": "lunch"}),
-    ("/pots/POT", "/pots/POT/entry", {"amount": "abc", "note": "lunch"}),
-    ("/monthly", "/monthly/add", {"name": " ", "amount": "5"}),
+    ("/pots/add", "/pots/add", {"name": " ", "monthly": "5"}),
+    ("/pots/add", "/pots/add", {"name": "New", "monthly": "-5"}),
+    ("/pots/add", "/pots/add", {"name": "New", "monthly": "five"}),
+    ("/pots/POT/edit", "/pots/POT/edit", {"name": " "}),
+    ("/pots/POT/edit", "/pots/POT/edit", {"monthly": "-1"}),
+    ("/pots/POT/entry", "/pots/POT/entry", {"amount": "", "note": "lunch"}),
+    ("/pots/POT/entry", "/pots/POT/entry", {"amount": "5", "on": "0026-01-05", "note": "lunch"}),
+    ("/pots/POT/entry", "/pots/POT/entry", {"amount": "5", "on": "", "note": "lunch"}),
+    ("/pots/POT/entry", "/pots/POT/entry", {"amount": "abc", "note": "lunch"}),
+    ("/monthly/add", "/monthly/add", {"name": " ", "amount": "5"}),
     ("/monthly/LINE", "/monthly/LINE/edit", {"name": " "}),
     ("/monthly/LINE", "/monthly/LINE/edit", {"amount": "-5"}),
     ("/monthly/LINE", "/monthly/LINE/edit", {"amount": ""}),
-    ("/renewals", "/renewals/add", {"kind": " ", "expires_on": "2027-01-01"}),
-    ("/renewals", "/renewals/add", {"kind": "MOT", "expires_on": "0026-01-01"}),
+    ("/renewals/add", "/renewals/add", {"kind": " ", "expires_on": "2027-01-01"}),
+    ("/renewals/add", "/renewals/add", {"kind": "MOT", "expires_on": "0026-01-01"}),
     ("/renewals/RENEWAL", "/renewals/RENEWAL", {"kind": " "}),
     ("/renewals/RENEWAL", "/renewals/RENEWAL", {"expires_on": "0026-01-01"}),
     ("/renewals/RENEWAL", "/renewals/RENEWAL", {"notice_days": "-5"}),
-    ("/wealth", "/wealth/accounts/add", {"company": " "}),
-    ("/wealth", "/wealth/accounts/ACCOUNT", {"company": " "}),
-    ("/wealth", "/wealth/accounts/ACCOUNT", {"target_retirement_year": "48"}),
-    ("/wealth", "/wealth/accounts/ACCOUNT", {"target_retirement_year": "soon"}),
-    ("/wealth", "/wealth/accounts/ACCOUNT", {"assumed_growth_rate": "lots"}),
-    ("/wealth", "/wealth/ACCOUNT/snapshot", {"current": "5", "as_of": "0026-01-01"}),
-    ("/wealth", "/wealth/ACCOUNT/snapshot", {"current": "-5"}),
+    ("/wealth/add", "/wealth/accounts/add", {"company": " "}),
+    ("/wealth/ACCOUNT/edit", "/wealth/accounts/ACCOUNT", {"company": " "}),
+    ("/wealth/ACCOUNT/edit", "/wealth/accounts/ACCOUNT", {"target_retirement_year": "48"}),
+    ("/wealth/ACCOUNT/edit", "/wealth/accounts/ACCOUNT", {"target_retirement_year": "soon"}),
+    ("/wealth/ACCOUNT/edit", "/wealth/accounts/ACCOUNT", {"assumed_growth_rate": "lots"}),
+    (
+        "/wealth/ACCOUNT/snapshot",
+        "/wealth/ACCOUNT/snapshot",
+        {"current": "5", "as_of": "0026-01-01"},
+    ),
+    ("/wealth/ACCOUNT/snapshot", "/wealth/ACCOUNT/snapshot", {"current": "-5"}),
     ("/payday", "/payday/run", {"on": "0026-01-01"}),
     ("/payday", "/payday/transfers", {"label_TRANSFER": " "}),
     ("/payday", "/payday/transfers", {"transfer_TRANSFER": "-5"}),
@@ -715,13 +724,13 @@ def test_wrong_input_is_refused_with_what_was_typed_kept(client, path, action, t
 @pytest.mark.parametrize("spaces", SPACES)
 def test_a_name_of_only_spaces_is_refused(client, spaces):
     before = reload().to_json()
-    assert open_page(client, "/pots").press("/pots/add", name=spaces, monthly="1").refused
-    assert open_page(client, "/wealth").press("/wealth/accounts/add", company=spaces).refused
+    assert open_page(client, "/pots/add").press("/pots/add", name=spaces, monthly="1").refused
+    assert open_page(client, "/wealth/add").press("/wealth/accounts/add", company=spaces).refused
     assert reload().to_json() == before
 
 
 def test_a_name_keeps_its_unicode(client):
-    open_page(client, "/pots").press("/pots/add", name="Été ☀ <b>", monthly="0")
+    open_page(client, "/pots/add").press("/pots/add", name="Été ☀ <b>", monthly="0")
     assert pot_id("Été ☀ <b>")
 
 
@@ -747,7 +756,7 @@ def test_a_refused_post_is_a_page_with_a_way_back(client, path):
     response = client.post(path, headers={"accept": "text/html"})
     assert response.status_code < 500
     assert response.headers["content-type"].startswith("text/html")
-    assert '"detail"' not in response.text
+    assert '{"detail"' not in response.text
     assert 'href="/' in response.text
 
 

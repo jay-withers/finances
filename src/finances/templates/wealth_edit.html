@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "_form.html" import problem, delete_step %}
+{% block title %}Edit account &middot; finances{% endblock %}
+{% block subtitle %}{{ name }} &middot; Edit{% endblock %}
+{% block body %}
+{% set form = form_at(request, '/wealth/accounts/' ~ account.id) %}
+<form method="post" action="/wealth/accounts/{{ account.id }}{{ query }}" class="card">
+    {{ problem(form.error) }}
+    <div class="field">
+      <label for="company-{{ account.id }}">Company</label>
+      <input type="text" id="company-{{ account.id }}" name="company" value="{{ form.value('company', account.company) }}" required>
+    </div>
+    <div class="field">
+      <label for="target_retirement_year-{{ account.id }}">Target retirement year</label>
+      <input type="number" id="target_retirement_year-{{ account.id }}" name="target_retirement_year" step="1"
+             value="{{ form.value('target_retirement_year', account.target_retirement_year or '') }}" placeholder="e.g. 2051">
+    </div>
+    <div class="field">
+      <label for="assumed_growth_rate-{{ account.id }}">Assumed growth % (overrides year growth in the projection)</label>
+      <input type="number" id="assumed_growth_rate-{{ account.id }}" name="assumed_growth_rate" step="0.1" inputmode="decimal"
+             value="{{ form.value('assumed_growth_rate', '%.10g' | format(account.assumed_growth_rate * 100) if account.assumed_growth_rate is not none else '') }}"
+             placeholder="e.g. 5">
+    </div>
+    <div class="field">
+      <label for="notes-{{ account.id }}">Notes</label>
+      <input type="text" id="notes-{{ account.id }}" name="notes" value="{{ form.value('notes', account.notes) }}">
+    </div>
+    <div class="field">
+      <label class="tick"><input type="checkbox" name="still_contributing" value="1"
+             {{ 'checked' if form.ticked('still_contributing', account.still_contributing) }}> Still contributing</label>
+    </div>
+    <button type="submit">Save</button>
+  </form>
+{{ delete_step((account.company or 'Unnamed account') ~ ' and its valuations', action='/wealth/accounts/' ~ account.id ~ '/delete' ~ query, summary='Delete this account') }}
+{% endblock %}

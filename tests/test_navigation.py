@@ -43,9 +43,9 @@ def test_a_section_goes_back_to_home_and_names_itself(client, path):
 def test_a_page_below_a_section_goes_back_to_it(client, stored):
     below = {
         f"/pots/{stored.pots[0].id}": ("/pots", "Savings"),
-        f"/monthly/{stored.outgoings[0].id}": ("/monthly", "In / Out"),
+        f"/monthly/{stored.outgoings[0].id}": ("/monthly/out", "Money out"),
         f"/renewals/{stored.renewals[0].id}": ("/renewals", "Renewals"),
-        "/insights/housing": ("/insights", "Insights"),
+        "/insights/housing": ("/insights/income", "Where it goes"),
     }
     assert {path: back_link(client.get(path).text) for path in below} == below
 

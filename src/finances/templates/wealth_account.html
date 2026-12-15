@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_tiles.html" import tiles as tile_grid %}
+{% block title %}{{ name }} &middot; finances{% endblock %}
+{% block subtitle %}{{ name }}{% if account.still_contributing %} &middot; contributing{% endif %}{% endblock %}
+{% block body %}
+{# A figure from before the latest valuation says when it is from. #}
+{% macro known(snapshot, pence, latest) %}
+  {{- pence | money }}
+  {%- if snapshot.id != latest.id %}<br><span class="muted">from {{ snapshot.as_of.strftime('%-d %b %y') }}</span>{% endif %}
+{%- endmacro %}
+
+{% set latest, age, history = row.latest, row.age, row.history %}
+{% set valued, projected = row.valued, row.projected %}
+{% set sparkline, estimate, change = row.sparkline, row.estimate, row.change %}
+<div class="card">
+  {% if sparkline and change %}
+  {% set up = change.amount_pence >= 0 %}
+  <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
+    <strong style="font-size:15px;color:{{ 'var(--accent)' if up else 'var(--bad)' }}">
+      {{ '+' if up }}{{ change.amount_pence | money }}
+      ({{ '+' if up }}{{ '%.1f' | format(change.fraction * 100) }}%)
+    </strong>
+    <span class="muted" style="font-size:12px">since {{ change.since.strftime('%-d %b %y') }}</span>
+  </div>
+  <svg viewBox="0 0 160 40" width="100%" height="40" preserveAspectRatio="none"
+       style="display:block;margin-bottom:10px">
+    <polygon points="{{ sparkline.area }}" fill="{{ 'var(--accent)' if up else 'var(--bad)' }}"
+             fill-opacity="0.12" stroke="none"/>
+    <polyline points="{{ sparkline.line }}" fill="none"
+              stroke="{{ 'var(--accent)' if up else 'var(--bad)' }}"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  {% endif %}
+  <table>
+    <tbody>
+    <tr>
+      <td>Current pot</td>
+      <td class="num">{{ known(valued, valued.current_pence, latest) if valued else '—' }}</td>
+    </tr>
+    {% if projected %}
+    <tr><td>Yearly projection</td><td class="num">{{ known(projected, projected.yearly_projection_pence, latest) }}</td></tr>
+    {% endif %}
+    {% if estimate is not none %}
+    <tr>
+      <td>Projected pot</td>
+      <td class="num">{{ estimate | money }}<br>
+        <span class="muted">est. for {{ account.target_retirement_year }}</span></td>
+    </tr>
+    {% endif %}
+    {% if valued and valued.year_growth is not none %}
+    <tr><td>Year growth</td><td class="num">{{ '%.2f' | format(valued.year_growth * 100) }}%</td></tr>
+    {% endif %}
+    {% if account.assumed_growth_rate is not none %}
+    <tr>
+      <td>Assumed growth</td>
+      <td class="num">{{ '%.2f' | format(account.assumed_growth_rate * 100) }}%
+        <br><span class="muted">used for the projection instead of year growth</span></td>
+    </tr>
+    {% endif %}
+    <tr>
+      <td>As of</td>
+      <td class="num">
+        {% if latest %}
+          {{ latest.as_of.strftime('%-d %b %y') }}<br>
+          {# The whole point of the quarterly ritual: say out loud how old
+             this number is, which the spreadsheet only implied. #}
+          <span class="{{ 'neg' if age > stale_after else 'muted' }}">{{ age }} days ago</span>
+        {% else %}<span class="muted">never valued</span>{% endif %}
+      </td>
+    </tr>
+    </tbody>
+  </table>
+
+
+{{ tile_grid(tiles) }}
+{% endblock %}

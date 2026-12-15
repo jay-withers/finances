@@ -6,7 +6,7 @@
 <h2>Needs attention</h2>
 {% for item in attention.items %}
   <div class="item {{ 'urgent' if item.urgent }}">
-    <a href="{{ item.href }}">
+    <a href="{{ item.href }}?from=today">
       <span class="what">{{ item.title }}</span>
       {% if item.detail %}<br><span class="why">{{ item.detail }}</span>{% endif %}
     </a>
@@ -33,7 +33,7 @@
   {% for m in recent %}
     <tr>
       <td class="shrink muted">{{ m.on.strftime('%-d %b') }}</td>
-      <td class="tap"><a href="{{ m.href }}" style="color:inherit">{{ m.label }}</a></td>
+      <td class="tap"><a href="{{ m.href }}?from=today" style="color:inherit">{{ m.label }}</a></td>
       <td class="num {{ 'neg' if m.amount_pence < 0 }}">{{ m.amount_pence | money }}</td>
     </tr>
   {% else %}
