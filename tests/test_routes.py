@@ -43,7 +43,7 @@ def _latest(document: Document, account_id: str) -> WealthSnapshot:
 
 
 def reload() -> Document:
-    document, _etag = store.load()
+    document, _generation = store.load()
     return document
 
 

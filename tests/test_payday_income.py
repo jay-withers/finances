@@ -12,7 +12,7 @@ from finances.model import Document, Line, Pot, Transfer
 
 
 def _load() -> Document:
-    document, _etag = store.load()
+    document, _generation = store.load()
     return document
 
 

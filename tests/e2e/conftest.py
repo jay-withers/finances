@@ -28,10 +28,10 @@ def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
         "REQUIRE_PASSCODE": "true",
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "finances.json"),
         # Set empty, not removed, or Settings would read a developer's `.env`.
-        "STATE_CONTAINER_URL": "",
-        "KEY_VAULT_URI": "",
-        "AZURE_CLIENT_ID": "",
-        "APPLICATIONINSIGHTS_CONNECTION_STRING": "",
+        "STATE_BUCKET": "",
+        "GCP_PROJECT": "",
+        "K_SERVICE": "",
+        "CLOUD_RUN_JOB": "",
         "CSP_FORM_ACTION": "",
     }
     finances = testing.console_script("finances")

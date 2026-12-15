@@ -1,7 +1,7 @@
 """The rules a finances document must keep, checked wherever it is read or written.
 
 A problem names a list and an id, never an amount, name or note (these reach
-Log Analytics), and not an index, which an unrelated delete would shift.
+Cloud Logging), and not an index, which an unrelated delete would shift.
 Stored zero amounts are allowed; the routes refuse new ones.
 """
 

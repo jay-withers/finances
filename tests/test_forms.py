@@ -112,7 +112,7 @@ def submit(client, page: str, action: str, button: Any = None, **changes: str | 
 
 
 def reload() -> Document:
-    document, _etag = store.load()
+    document, _generation = store.load()
     return document
 
 

@@ -1,7 +1,7 @@
-"""`finances backup`: copy the document off Azure, encrypted, and prove the copy restores.
+"""`finances backup`: copy the document off Google Cloud, encrypted, and prove the copy restores.
 
-Each copy is encrypted to the owner's offline key and to a drill key in Key
-Vault, so every run can decrypt what it uploaded and check it round-trips. A
+Each copy is encrypted to the owner's offline key and to a drill key in Secret
+Manager, so every run can decrypt what it uploaded and check it round-trips. A
 document that fails to parse is still uploaded, then fails the run.
 """
 
@@ -25,7 +25,7 @@ APP = "finances"
 logger = logging.getLogger(__name__)
 
 
-# The bytes the last copy read, so `run` judges what is in R2, not the blob since.
+# The bytes the last copy read, so `run` judges what is in R2, not the object since.
 _copied: list[bytes] = []
 
 

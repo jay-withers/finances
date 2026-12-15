@@ -318,7 +318,7 @@ def _html(
 def run(today: date | None = None, dry_run: bool = False, app_url: str = "") -> MailResult:
     """Read the document, compose, send. A `failed` send is not itself a failure."""
     today = today or date.today()
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     digest = compose(doc, today, app_url=app_url)
 
     if dry_run:

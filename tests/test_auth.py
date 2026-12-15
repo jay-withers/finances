@@ -24,7 +24,7 @@ def test_every_page_redirects_to_login_when_anonymous(anonymous):
 
 
 def test_probes_are_outside_the_gate(anonymous):
-    """Container Apps' probes carry no cookie and must not be redirected."""
+    """Cloud Run's probes carry no cookie and must not be redirected."""
     assert anonymous.get("/healthz").status_code == 200
     assert anonymous.get("/readyz").status_code == 200
 
@@ -200,5 +200,5 @@ def test_a_renewal_page_and_its_save_need_a_session(anonymous, stored):
         assert response.headers["location"] == "/login", path
     from finances import store
 
-    document, _etag = store.load()
+    document, _generation = store.load()
     assert document.renewals == stored.renewals
