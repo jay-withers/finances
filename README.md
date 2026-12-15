@@ -206,7 +206,8 @@ the commit SHA and never with a moving tag, matching [health][health] and
 The app is served at `finances.jaywithers.uk`, a Cloud Run domain mapping with a
 Google-managed certificate. The mapping is made by hand (see
 [First-time setup](#first-time-setup)), and `custom_domain_name` in
-`environments/dev.tfvars` is the name the digest links to. Its CNAME to
+`environments/dev.tfvars` is the address `make url` prints (the digest email
+carries no links, since its job is passed no `--url`, as on Azure). Its CNAME to
 `ghs.googlehosted.com` is the `finances` entry in
 [jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only.
 `make url` prints the address in use. See [terraform/README.md](terraform/README.md)
@@ -221,11 +222,16 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
    which puts `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` on the
    `dev` environment.
 2. Run `cd-terraform` from the Actions tab.
-3. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
-   `RESEND-API-KEY`, `DIGEST-EMAIL-TO` and the backup's `R2-ACCESS-KEY-ID`,
-   `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)).
+3. Copy the data and secrets from Azure first, once, with edits frozen (see
+   [below](#moving-the-data-from-azure)). Then run `make secrets` and set only
+   the names the script reported missing: a freshly generated
+   `BACKUP-AGE-DRILL-KEY` would make the script stop part-way. On a brand-new
+   install with nothing to move, `make secrets` prints all six: `APP-PASSCODE`,
+   `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, `R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY`
+   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)).
 4. **The GHCR package must be public**: there is no pull secret.
-5. Copy the data from Azure, once, with edits frozen (see below).
+5. The document must be in the bucket **before the first `cd-publish`**, or the
+   first save starts an empty one.
 6. Run `cd-publish` with a release tag. Until then the service serves the
    placeholder and the jobs do nothing.
 7. Create the domain mapping once, signed into `gcloud` as an owner of
@@ -243,12 +249,27 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
 
 `scripts/migrate-from-azure.sh` copies `finances.json` and the secrets from the
 Azure Key Vault and storage account in `rg-finances-dev` to the bucket and
-Secret Manager here (`az login` and `gcloud auth login` first). Stop editing in
+Secret Manager here (`az login` and `gcloud auth login` first). Select the OLD subscription first
+(`az account set --subscription <old one>`), because `rg-finances-dev` also
+exists in the new one; the script prints the subscription name it is reading
+from before it copies anything. Stop editing in
 the old app, run it before the first release deploys, and compare what the new
 app shows with the old. It never replaces something that differs unless that one
 name is given with `--overwrite`, so re-running it is safe, and values are piped
 through shell variables, never to disk or a command line. A secret missing from
 the vault is named at the end, to be set by hand.
+
+Once the new app is checked, **stop the old Azure jobs**, keeping the data and
+the old app as the rollback:
+
+```bash
+az containerapp job delete --yes --resource-group rg-finances-dev --name caj-finances-dev-digest
+az containerapp job delete --yes --resource-group rg-finances-dev --name caj-finances-dev-backup
+```
+
+They are scheduled, so only deleting them stops the schedule. Both backups write
+to the same R2 `daily/` and `monthly/` keys, so a stale Azure copy could take the
+month's slot, and two digests would be emailed.
 
 The session cookie is unchanged (`finances_session`), but the cookie key
 derives from the passcode, which is copied as it is, so sessions survive.
@@ -268,8 +289,8 @@ SHA.
   deployed as above.
 - **cd-terraform**: plans dev on merge and opens a `terraform-pending` issue;
   **Actions → cd-terraform → Run workflow** applies it.
-- **schedule-drift**: a nightly plan of dev, recorded as an event for the
-  dashboards. **manual-terraform-unlock** releases a stuck state lock.
+- **schedule-drift**: a nightly plan of dev, writes a job summary and a
+  warning (no event reaches the dashboards from Google Cloud). **manual-terraform-unlock** releases a stuck state lock.
 
 ## Backups
 
@@ -292,7 +313,8 @@ health's) and whose private half lives only in a password manager. The other
 is a **drill key** in Secret Manager (`BACKUP-AGE-DRILL-KEY`). After every upload
 the job downloads the copy, decrypts it with the drill key, checks it matches
 byte for byte and parses it as a `Document`. Any failure fails the job, and
-the project's job-failure alert emails.
+the project's job-failure alert emails. The missing-backup alert also emails
+soon after the first apply, until the first backup has run.
 
 **Setup (once):** put the R2 token's two halves (an Account API token with
 **Object Read & Write** on `jw-app-backups` only; health's works) in Secret

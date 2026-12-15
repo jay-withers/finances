@@ -43,7 +43,9 @@ def flag(name):
 
 AZ = """
 azure = json.loads((root / "azure.json").read_text())
-if args[:2] in (["keyvault", "list"], ["storage", "account"]):
+if args[:2] == ["account", "show"]:
+    print("old-subscription")
+elif args[:2] in (["keyvault", "list"], ["storage", "account"]):
     assert flag("--resource-group") == "rg-finances-dev"
     if not azure["no_group"]:
         print("kv-finances-dev-ab12" if args[0] == "keyvault" else "stfinancesdevab12")
@@ -264,3 +266,14 @@ def test_no_vault_or_account_in_the_group_stops_before_any_copy(clouds):
     clouds.azure["no_group"] = True
     assert clouds.run().returncode != 0
     assert clouds.writes() == []
+
+
+def test_it_names_the_subscription_before_copying_anything(clouds):
+    result = clouds.run()
+    assert "old-subscription" in result.stdout.splitlines()[0]
+    calls = clouds.calls()
+    assert calls[0][:3] == ["az", "account", "show"]
+
+
+def test_it_ends_by_pointing_at_the_step_that_stops_the_old_jobs(clouds):
+    assert "stop the old jobs" in clouds.run().stdout

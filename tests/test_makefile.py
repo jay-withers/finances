@@ -73,6 +73,9 @@ OUTPUTS = {
 # Each records its argv; none reads stdin.
 STUBS = {
     "terraform": """
+if "init" in sys.argv:
+    with open(os.environ["STUB_INIT_LOG"], "a") as f:
+        f.write(" ".join(sys.argv[1:]) + "\\n")
 if "output" in sys.argv:
     if sys.argv[-1] == os.environ.get("STUB_FAIL_OUTPUT"):
         sys.exit("Error: Output not found")
@@ -106,6 +109,7 @@ def stubs(tmp_path: pathlib.Path):
     log = tmp_path / "calls.jsonl"
     smoke_args = tmp_path / "smoke-args"
     uv_env = tmp_path / "uv-env.json"
+    init_log = tmp_path / "inits"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     prelude = (
@@ -141,6 +145,7 @@ def stubs(tmp_path: pathlib.Path):
             env["STUB_LIVE_IMAGE"] = live_image
             env["STUB_SMOKE_ARGS"] = str(smoke_args)
             env["STUB_UV_ENV"] = str(uv_env)
+            env["STUB_INIT_LOG"] = str(init_log)
             env["STUB_FAIL_OUTPUT"] = fail_output
             env["STUB_EMPTY_OUTPUT"] = empty_output
             return subprocess.run(
@@ -153,6 +158,9 @@ def stubs(tmp_path: pathlib.Path):
                 timeout=60,
                 check=check,
             )
+
+        def inits(self) -> list[str]:
+            return init_log.read_text().splitlines() if init_log.exists() else []
 
         def calls(self) -> list[list[str]]:
             if not log.exists():
@@ -284,7 +292,7 @@ def test_a_live_target_runs_against_the_deployed_bucket(stubs, args) -> None:
 def test_a_live_target_never_falls_back_to_the_local_file(stubs, args, how, output) -> None:
     result = stubs.make(*args, check=False, **{how: output})
     assert result.returncode != 0
-    assert stubs.calls() == []
+    assert not stubs.uv.exists()
 
 
 # --- the secrets -------------------------------------------------------------
@@ -327,3 +335,17 @@ def test_a_local_import_never_touches_the_bucket(stubs) -> None:
     stubs.make("import", "FILE=Finances_3.xlsx")
     assert json.loads(stubs.uv.read_text()) == {"GCP_PROJECT": None, "STATE_BUCKET": ""}
     assert not any(c[0] == "terraform" for c in stubs.calls())
+
+
+@pytest.mark.parametrize("target", ["show", "url", "logs", "secrets"])
+def test_a_target_that_reads_outputs_initialises_the_backend_first(stubs, target) -> None:
+    """With -backend=false, as `make init` does, there are no outputs to read."""
+    stubs.make(target)
+    (init,) = stubs.inits()
+    assert "-backend-config=backends/dev.hcl" in init
+    assert "-backend=false" not in init
+
+
+def test_a_remote_import_initialises_the_backend_first(stubs) -> None:
+    stubs.make("import", "FILE=Finances_3.xlsx", "REMOTE=1")
+    assert len(stubs.inits()) == 1

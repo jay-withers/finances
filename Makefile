@@ -11,9 +11,9 @@ TF_INIT = terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/
 GCP_WHERE = --project "$$($(TF_OUTPUT) project_id)" --region "$$($(TF_OUTPUT) region)"
 # The deployed document, for the targets that run the CLI here against it. Without both
 # values the CLI would quietly work on the local file, so the recipe stops.
-LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bucket)" \
+LIVE = $(TF_INIT) >/dev/null && project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bucket)" \
 	&& [ -n "$$project" ] && [ -n "$$bucket" ] \
-	|| { echo "error: no project_id and state_bucket from terraform output (make init)" >&2; exit 1; }; \
+	|| { echo "error: no project_id and state_bucket from terraform output (is the state bucket reachable?)" >&2; exit 1; }; \
 	GCP_PROJECT="$$project" STATE_BUCKET="$$bucket"
 
 .DEFAULT_GOAL := help
@@ -122,14 +122,17 @@ smoke: ## Check IMAGE_TAG is live and ready, and selfcheck every job (IMAGE_TAG 
 		job:"$$($(TF_OUTPUT) job_backup_name)"
 
 url: ## Print the application's URL
+	@$(TF_INIT) >/dev/null
 	@$(TF_OUTPUT) public_url; echo
 
 logs: ## Tail the deployed service's logs
+	@$(TF_INIT) >/dev/null
 	gcloud beta run services logs tail "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE)
 
 # `$(cat)` takes the value from the keyboard (end with Ctrl-D) without the newline,
 # so it is never part of a command line.
 secrets: ## Print the commands that populate this project's secrets
+	@$(TF_INIT) >/dev/null
 	@project="$$($(TF_OUTPUT) project_id)"; \
 	for name in APP-PASSCODE RESEND-API-KEY DIGEST-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY; do \
 		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \

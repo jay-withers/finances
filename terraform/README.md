@@ -40,7 +40,7 @@ gcloud beta run domain-mappings create --service finances \
   --domain finances.jaywithers.uk --project jaywithers-finances-dev --region europe-west1
 ```
 
-`custom_domain_name` only changes the links the digest emails.
+`custom_domain_name` only changes the address `make url` prints.
 
 ## Deploying a new image
 
@@ -109,7 +109,7 @@ No modules.
 | <a name="input_backup_age_recipient"></a> [backup\_age\_recipient](#input\_backup\_age\_recipient) | The owner's age public key (`age1...`). Every backup is encrypted to it, and its private half stays offline. Empty leaves the backup job failing until it is set. | `string` | `""` | no |
 | <a name="input_backup_bucket"></a> [backup\_bucket](#input\_backup\_bucket) | The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured. | `string` | `""` | no |
 | <a name="input_backup_r2_endpoint"></a> [backup\_r2\_endpoint](#input\_backup\_r2\_endpoint) | The bucket's S3 endpoint, `https://<account id>.eu.r2.cloudflarestorage.com` (the cloudflare repo's `backup_bucket` output). Empty leaves the backup job failing until it is set. | `string` | `""` | no |
-| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address. | `string` | `""` | no |
+| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname of the service's hand-made domain mapping, the address `make url` prints. Empty prints the `run.app` address. | `string` | `""` | no |
 | <a name="input_digest_cron_expression"></a> [digest\_cron\_expression](#input\_digest\_cron\_expression) | When the reminder digest runs, in **UTC** (Cloud Scheduler is given `Etc/UTC`). The default is 17:00 UTC every Sunday: 18:00 UK time under BST, 17:00 under GMT, so anything that needs attention surfaces at the end of the weekend, ready for the week ahead, rather than waiting for a fixed date. | `string` | `"0 17 * * 0"` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. | `string` | n/a | yes |
 | <a name="input_image_proxy"></a> [image\_proxy](#input\_image\_proxy) | gcp-landingzone's Artifact Registry proxy of ghcr.io (its `repository` output): Cloud Run can't pull from ghcr.io itself. | `string` | `"europe-west1-docker.pkg.dev/jaywithers-platform/ghcr"` | no |

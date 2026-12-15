@@ -2,6 +2,7 @@
 # One-shot: copy the document and the secrets from Azure to Google Cloud.
 # Needs `az login` and `gcloud auth login`; run it with edits frozen and before the
 # first release is deployed to Cloud Run, or the app starts an empty document.
+# `az account set` to the OLD subscription first; the script prints which one it reads.
 # Safe to re-run: it replaces something that differs only when named with --overwrite.
 #
 # Values are held in shell variables and piped, so none lands on disk or on a command
@@ -45,6 +46,9 @@ die() {
 overwriting() {
   [[ "$overwrite" == *" $1 "* ]]
 }
+
+# rg-finances-dev also exists in the new subscription, so say which one this reads.
+echo "reading from Azure subscription: $(az account show --query name -o tsv)"
 
 # The names carry a random suffix, so they are looked up in the group.
 vault="$(az keyvault list --resource-group "$group" --query '[0].name' -o tsv)"
@@ -109,4 +113,4 @@ for name in "${secrets[@]}"; do
 done
 
 ((${#missing[@]} == 0)) || die "not in $vault, so set these by hand (see \`make secrets\`): ${missing[*]}"
-echo "done: now run cd-publish with the release tag"
+echo "done: now run cd-publish with the release tag, and once the new app is checked, stop the old jobs (README: Moving the data from Azure)"

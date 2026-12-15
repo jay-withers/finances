@@ -114,7 +114,7 @@ run "links_use_the_custom_domain_when_one_is_set" {
 
   assert {
     condition     = output.public_url == "https://finances.example.com"
-    error_message = "the digest and make url name the custom domain"
+    error_message = "make url names the custom domain"
   }
 }
 
