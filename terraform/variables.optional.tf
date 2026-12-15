@@ -1,47 +1,25 @@
-variable "project_name" {
-  description = "Short name for this project, used in every resource name (locals.naming.tf)."
+variable "region" {
+  description = "Region of everything. Domain mappings need one that supports them, as europe-west1 does."
   type        = string
-  default     = "finances"
-
-  validation {
-    # `caj-<project>-<env>-digest` must fit 32 characters; names truncate silently.
-    condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))
-    error_message = "project_name must be 2-15 lowercase alphanumerics starting with a letter."
-  }
+  default     = "europe-west1"
 }
 
-variable "tags" {
-  description = "Tags merged over the defaults in locals.tf."
-  type        = map(string)
-  default     = {}
+variable "image_proxy" {
+  description = "gcp-landingzone's Artifact Registry proxy of ghcr.io (its `repository` output): Cloud Run can't pull from ghcr.io itself."
+  type        = string
+  default     = "europe-west1-docker.pkg.dev/jaywithers-platform/ghcr"
 }
 
-# --- the shared platform ------------------------------------------------------
-#
-# Resolved by name rather than from the platform's state.
-
-variable "platform_resource_group_name" {
-  description = "Resource group holding the shared Container Apps environment."
-  type        = string
-  default     = "rg-platform-dev"
-}
-
-variable "platform_environment_name" {
-  description = "Name of the shared Container Apps environment this app runs on."
-  type        = string
-  default     = "cae-platform-dev"
-}
-
-variable "platform_app_insights_name" {
-  description = "Name of the shared Application Insights instance the app reports telemetry to."
-  type        = string
-  default     = "appi-platform-dev"
+variable "administrators" {
+  description = "IAM members (e.g. `user:someone@example.com`) granted read and write on the state bucket's objects, for `make import`, `make show` and the migration."
+  type        = set(string)
+  default     = []
 }
 
 # --- the digest job -----------------------------------------------------------
 
 variable "digest_cron_expression" {
-  description = "When the reminder digest runs, in **UTC** — Container Apps jobs have no timezone setting. The default is 17:00 UTC every Sunday: 18:00 UK time under BST, 17:00 under GMT, so anything that needs attention surfaces at the end of the weekend, ready for the week ahead, rather than waiting for a fixed date."
+  description = "When the reminder digest runs, in **UTC** (Cloud Scheduler is given `Etc/UTC`). The default is 17:00 UTC every Sunday: 18:00 UK time under BST, 17:00 under GMT, so anything that needs attention surfaces at the end of the weekend, ready for the week ahead, rather than waiting for a fixed date."
   type        = string
   default     = "0 17 * * 0"
 }
@@ -49,18 +27,12 @@ variable "digest_cron_expression" {
 # --- the custom domain --------------------------------------------------------
 
 variable "custom_domain_name" {
-  description = "Hostname to bind to the app with a free Azure-managed certificate, e.g. `finances.jaywithers.uk`. Empty creates neither the certificate nor the binding; the default `*.azurecontainerapps.io` URL always works either way. The CNAME (to that default FQDN) and the `asuid.<label>` TXT record (holding `custom_domain_verification_id`) must already resolve before apply, because Azure validates both during issuance — `make dns` prints them."
+  description = "Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address."
   type        = string
   default     = ""
-
-  validation {
-    # An apex can't be a CNAME, the only validation method used here.
-    condition     = var.custom_domain_name == "" || length(split(".", var.custom_domain_name)) > 2
-    error_message = "custom_domain_name must be a subdomain, not an apex domain: validation is by CNAME, which an apex record cannot hold."
-  }
 }
 
-# --- the nightly off-Azure backup ---------------------------------------------
+# --- the nightly off-site backup ----------------------------------------------
 
 variable "backup_bucket" {
   description = "The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured."

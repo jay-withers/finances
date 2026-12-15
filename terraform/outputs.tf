@@ -1,26 +1,51 @@
-output "resource_group_name" {
-  description = "This project's resource group."
-  value       = data.azurerm_resource_group.this.name
+output "project_id" {
+  description = "The project, for `gcloud` and for `GCP_PROJECT` when the CLI runs locally."
+  value       = var.project_id
 }
 
-# From ingress rather than `latest_revision_fqdn`, which changes every revision.
+output "region" {
+  description = "Region of the service and jobs."
+  value       = var.region
+}
+
+output "image_repository" {
+  description = "The app's image, untagged, as Cloud Run pulls it through the proxy."
+  value       = local.image_repository
+}
+
+output "service_name" {
+  description = "The Cloud Run service, which `make deploy` updates."
+  value       = google_cloud_run_v2_service.this.name
+}
+
+output "job_digest_name" {
+  description = "The weekly reminder digest job."
+  value       = google_cloud_run_v2_job.digest.name
+}
+
+output "job_backup_name" {
+  description = "The nightly backup job."
+  value       = google_cloud_run_v2_job.backup.name
+}
+
 output "app_url" {
-  description = "The application's stable HTTPS URL. Bookmark this one; it survives deploys."
-  value       = "https://${azurerm_container_app.this.ingress[0].fqdn}"
+  description = "The service's own `run.app` URL, which works whatever DNS says."
+  value       = google_cloud_run_v2_service.this.uri
 }
 
-output "container_app_name" {
-  description = "Name of the container app, which `make deploy` passes to `az containerapp update`."
-  value       = azurerm_container_app.this.name
+output "public_url" {
+  description = "The custom domain when one is set, else the `run.app` URL."
+  value       = local.public_url
 }
 
-output "backup_job_name" {
-  description = "Name of the nightly backup job, for `make deploy` and for starting a run by hand with `az containerapp job start`."
-  value       = azurerm_container_app_job.backup.name
+# Pushed by `make deploy`: the env they are set in is under `ignore_changes`.
+output "state_bucket" {
+  description = "The bucket holding the document."
+  value       = google_storage_bucket.state.name
 }
 
 output "backup_bucket" {
-  description = "The backup job's R2 bucket, which `make deploy` sets on it alongside the image."
+  description = "The backup job's R2 bucket, which `make deploy` sets on it."
   value       = var.backup_bucket
 }
 
@@ -32,40 +57,4 @@ output "backup_r2_endpoint" {
 output "backup_age_recipient" {
   description = "The owner's age public key, which `make deploy` sets on the backup job."
   value       = var.backup_age_recipient
-}
-
-output "digest_job_name" {
-  description = "Name of the reminder digest job, for `make deploy` and for starting a run by hand with `az containerapp job start`."
-  value       = azurerm_container_app_job.digest.name
-}
-
-output "key_vault_name" {
-  description = "Key Vault name, for populating APP-PASSCODE, RESEND-API-KEY and DIGEST-EMAIL-TO with `az keyvault secret set` — see `make secrets`."
-  value       = azurerm_key_vault.this.name
-}
-
-output "identity_client_id" {
-  description = "Client ID of the workload identity, which both workloads receive as `AZURE_CLIENT_ID` and use to reach Key Vault and the document."
-  value       = azurerm_user_assigned_identity.this.client_id
-}
-
-# `make deploy` pushes this, since `common_env` is under ignore_changes.
-output "state_container_url" {
-  description = "Blob container holding the finances document, for `make deploy` and for `finances import` run locally."
-  value       = "${azurerm_storage_account.state.primary_blob_endpoint}${azurerm_storage_container.state.name}"
-}
-
-# --- the custom domain --------------------------------------------------------
-#
-# Both empty when var.custom_domain_name is unset.
-
-output "custom_domain_url" {
-  description = "The bound custom domain, if var.custom_domain_name is set. Empty otherwise."
-  value       = var.custom_domain_name != "" ? "https://${var.custom_domain_name}" : ""
-}
-
-output "custom_domain_verification_id" {
-  description = "Domain verification ID, published as the `asuid.<label>` TXT record before apply."
-  value       = azurerm_container_app.this.custom_domain_verification_id
-  sensitive   = true
 }
