@@ -68,7 +68,7 @@ def configured(monkeypatch):
     monkeypatch.setenv("BACKUP_BUCKET", BUCKET)
     monkeypatch.setenv("BACKUP_R2_ENDPOINT", "https://acc.eu.r2.cloudflarestorage.com")
     monkeypatch.setenv("BACKUP_AGE_RECIPIENT", str(OWNER.to_public()))
-    # As Key Vault returns it when set from a file: with a trailing newline.
+    # As Secret Manager returns it when set from a file: with a trailing newline.
     monkeypatch.setenv("BACKUP_AGE_DRILL_KEY", f"{DRILL}\n")
 
 
@@ -232,7 +232,7 @@ def test_a_failed_monthly_upload_is_counted_and_the_daily_still_kept(configured,
 
 def test_an_unreadable_document_fails_the_run(configured, r2, monkeypatch, caplog):
     def broken() -> bytes | None:
-        raise RuntimeError("blob down")
+        raise RuntimeError("bucket down")
 
     monkeypatch.setattr(store, "load_raw", broken)
     with caplog.at_level(logging.INFO):
@@ -240,10 +240,10 @@ def test_an_unreadable_document_fails_the_run(configured, r2, monkeypatch, caplo
     assert "FAIL finances.json: RuntimeError" in caplog.text
 
 
-def test_a_key_vault_error_is_reported_as_itself_not_as_a_bad_key(
+def test_a_secret_manager_error_is_reported_as_itself_not_as_a_bad_key(
     configured, r2, a_log, monkeypatch, caplog
 ):
-    """A drill key Key Vault can't hand over is not a malformed one (from career #148)."""
+    """A drill key Secret Manager can't hand over is not a malformed one (from career #148)."""
     monkeypatch.delenv("BACKUP_AGE_DRILL_KEY")
     with caplog.at_level(logging.INFO):
         assert backup.run(client=r2, now=MID_MONTH) == 1

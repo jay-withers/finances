@@ -38,7 +38,7 @@ def add_line(name="IKEA kitchen", pence=10_000, group="debt", **extra) -> str:
 
 
 def add_pot(name="Kitchen pot", saved=0, purpose="debt", monthly=0, **extra) -> str:
-    document, etag = store.load()
+    document, generation = store.load()
     pot = Pot(name=name, monthly_pence=monthly, **extra)
     pot.set_purpose(purpose)
     document.pots.append(pot)
@@ -46,7 +46,7 @@ def add_pot(name="Kitchen pot", saved=0, purpose="debt", monthly=0, **extra) -> 
         document.pot_entries.append(
             PotEntry(pot_id=pot.id, on=date(2026, 8, 31), amount_pence=saved, kind="opening")
         )
-    store.save(document, etag)
+    store.save(document, generation)
     return pot.id
 
 

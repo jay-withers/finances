@@ -25,7 +25,7 @@ class MailResult:
 
 def send(subject: str, html: str, text: str, client: Any = None) -> MailResult:
     """Send the digest, returning what happened; `skipped` when no recipient is configured."""
-    # From Key Vault: a personal address stays out of the repo, and needs no redeploy.
+    # From Secret Manager: a personal address stays out of the repo, and needs no redeploy.
     recipient = optional_secret("DIGEST-EMAIL-TO")
     if not recipient:
         logger.info("no DIGEST-EMAIL-TO configured, not sending")

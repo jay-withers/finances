@@ -1,9 +1,10 @@
-"""Where the finances document lives: one JSON blob, read whole and written whole.
+"""Where the finances document lives: one JSON object in a bucket, read and written whole.
 
 Every error raises: the document is the product, and an empty fallback would
-be saved over the household's savings. Only a never-created blob reads as
-empty. Writes carry `If-Match`, and `update()` retries once on a conflict.
-With no container configured the document is a local file.
+be saved over the household's savings. Only a never-created object reads as
+empty. Writes match the generation read (0 for a create), and `update()`
+retries once on a conflict. With no bucket configured the document is a local
+file, except on Cloud Run.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from appkit.integrity import IntegrityError
 
 from . import integrity
 from .model import Document
-from .settings import credential, settings
+from .settings import on_cloud_run, settings, storage_client
 
 logger = logging.getLogger(__name__)
 
@@ -28,32 +29,26 @@ class ConflictError(RuntimeError):
     """The document changed between being read and being written."""
 
 
-def load() -> tuple[Document, str | None]:
-    """Read the document and its ETag; a never-created blob is empty, not a failure."""
+def load() -> tuple[Document, int | None]:
+    """Read the document and its generation; a never-created object is empty, not a failure."""
     blob = _blob()
     if blob is None:
         return _load_local()
 
-    from azure.core.exceptions import ResourceNotFoundError
-
-    try:
-        stream = blob.download_blob()
-        raw = stream.readall()
-    except ResourceNotFoundError:
+    raw = _download(blob)
+    if raw is None:
         logger.info("no document yet; starting an empty one")
         return Document(), None
-
-    etag = stream.properties.etag
-    return Document.from_json(raw.decode("utf-8")), etag
+    return Document.from_json(raw.decode("utf-8")), blob.generation
 
 
 def save(
-    document: Document, etag: str | None = None, *, tolerated: Collection[str] = ()
-) -> str | None:
+    document: Document, generation: int | None = None, *, tolerated: Collection[str] = ()
+) -> int | None:
     """Write the document, refusing to clobber one that moved underneath us.
 
-    `etag` None means "must be a create". `tolerated` are integrity problems
-    the stored document already had, so an old one can't block every write.
+    `generation` None means "must be a create". `tolerated` are integrity
+    problems the stored document already had, so an old one can't block every write.
     """
     problems = [p for p in integrity.check(document) if p not in tolerated]
     if problems:
@@ -62,26 +57,21 @@ def save(
     blob = _blob()
     if blob is None:
         _save_local(document)
-        return None  # a local file has no etag
+        return None  # a local file has no generation
 
-    from azure.core import MatchConditions
-    from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
+    from google.api_core.exceptions import PreconditionFailed
 
-    body = document.to_json().encode("utf-8")
     try:
-        if etag is None:
-            result = blob.upload_blob(body, overwrite=False)
-        else:
-            result = blob.upload_blob(
-                body,
-                overwrite=True,
-                etag=etag,
-                match_condition=MatchConditions.IfNotModified,
-            )
-    except (ResourceModifiedError, ResourceExistsError) as exc:
+        blob.upload_from_string(
+            document.to_json().encode("utf-8"),
+            content_type="application/json",
+            if_generation_match=0 if generation is None else generation,
+        )
+    except PreconditionFailed as exc:
         raise ConflictError("the document changed while this change was being written") from exc
 
-    return result.get("etag") if isinstance(result, dict) else None
+    written: int | None = blob.generation
+    return written
 
 
 def update(change: Callable[[Document], Document]) -> Document:
@@ -91,12 +81,12 @@ def update(change: Callable[[Document], Document]) -> Document:
     `new_id()` must come from inside it.
     """
     for attempt in (1, 2):
-        document, etag = load()
+        document, generation = load()
         # Read before `change`, which may mutate the document it is handed.
         already = integrity.check(document)
         updated = change(document)
         try:
-            save(updated, etag, tolerated=already)
+            save(updated, generation, tolerated=already)
         except ConflictError:
             if attempt == 2:
                 raise
@@ -112,32 +102,38 @@ def load_raw() -> bytes | None:
     if blob is None:
         path = local_path()
         return path.read_bytes() if path.exists() else None
-
-    from azure.core.exceptions import ResourceNotFoundError
-
-    try:
-        data: bytes = blob.download_blob().readall()
-    except ResourceNotFoundError:
-        return None
-    return data
+    return _download(blob)
 
 
 def _blob() -> Any:
-    """A client for the document, or None when no container is configured."""
-    url = settings().state_container_url
-    if not url:
+    """The document's object in the state bucket, or None when none is configured."""
+    bucket = settings().state_bucket
+    if not bucket:
+        if on_cloud_run():
+            # A file there goes with the instance, taking whatever was saved.
+            raise RuntimeError("STATE_BUCKET is not set")
         return None
+    return storage_client().bucket(bucket).blob(BLOB_NAME)
 
-    from azure.storage.blob import BlobClient
 
-    return BlobClient.from_blob_url(f"{url.rstrip('/')}/{BLOB_NAME}", credential=credential())
+def _download(blob: Any) -> bytes | None:
+    """The object's bytes, or None if it has never been written."""
+    from google.api_core.exceptions import NotFound
+
+    try:
+        data: bytes = blob.download_as_bytes()
+    except NotFound:
+        # A missing bucket is a 404 too, and must not read as a first run: listing raises for it.
+        list(storage_client().list_blobs(settings().state_bucket, prefix=blob.name, max_results=1))
+        return None
+    return data
 
 
 def local_path() -> pathlib.Path:
     return pathlib.Path(settings().local_state_path)
 
 
-def _load_local() -> tuple[Document, str | None]:
+def _load_local() -> tuple[Document, int | None]:
     path = local_path()
     if not path.exists():
         logger.info("no local document at %s; starting an empty one", path)
@@ -146,7 +142,7 @@ def _load_local() -> tuple[Document, str | None]:
 
 
 def _save_local(document: Document) -> None:
-    """Write via a temporary file and rename, which is atomic. No ETag: one writer locally."""
+    """Write via a temporary file and rename, which is atomic. No generation: one writer locally."""
     path = local_path()
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(document.to_json(), encoding="utf-8")

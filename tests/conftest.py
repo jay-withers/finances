@@ -66,9 +66,11 @@ def _isolated(tmp_path, monkeypatch) -> Iterator[None]:
     """Every test gets its own document, passcode and clean caches."""
     monkeypatch.setenv("APP_PASSCODE", PASSCODE)
     monkeypatch.setenv("LOCAL_STATE_PATH", str(tmp_path / "finances.json"))
-    monkeypatch.delenv("STATE_CONTAINER_URL", raising=False)
-    monkeypatch.delenv("KEY_VAULT_URI", raising=False)
-    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    monkeypatch.delenv("STATE_BUCKET", raising=False)
+    monkeypatch.delenv("GCP_PROJECT", raising=False)
+    # Or a shell that looks like Cloud Run would switch the logs to JSON.
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
     # Keep a developer's `.env` out; patched where appkit.keyvault looks it up.
     monkeypatch.setattr("appkit.keyvault.dotenv", dict)
 
@@ -81,7 +83,7 @@ def _clear_caches() -> None:
     settings_module.settings.cache_clear()
     settings_module.secret.cache_clear()
     settings_module.optional_secret.cache_clear()
-    settings_module.credential.cache_clear()
+    settings_module.storage_client.cache_clear()
 
 
 @pytest.fixture

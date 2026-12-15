@@ -16,7 +16,7 @@ TODAY = date(2026, 9, 20)
 
 
 def reload() -> Document:
-    document, _etag = store.load()
+    document, _generation = store.load()
     return document
 
 

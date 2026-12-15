@@ -315,7 +315,7 @@ class WealthSnapshot(BaseModel):
 
 
 class Document(BaseModel):
-    """Everything, as held in the blob."""
+    """Everything, as held in the bucket."""
 
     schema_version: int = 1
 

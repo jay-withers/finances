@@ -543,7 +543,7 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 def index(request: Request) -> Any:
     """Home: a tile for each area, each saying whether it needs opening."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     return templates.TemplateResponse(
         request, "home.html", {"today": today, "tiles": _tiles(doc, today)}
@@ -553,7 +553,7 @@ def index(request: Request) -> Any:
 @router.get("/today", response_class=HTMLResponse, include_in_schema=False)
 def today_page(request: Request) -> Any:
     """What needs attention, and what moved this week."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     return templates.TemplateResponse(
         request,
@@ -604,7 +604,7 @@ def _opened(doc: Document, post: PaydayPost) -> PaydayRun | None:
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
 def payday_form(request: Request, on: str = "") -> Any:
     """The payday page, for `on`'s month or this one, showing anything typed but not saved."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     post: PaydayPost = getattr(request.state, "payday", None) or PaydayPost({})
 
@@ -929,7 +929,7 @@ def _savings_tile(pot: Pot, balance: int) -> Tile:
 
 @router.get("/pots", response_class=HTMLResponse, include_in_schema=False)
 def pots_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     balances = calc.pot_balances(doc)
     held = sorted(calc.held_pots(doc), key=lambda p: balances[p.id], reverse=True)
     tiles = [_savings_tile(p, balances[p.id]) for p in held]
@@ -971,7 +971,7 @@ _SAVINGS = ("/pots", "Savings")
 
 @router.get("/pots/months", response_class=HTMLResponse, include_in_schema=False)
 def pots_months_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "pots_months.html",
@@ -987,13 +987,13 @@ def pots_months_page(request: Request) -> Any:
 
 @router.get("/pots/add", response_class=HTMLResponse, include_in_schema=False)
 def pot_add_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(request, "pots_add.html", {"doc": doc, "way_back": _SAVINGS})
 
 
 @router.get("/pots/archived", response_class=HTMLResponse, include_in_schema=False)
 def pots_archived_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     held = calc.held_pots(doc)
     return templates.TemplateResponse(
         request,
@@ -1056,7 +1056,7 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
 
 def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> Any:
     """A pot's page or one of its sub-pages, which lead back to the pot."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     pot = doc.pot(pot_id)
     if pot is None:
         return _back("/pots")
@@ -1093,7 +1093,7 @@ def pot_record_page(request: Request, pot_id: str) -> Any:
 
 @router.get("/pots/{pot_id}/transfer", response_class=HTMLResponse, include_in_schema=False)
 def pot_transfer_page(request: Request, pot_id: str) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     pot = doc.pot(pot_id)
     destinations = _destinations(doc, pot) if pot else []
     if pot is None:
@@ -1108,7 +1108,7 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
 @router.get("/pots/{pot_id}/ledger", response_class=HTMLResponse, include_in_schema=False)
 def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
     """A pot's ledger by month; `month=YYYY-MM` opens that month instead."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     months = calc.ledger_months(doc.entries_for(pot_id))
     keys = {m.month.strftime("%Y-%m") for m in months}
     return _pot_view(
@@ -1309,7 +1309,7 @@ def pot_transfer(
 
     _apply(change)
     # The cookie carries what was saved, read back from the document, never what came in.
-    held, _etag = store.load()
+    held, _generation = store.load()
     credit = next(
         (e for e in held.pot_entries if e.transfer_id == used and e.amount_pence > 0), None
     )
@@ -1384,7 +1384,7 @@ _WATCH = ("overdrawn", "empty", "running down")
 
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
 def insights_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     summary = calc.summary(doc)
     split = calc.income_split(summary)
@@ -1420,7 +1420,7 @@ def insights_page(request: Request) -> Any:
 
 @router.get("/insights/income", response_class=HTMLResponse, include_in_schema=False)
 def insights_income_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     summary = calc.summary(doc)
     split = calc.income_split(summary)
     return templates.TemplateResponse(
@@ -1438,7 +1438,7 @@ def insights_income_page(request: Request) -> Any:
 
 @router.get("/insights/balance", response_class=HTMLResponse, include_in_schema=False)
 def insights_balance_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     flows = calc.monthly_flows(doc, _today())
     return templates.TemplateResponse(
         request,
@@ -1458,7 +1458,7 @@ def insights_balance_page(request: Request) -> Any:
 
 @router.get("/insights/trends", response_class=HTMLResponse, include_in_schema=False)
 def insights_trends_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "insights_trends.html",
@@ -1471,7 +1471,7 @@ def insights_part_page(request: Request, part: str) -> Any:
     """What makes up one part of "where the income goes", read only."""
     if part not in calc.PLAN_PARTS:
         return _back("/insights")
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     items = calc.plan_breakdown(doc, part)
     return templates.TemplateResponse(
         request,
@@ -1498,7 +1498,7 @@ _SIDES = {"income": ("/monthly/in", "Money in"), "outgoing": ("/monthly/out", "M
 
 @router.get("/monthly", response_class=HTMLResponse, include_in_schema=False)
 def monthly_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     summary = calc.summary(doc)
     counts = {"income": len(doc.income), "outgoing": len(doc.outgoings)}
     totals = {"income": summary.income, "outgoing": summary.outgoings}
@@ -1515,7 +1515,7 @@ def monthly_page(request: Request) -> Any:
 
 
 def _lines_page(request: Request, side: str) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     summary = calc.summary(doc)
     return templates.TemplateResponse(
         request,
@@ -1545,7 +1545,7 @@ def money_out_page(request: Request) -> Any:
 @router.get("/monthly/add", response_class=HTMLResponse, include_in_schema=False)
 def monthly_add_page(request: Request, kind: str = "") -> Any:
     """`kind=income` opens it on Money in, as the empty Money in page does."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "monthly_add.html",
@@ -1565,7 +1565,7 @@ def _find_line(doc: Document, line_id: str) -> tuple[Line, str] | None:
 @router.get("/monthly/{line_id}", response_class=HTMLResponse, include_in_schema=False)
 def line_page(request: Request, line_id: str) -> Any:
     """One line, open for editing: the list links here, as the pots list does."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     found = _find_line(doc, line_id)
     if found is None:
         return _back("/monthly")
@@ -1775,7 +1775,7 @@ def monthly_delete(request: Request, line_id: str) -> Any:
 
 @router.get("/renewals", response_class=HTMLResponse, include_in_schema=False)
 def renewals_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     renewals = calc.renewals_by_date(doc, today)
     ahead = calc.next_renewal(doc, today)
@@ -1804,7 +1804,7 @@ def renewals_page(request: Request) -> Any:
 
 @router.get("/renewals/add", response_class=HTMLResponse, include_in_schema=False)
 def renewal_add_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(
         request, "renewal_add.html", {"doc": doc, "way_back": ("/renewals", "Renewals")}
     )
@@ -1869,7 +1869,7 @@ def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
 @router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
 def renewal_page(request: Request, renewal_id: str) -> Any:
     """One renewal, open for editing."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     renewal = _find_renewal(doc, renewal_id)
     if renewal is None:
         return _back("/renewals")
@@ -1942,7 +1942,7 @@ def renewal_delete(request: Request, renewal_id: str) -> Any:
 
 @router.get("/debt", response_class=HTMLResponse, include_in_schema=False)
 def debt_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     balances = calc.pot_balances(doc)
     debts = calc.debts(doc, today)
@@ -2051,7 +2051,7 @@ def _account_tile(row: dict[str, Any]) -> Tile:
 
 @router.get("/wealth", response_class=HTMLResponse, include_in_schema=False)
 def wealth_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     today = _today()
     # Still-contributing first.
     accounts = sorted(doc.wealth_accounts, key=lambda a: not a.still_contributing)
@@ -2073,7 +2073,7 @@ def wealth_page(request: Request) -> Any:
 
 @router.get("/wealth/add", response_class=HTMLResponse, include_in_schema=False)
 def wealth_add_page(request: Request) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     return templates.TemplateResponse(
         request, "wealth_add.html", {"doc": doc, "way_back": _PENSIONS}
     )
@@ -2081,7 +2081,7 @@ def wealth_add_page(request: Request) -> Any:
 
 def _account_view(request: Request, account_id: str, template: str) -> Any:
     """An account's page or one of its sub-pages, which lead back to it."""
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     account = doc.account(account_id)
     if account is None:
         return _back("/wealth")
@@ -2146,7 +2146,7 @@ def wealth_history_page(request: Request, account_id: str) -> Any:
 
 @router.get("/wealth/{account_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def wealth_edit_page(request: Request, account_id: str) -> Any:
-    doc, _etag = store.load()
+    doc, _generation = store.load()
     account = doc.account(account_id)
     if account is None or not account.editable:
         return _back("/wealth")

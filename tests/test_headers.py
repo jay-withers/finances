@@ -130,7 +130,7 @@ def test_a_rendered_script_carries_this_responses_nonce(client):
 def _renewal_pages(client) -> list[str]:
     from finances import store
 
-    document, _etag = store.load()
+    document, _generation = store.load()
     return ["/renewals", *(f"/renewals/{r.id}" for r in document.renewals)]
 
 

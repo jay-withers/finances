@@ -1,32 +1,25 @@
 terraform {
   required_version = ">= 1.9"
 
-  # Partial: init -backend-config=backends/<env>.hcl, or -backend=false.
-  backend "azurerm" {}
+  # Partial: per-environment values live in backends/<env>.hcl.
+  # Anything not touching state must init with -backend=false, or this prompts.
+  backend "gcs" {}
 
   required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 5.0"
-    }
-    random = {
-      source  = "hashicorp/random"
-      version = "~> 3.0"
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.0"
     }
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      # Or destroy fails on anything Azure parks in the group.
-      prevent_deletion_if_contains_resources = false
-    }
+provider "google" {
+  project = var.project_id
+  region  = var.region
 
-    key_vault {
-      purge_soft_delete_on_destroy = true
-    }
+  default_labels = {
+    environment = var.environment
+    managed-by  = "terraform"
+    repo        = "finances"
   }
-
-  use_oidc = true
 }

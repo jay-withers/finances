@@ -5,7 +5,7 @@ description = "Household finance tracker: savings pots, recurring commitments, r
 requires-python = ">=3.12"
 
 dependencies = [
-  "appkit[azure,backup,web]",
+  "appkit[gcp,backup,web]",
   "pydantic>=2.9",
   "pydantic-settings>=2.5",
   "python-dotenv>=1.0",
@@ -16,10 +16,7 @@ dependencies = [
   # the first login rather than anything at import time.
   "python-multipart>=0.0.20",
   "httpx>=0.28",
-  "azure-identity>=1.19",
-  "azure-keyvault-secrets>=4.9",
-  "azure-storage-blob>=12.24",
-  "azure-monitor-opentelemetry>=1.6",
+  "google-cloud-storage>=3.0",
   "pyrage>=1.4",
   "boto3>=1.44",
 ]
@@ -84,9 +81,9 @@ init_typed = true
 module = ["openpyxl", "openpyxl.*"]
 ignore_missing_imports = true
 
-# pyrage ships no type information.
+# Neither ships type information.
 [[tool.mypy.overrides]]
-module = ["pyrage", "pyrage.*"]
+module = ["google.cloud.storage", "pyrage", "pyrage.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
