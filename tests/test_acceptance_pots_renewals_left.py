@@ -77,7 +77,7 @@ def transfer(client, source="Holidays", dest="Car", **data):
 
 
 def test_form_date_defaults_to_today(client, on):
-    page = client.get(f"/pots/{pot('Holidays').id}").text
+    page = client.get(f"/pots/{pot('Holidays').id}/transfer").text
     form = re.search(r'<form[^>]*/transfer".*?</form>', page, re.S)
     assert form
     assert value_of(form.group(0), "on") == "2026-09-20"
@@ -93,9 +93,9 @@ def test_transfer_moves_money_and_keeps_total(client, on):
     assert balance("Car") == -10_000 + 10_001
     assert calc.pots_total(reload()) == before
     for name, other in [("Holidays", "Car"), ("Car", "Holidays")]:
-        page = client.get(f"/pots/{pot(name).id}").text
+        page = client.get(f"/pots/{pot(name).id}/ledger").text
         assert "<b>MOT</b>" not in page
-        ledger = text_of(page[page.index("Ledger</h2>") :])
+        ledger = text_of(page)
         assert other in ledger
         assert "<b>MOT</b> £ é" in ledger
 
@@ -187,7 +187,7 @@ def test_deleting_either_side_removes_both(client, on, side):
     new = doc.pot_entries[before:]
     assert len(new) == 2
     entry = next(e for e in new if e.pot_id == pot(side, doc).id)
-    page = client.get(f"/pots/{entry.pot_id}").text
+    page = client.get(f"/pots/{entry.pot_id}/ledger").text
     delete = re.search(
         rf'<details class="delete">(?:(?!</details>).)*entry/{entry.id}/delete.*?</details>',
         page,

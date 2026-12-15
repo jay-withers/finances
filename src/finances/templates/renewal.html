@@ -3,12 +3,11 @@
 {% from "_renewal_line.html" import line_field, line_link %}
 {% block title %}{{ renewal.kind or 'Unnamed renewal' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ renewal.kind or 'Unnamed renewal' }}{% endblock %}
-{% block back %}<a class="back" href="/renewals"><span class="arrow">&larr;</span> Renewals</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a renewal is to change it. #}
 {% set form = form_at(request, '/renewals/' ~ renewal.id) %}
-<form method="post" action="/renewals/{{ renewal.id }}" class="card">
+<form method="post" action="/renewals/{{ renewal.id }}{{ query }}" class="card">
   {{ problem(form.error) }}
   <div class="row">
     <div class="field">
@@ -41,9 +40,9 @@
     <input type="text" id="comment" name="comment" value="{{ form.value('comment', renewal.comment) }}">
   </div>
   {{ line_field(form.value('line_id', renewal.line_id), doc.outgoings, not_counting) }}
-  {% if linked_line %}{{ line_link(linked_line) }}{% endif %}
+  {% if linked_line %}{{ line_link(linked_line, '?from=renewals') }}{% endif %}
   <button type="submit">Save</button>
 </form>
 
-{{ delete_step(renewal.kind or 'Unnamed renewal', action='/renewals/' ~ renewal.id ~ '/delete', summary='Delete this renewal') }}
+{{ delete_step(renewal.kind or 'Unnamed renewal', action='/renewals/' ~ renewal.id ~ '/delete' ~ query, summary='Delete this renewal') }}
 {% endblock %}

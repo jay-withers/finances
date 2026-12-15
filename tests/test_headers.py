@@ -115,13 +115,13 @@ def test_the_scripts_are_where_they_are_expected():
     """The nonce tests above check every script; this keeps track of where they
     are, so a new one is added deliberately rather than slipped in."""
     found = [p.name for p in TEMPLATES if "<script" in p.read_text().lower()]
-    assert found == ["insights.html", "payday.html"]
+    assert found == ["insights_balance.html", "payday.html", "renewal_add.html"]
 
 
 def test_a_rendered_script_carries_this_responses_nonce(client):
     """The template test reads the source; this checks the nonce that reaches
     the browser is the one the CSP header allows."""
-    response = client.get("/insights")
+    response = client.get("/insights/balance")
     nonce = re.search(r"'nonce-([^']+)'", response.headers["content-security-policy"])
     assert nonce is not None
     assert f'<script nonce="{nonce.group(1)}">' in response.text

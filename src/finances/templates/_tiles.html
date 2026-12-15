@@ -1,0 +1,12 @@
+{# A grid of tiles: each a title, one live figure and a line under it. #}
+{% macro tiles(items, home=false) %}
+<div class="tiles{{ ' home' if home }}">
+  {% for t in items %}
+    <a class="tile {{ t.state }}" href="{{ t.href }}">
+      <div class="label">{{ t.title }}</div>
+      <div class="value">{{ t.value | unbroken }}</div>
+      {% if t.detail %}<div class="detail">{{ t.detail | unbroken }}</div>{% endif %}
+    </a>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_form.html" import problem %}
+{% block title %}Add account &middot; finances{% endblock %}
+{% block subtitle %}Pensions &middot; Add account{% endblock %}
+{% block body %}
+{% set form = form_at(request, '/wealth/accounts/add') %}
+<form method="post" action="/wealth/accounts/add" class="card">
+    {{ problem(form.error) }}
+    <div class="field">
+      <label for="company">Company</label>
+      <input type="text" id="company" name="company" value="{{ form.value('company') }}" required>
+    </div>
+    <div class="field">
+      <label for="notes">Notes</label>
+      <input type="text" id="notes" name="notes" value="{{ form.value('notes') }}">
+    </div>
+    <div class="field">
+      <label class="tick"><input type="checkbox" name="still_contributing" value="1"
+             {{ 'checked' if form.ticked('still_contributing') }}> Still contributing</label>
+    </div>
+    <button type="submit">Add</button>
+  </form>
+{% endblock %}

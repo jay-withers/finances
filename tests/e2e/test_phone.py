@@ -32,6 +32,16 @@ def _too_wide(page: Page, path: str) -> list[str]:
     return problems
 
 
+def _parent(path: str) -> str:
+    """The page a back link goes to: a line returns to its list, a breakdown to the plan."""
+    section, _, rest = path.removeprefix("/").partition("/")
+    if section == "insights" and rest not in {"income", "balance", "trends"}:
+        return "/insights/income" if rest else "/"
+    if section == "monthly" and rest and rest not in {"in", "out", "add"}:
+        return "/monthly/*"
+    return path.rpartition("/")[0] or "/"
+
+
 def test_every_page_is_reached_from_home_has_a_way_back_and_fits(signed_in: Page) -> None:
     page = signed_in
     page.set_viewport_size(PHONE)  # type: ignore[arg-type]
@@ -49,8 +59,12 @@ def test_every_page_is_reached_from_home_has_a_way_back_and_fits(signed_in: Page
         )
         queue += [urlparse(link).path for link in links]
         if path != "/":
-            parent = path.rpartition("/")[0] or "/"
-            back = page.locator(f'body > a[href="{parent}"]')
+            parent = _parent(path)
+            back = page.locator(
+                'body > a[href^="/monthly/"]:is([href$="/in"], [href$="/out"])'
+                if parent == "/monthly/*"
+                else f'body > a[href="{parent}"]'
+            )
             if back.count() != 1 or not back.is_visible():
                 problems.append(f"{path} has no one link back to {parent}")
     sections = {"/today", "/payday", "/pots", "/monthly", "/renewals", "/wealth", "/insights"}
@@ -77,7 +91,7 @@ def five_figures(doc: Document) -> Document:
     return doc
 
 
-@pytest.mark.parametrize("section", ["/insights", "/pots/{pot}"])
+@pytest.mark.parametrize("section", ["/insights/trends", "/pots/{pot}", "/pots/{pot}/ledger"])
 def test_five_figure_amounts_still_fit_a_phone(
     page: Page, five_figures: Document, client: TestClient, section: str
 ) -> None:
@@ -128,9 +142,15 @@ def test_long_names_fit_and_leave_the_version_beside_the_name(
         "/pots",
         "/monthly",
         "/renewals",
+        "/monthly/in",
+        "/monthly/out",
         "/insights",
+        "/insights/income",
+        "/insights/trends",
         f"/pots/{doc.pots[0].id}",
         f"/pots/{doc.pots[1].id}",
+        f"/pots/{doc.pots[0].id}/ledger",
+        f"/pots/{doc.pots[1].id}/transfer",
         f"/monthly/{doc.outgoings[0].id}",
         f"/renewals/{doc.renewals[0].id}",
     ):
@@ -179,7 +199,7 @@ def test_confirming_a_delete_keeps_the_ledger_inside_the_page(
     ]
     store.save(doc, store.load()[1])
     page.set_viewport_size({"width": NARROW, "height": 800})
-    html = client.get(f"/pots/{pot.id}").text
+    html = client.get(f"/pots/{pot.id}/ledger").text
     page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
     page.evaluate(OPEN_TOGGLES)
     assert page.evaluate(WIDTH) <= NARROW
@@ -190,7 +210,7 @@ def test_every_choice_in_a_select_fits_its_box(signed_in: Page) -> None:
     page = signed_in
     page.set_viewport_size(PHONE)  # type: ignore[arg-type]
     page.goto("/pots")
-    page.goto(page.locator('a[href^="/pots/"]').first.get_attribute("href") or "")
+    page.goto((page.locator('a[href^="/pots/"]').first.get_attribute("href") or "") + "/entry")
     cut = page.locator("select#kind").evaluate(
         """(box) => {
           const pen = document.createElement("canvas").getContext("2d");
@@ -245,3 +265,60 @@ def test_a_refused_payday_shows_the_total_of_its_boxes(either_way: Page) -> None
     expect(page.get_by_role("alert")).to_be_visible()
     expect(boxes.nth(0)).to_have_value("1234.10")
     expect(page.locator("#top-up-total")).to_have_text("£1,234.30")
+
+
+TILE_PAGES = ["/", "/pots", "/monthly", "/renewals", "/wealth", "/insights"]
+
+
+def _first_pot_path(page: Page) -> str:
+    page.goto("/pots")
+    return page.locator('a[href^="/pots/"]').first.get_attribute("href") or ""
+
+
+def test_no_tile_breaks_a_word_in_its_value_at_390(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    pot = _first_pot_path(page)
+    for path in [*TILE_PAGES, pot]:
+        page.goto(path)
+        cut = page.evaluate(
+            """() => [...document.querySelectorAll(".tile .value")]
+              .filter((v) => v.scrollWidth > v.clientWidth).map((v) => v.textContent.trim())"""
+        )
+        assert cut == [], path
+
+
+def test_headline_figures_stay_in_their_column_at_320(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 320, "height": 800})
+    pot = _first_pot_path(page)
+    for path in ["/pots", "/monthly", "/wealth", pot]:
+        page.goto(path)
+        over = page.evaluate(
+            """() => [...document.querySelectorAll(".figure .value")]
+              .filter((v) => v.scrollWidth > v.clientWidth).map((v) => v.textContent.trim())"""
+        )
+        assert over == [], path
+        assert page.evaluate(WIDTH) <= 320, path
+
+
+def test_two_column_form_labels_and_boxes_line_up_at_390(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    pot = _first_pot_path(page)
+    for path in ["/renewals/add", "/monthly/add", "/pots/add", f"{pot}/entry", f"{pot}/edit"]:
+        page.goto(path)
+        crooked = page.evaluate(
+            """() => [...document.querySelectorAll(".row")].flatMap((row) => {
+              const fields = [...row.children].filter((c) => c.classList.contains("field"));
+              if (fields.length < 2) return [];
+              const edge = (sel, side) => fields.map((f) => {
+                const el = f.querySelector(sel);
+                return el ? Math.round(el.getBoundingClientRect()[side]) : null;
+              }).filter((n) => n !== null);
+              const same = (list) => new Set(list).size <= 1;
+              return same(edge("label", "bottom")) && same(edge("input, select", "top"))
+                ? [] : [row.outerHTML.slice(0, 120)];
+            })"""
+        )
+        assert crooked == [], path

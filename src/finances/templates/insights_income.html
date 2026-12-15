@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Where it goes &middot; finances{% endblock %}
+{% block subtitle %}Insights &middot; Where it goes{% endblock %}
+{% block body %}
+{% include "_insights_style.html" %}
+{# --- the monthly plan --------------------------------------------------------- #}
+<div class="card">
+  <h3>{{ summary.income | money }} a month, as planned</h3>
+  {% if split %}
+    <div class="split" role="img"
+         aria-label="{% for p in bar %}{{ p.label }} {{ p.amount_pence | money }} ({{ p.percent }}%){{ ', ' if not loop.last }}{% endfor %}">
+      {% for p in bar %}
+        <div class="{{ p.css }}" style="flex:{{ p.amount_pence }} 1 0" title="{{ p.label }}: {{ p.amount_pence | money }}">
+          {% if p.percent >= 12 %}{{ p.percent }}%{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+    {# The list is every part, the bar's grey split out, each opening what
+       makes it up. #}
+    <table class="parts">
+      <tbody>
+      {% for p in split %}
+        <tr>
+          <td class="tap"><span class="swatch {{ p.css }}"></span><a class="part" href="/insights/{{ p.part }}">{{ p.label }} &rsaquo;</a></td>
+          <td class="num">{{ p.amount_pence | money }}</td>
+          <td class="num">{{ p.percent }}%</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% elif summary.income > 0 %}
+    <p class="verdict bad" style="margin:4px 0">&#9888; The plan spends {{ (-summary.spare) | money }} a month more than comes in.
+      <a href="/monthly">See In / Out</a>.</p>
+  {% else %}
+    <p class="muted">No income recorded. <a href="/monthly">Add it in In / Out</a>.</p>
+  {% endif %}
+</div>
+
+
+{% endblock %}

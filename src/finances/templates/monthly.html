@@ -1,11 +1,10 @@
 {% extends "base.html" %}
-{% from "_category.html" import category_field %}
-{% from "_form.html" import problem %}
+{% from "_tiles.html" import tiles as tile_grid %}
 {% block title %}In / Out &middot; finances{% endblock %}
 {% block subtitle %}In / Out &middot; spare {{ summary.spare | money }}{% endblock %}
 {% block body %}
 
-<div class="figures">
+<div class="figures plain">
   <div class="figure">
     <div class="label">In</div><div class="value">{{ summary.income | money }}</div>
   </div>
@@ -24,70 +23,5 @@
   </div>
 </div>
 
-{# Read only, like the pots list: a line opens on its own page, already in
-   edit mode. #}
-{% macro rows(lines) %}
-  {% for line in lines %}
-    <tr class="{{ '' if line.active else 'dim' }}">
-      <td class="tap"><a href="/monthly/{{ line.id }}">{{ line.name or 'Unnamed line' }}</a>
-        {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
-      <td class="num">{{ line.amount_pence | money }}</td>
-    </tr>
-  {% else %}
-    <tr><td colspan="2" class="muted">Nothing yet.</td></tr>
-  {% endfor %}
-{% endmacro %}
-
-<h2>Money in</h2>
-<table>
-  <tbody>{{ rows(doc.income) }}</tbody>
-  <tfoot><tr><th>Total</th><th class="num">{{ summary.income | money }}</th></tr></tfoot>
-</table>
-
-<h2>Money out</h2>
-{# Grouped by category (`calc.outgoings_by_category`), each heading with what
-   it costs a month. #}
-<table>
-  {% for group in groups %}
-  <tbody>
-    <tr class="group"><th>{{ group.label }}</th><th class="num">{{ group.amount_pence | money }}</th></tr>
-    {{ rows(group.lines) }}
-  </tbody>
-  {% else %}
-  <tbody>{{ rows([]) }}</tbody>
-  {% endfor %}
-  <tfoot>
-    <tr><th>Total</th><th class="num">{{ summary.outgoings | money }}</th></tr>
-  </tfoot>
-</table>
-
-{% set form = form_at(request, '/monthly/add') %}
-<details{% if form.error %} open{% endif %}>
-  <summary>Add a line</summary>
-  <form method="post" action="/monthly/add" class="card">
-    {{ problem(form.error) }}
-    <div class="field">
-      <label for="kind">Which side</label>
-      <select id="kind" name="kind">
-        <option value="outgoing">Money out</option>
-        <option value="income" {{ 'selected' if form.value('kind') == 'income' }}>Money in</option>
-      </select>
-    </div>
-    {# Money out only: a money-in line ignores it. #}
-    {{ category_field(form.value('category', none)) }}
-    <div class="row">
-      <div class="field">
-        <label for="name">Name</label>
-        <input type="text" id="name" name="name" value="{{ form.value('name') }}" required>
-      </div>
-      <div class="field">
-        <label for="amount">Amount</label>
-        <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
-               value="{{ form.value('amount') }}" required>
-      </div>
-    </div>
-    <button type="submit">Add</button>
-  </form>
-</details>
-
+{{ tile_grid(tiles) }}
 {% endblock %}

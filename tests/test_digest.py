@@ -302,7 +302,7 @@ def test_the_email_colours_are_the_insights_page_colours():
 
     import finances
 
-    template = (Path(finances.__file__).parent / "templates" / "insights.html").read_text()
+    template = (Path(finances.__file__).parent / "templates" / "_insights_style.html").read_text()
     css = dict(re.findall(r"--(c-[a-z]+):\s*(#[0-9a-f]{6})", template))
     assert {
         "housing": css["c-out"],

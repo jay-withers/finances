@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} &middot; finances{% endblock %}
 {% block subtitle %}{{ title }}{% endblock %}
-{% block back %}<a class="back" href="/insights"><span class="arrow">&larr;</span> Insights</a>{% endblock %}
 {% block body %}
 
 {# Read only: each name links to where it is edited. #}
@@ -10,7 +9,7 @@
   <tbody>
   {% for item in items %}
     <tr>
-      <td class="tap"><a href="{{ item.href }}">{{ item.label or ('Unnamed pot' if item.href.startswith('/pots/') else 'Unnamed line') }}</a></td>
+      <td class="tap"><a href="{{ item.href }}{{ '?from=insights' if item.href != '/monthly' }}">{{ item.label or ('Unnamed pot' if item.href.startswith('/pots/') else 'Unnamed line') }}</a></td>
       <td class="num">{{ item.amount_pence | money }}</td>
     </tr>
   {% else %}

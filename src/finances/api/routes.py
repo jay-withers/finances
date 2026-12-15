@@ -56,7 +56,40 @@ templates.env.globals["csrf_token"] = csrf.token
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
 templates.env.globals["category_labels"] = CATEGORY_LABELS
 templates.env.globals["form_at"] = forms.form_at
-templates.env.filters["money"] = format_money
+
+
+def _unbroken(text: str) -> str:
+    """A word joiner, or a browser breaks a line between an amount and its minus."""
+    return text.replace("-£", "-\u2060£")
+
+
+def _money(pence: int) -> str:
+    return _unbroken(format_money(pence))
+
+
+_PAYDAY_NOTE = re.compile(r"Payday (\d{4})-(0[1-9]|1[0-2])")
+
+_ENTRY_KINDS = {
+    "spend": "Spent",
+    "deposit": "Added",
+    "payday": "Payday",
+    "opening": "Opening balance",
+    "adjustment": "Correction",
+}
+
+
+def _entry_note(entry: PotEntry) -> str:
+    """A ledger entry's note, with a payday's month in words."""
+    if entry.kind == "payday" and (found := _PAYDAY_NOTE.fullmatch(entry.note)):
+        return f"Payday {date(int(found[1]), int(found[2]), 1):%B}"
+    return entry.note
+
+
+templates.env.filters["money"] = _money
+templates.env.filters["unbroken"] = _unbroken
+templates.env.filters["pluralize_pot"] = lambda n: calc.plural(n, "pot")
+templates.env.filters["entry_note"] = _entry_note
+templates.env.globals["entry_kinds"] = _ENTRY_KINDS
 templates.env.filters["pounds"] = format_pounds
 
 public = APIRouter()
@@ -123,9 +156,79 @@ _ID = re.compile(r"[0-9a-f]{8}")
 _MONTH = re.compile(r"\d{4}-\d{2}")
 
 
-def _from_debt(request: Request) -> str:
-    """The query that keeps a page's way back pointing at Debt."""
-    return "?from=debt" if request.query_params.get("from") == "debt" else ""
+# Where else a page can be opened from: `?from=` names one.
+ORIGINS = {
+    "debt": ("/debt", "Debt"),
+    "renewals": ("/renewals", "Renewals"),
+    "insights": ("/insights", "Insights"),
+    "trends": ("/insights/trends", "Pot trends"),
+    "today": ("/today", "Today"),
+}
+
+
+def _origin(request: Request) -> str:
+    """The known origin asked for, or "". Ours, never the text sent: it goes in redirects."""
+    asked = request.query_params.get("from", "")
+    return next((known for known in ORIGINS if known == asked), "")
+
+
+def _from(request: Request) -> str:
+    """The query that keeps the way back through a page and its sub-pages."""
+    origin = _origin(request)
+    return f"?from={origin}" if origin else ""
+
+
+def _way_back(request: Request, path: str, label: str) -> tuple[str, str]:
+    return ORIGINS.get(_origin(request), (path, label))
+
+
+NOTICE_COOKIE = "notice"
+
+_NOTICES = {
+    "saved": "Saved",
+    "added": "Added",
+    "deleted": "Deleted",
+    "payday": "Payday recorded",
+    "valued": "Valuation recorded",
+    "recorded": "Recorded {amount}",
+    "moved": "Moved {amount} to {pot}",
+    "nowhere": "There is no other pot to move money to",
+}
+
+
+def notice_cookie_flags(request: Request) -> dict[str, Any]:
+    """Set and delete must agree, or a browser keeps the cookie it was told to drop."""
+    return {
+        "httponly": True,
+        "samesite": "lax",
+        "secure": request.url.hostname not in ("localhost", "127.0.0.1"),
+    }
+
+
+def _done(
+    request: Request, path: str, code: str, pence: int = 0, pot_id: str = ""
+) -> RedirectResponse:
+    """A save's redirect. What to say goes in a cookie, so no link can say it."""
+    response = _back(path)
+    response.set_cookie(
+        NOTICE_COOKIE, f"{code}.{pence}.{pot_id}", max_age=60, **notice_cookie_flags(request)
+    )
+    return response
+
+
+def _notice(request: Request, doc: Document | None = None) -> str:
+    """The confirmation of the save that led here. A template global."""
+    code, _, rest = request.cookies.get(NOTICE_COOKIE, "").partition(".")
+    pence, _, pot_id = rest.partition(".")
+    text = _NOTICES.get(code, "")
+    if not text or not pence.isdecimal():
+        return ""
+    pot = doc.pot(pot_id) if doc else None
+    request.state.notice_shown = True
+    return text.format(amount=_money(int(pence)), pot=(pot and pot.name) or "another pot")
+
+
+templates.env.globals["notice"] = _notice
 
 
 def _back(path: str) -> RedirectResponse:
@@ -284,7 +387,7 @@ def manifest() -> JSONResponse:
 
 @dataclass(frozen=True)
 class Tile:
-    """One area on the home screen, and the one figure that says whether it needs opening."""
+    """A way into a page, and the one figure that says whether it needs opening."""
 
     title: str
     href: str
@@ -313,7 +416,9 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "Today",
             "/today",
             "All clear",
-            f"{calc.plural(len(recent), 'movement')} in the last 7 days",
+            f"{calc.plural(len(recent), 'movement')} in the last 7 days"
+            if recent
+            else "Nothing moved in the last 7 days",
         )
 
     month = calc.current_month(today)
@@ -387,7 +492,7 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         )
 
     # A warning is named first, as on the Renewals tile.
-    short = next((i for i in attention.items if i.href == "/debt"), None)
+    short = next((i for i in attention.items if i.debt), None)
     debt_monthly = summary.parts["debt"]
     if short is not None:
         debt_tile = Tile(
@@ -562,6 +667,8 @@ def payday_form(request: Request, on: str = "") -> Any:
         {
             "doc": doc,
             "today": today,
+            "way_back": _way_back(request, "/", "Home"),
+            "query": _from(request),
             "refusal": getattr(request.state, "refusal", None),
             "unrecorded": post.has_top_ups,
             "boxes": boxes,
@@ -640,7 +747,7 @@ def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
 def _settings_saved(request: Request, post: PaydayPost) -> Any:
     """Back to the payday page, with unrecorded top-ups still in their boxes (not the URL)."""
     if not post.has_top_ups:
-        return _back("/payday")
+        return _done(request, f"/payday{_from(request)}", "saved")
     request.state.payday = post.top_ups()
     return payday_form(request)
 
@@ -739,7 +846,7 @@ async def payday_run(request: Request) -> Any:
 
     _apply(change)
     logger.info("payday run recorded for %s", month)
-    return _back("/pots")
+    return _done(request, _way_back(request, "/pots", "")[0], "payday")
 
 
 @router.post("/payday/income", include_in_schema=False)
@@ -795,23 +902,82 @@ def _transfer_names(doc: Document) -> dict[str, str]:
     }
 
 
+def _pot_name(pot: Pot) -> str:
+    return pot.name or "Unnamed pot"
+
+
+def _savings_tile(pot: Pot, balance: int) -> Tile:
+    details = [
+        f"{format_money(pot.monthly_pence)} a month"
+        if pot.counts_toward_payday and not pot.archived
+        else "not topped up"
+    ]
+    if balance < 0:
+        details.append("overdrawn")
+    if pot.archived:
+        details.append("archived")
+    if pot.purpose != "savings":
+        details.append(pot.purpose)
+    return Tile(
+        _pot_name(pot),
+        f"/pots/{pot.id}",
+        format_money(balance),
+        " \u00b7 ".join(details),
+        "urgent" if balance < 0 and not pot.archived else "",
+    )
+
+
 @router.get("/pots", response_class=HTMLResponse, include_in_schema=False)
 def pots_page(request: Request) -> Any:
     doc, _etag = store.load()
-    today = _today()
     balances = calc.pot_balances(doc)
     held = sorted(calc.held_pots(doc), key=lambda p: balances[p.id], reverse=True)
+    tiles = [_savings_tile(p, balances[p.id]) for p in held]
+    if months := calc.pots_ledger_months(doc):
+        newest = months[0]
+        tiles.append(
+            Tile(
+                "By month",
+                "/pots/months",
+                format_money(newest.net),
+                f"net in {newest.month:%B %Y}",
+            )
+        )
+    tiles.append(
+        Tile(
+            "New pot",
+            "/pots/add",
+            "+ Add a pot",
+            calc.plural(len(held), "pot") if held else "None yet",
+        )
+    )
+    if empty := len(doc.pots) - len(held):
+        tiles.append(Tile("Archived", "/pots/archived", calc.plural(empty, "pot"), "empty"))
     return templates.TemplateResponse(
         request,
         "pots.html",
         {
             "doc": doc,
-            "today": today,
-            "held_pots": held,
-            "empty_pots": [p for p in doc.pots if p not in held],
-            "balances": balances,
+            "tiles": tiles,
+            "held": len(held),
             "pots_total": calc.pots_total(doc),
             "monthly_total": calc.pots_monthly_total(doc),
+        },
+    )
+
+
+_SAVINGS = ("/pots", "Savings")
+
+
+@router.get("/pots/months", response_class=HTMLResponse, include_in_schema=False)
+def pots_months_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    return templates.TemplateResponse(
+        request,
+        "pots_months.html",
+        {
+            "doc": doc,
+            "way_back": _SAVINGS,
             "months": calc.pots_ledger_months(doc),
             "pot_names": {p.id: p.name for p in doc.pots},
             "transfers": _transfer_names(doc),
@@ -819,38 +985,150 @@ def pots_page(request: Request) -> Any:
     )
 
 
-@router.get("/pots/{pot_id}", response_class=HTMLResponse, include_in_schema=False)
-def pot_page(request: Request, pot_id: str, month: str = "") -> Any:
-    """A pot and its ledger by month; `month=YYYY-MM` opens that month instead."""
+@router.get("/pots/add", response_class=HTMLResponse, include_in_schema=False)
+def pot_add_page(request: Request) -> Any:
     doc, _etag = store.load()
-    pot = doc.pot(pot_id)
-    if pot is None:
-        return _back("/pots")
-    months = calc.ledger_months(doc.entries_for(pot_id))
-    keys = {m.month.strftime("%Y-%m") for m in months}
-    links = calc.linked_pots(doc)
+    return templates.TemplateResponse(request, "pots_add.html", {"doc": doc, "way_back": _SAVINGS})
+
+
+@router.get("/pots/archived", response_class=HTMLResponse, include_in_schema=False)
+def pots_archived_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    held = calc.held_pots(doc)
     return templates.TemplateResponse(
         request,
-        "pot.html",
+        "pots_archived.html",
         {
             "doc": doc,
-            "pot": pot,
-            "today": _today(),
-            "balance": calc.pot_balance(doc, pot_id),
-            "months": months,
-            "open_month": month if month in keys else "",
-            "is_debt": calc.pot_part(pot) == "debt",
-            "query": _from_debt(request),
-            "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
-            "transfers": _transfer_names(doc),
-            "destinations": [p for p in doc.pots if p.id != pot_id and not p.archived],
-            "new_transfer": new_id(),
+            "way_back": _SAVINGS,
+            "pots": [p for p in doc.pots if p not in held],
+            "balances": calc.pot_balances(doc),
         },
     )
 
 
+def _destinations(doc: Document, pot: Pot) -> list[Pot]:
+    return [p for p in doc.pots if p.id != pot.id and not p.archived]
+
+
+def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
+    base = f"/pots/{pot.id}"
+    balance = calc.pot_balance(doc, pot.id)
+    entries = doc.entries_for(pot.id)
+    tiles = []
+    if not pot.archived:
+        this = next(
+            (m for m in calc.ledger_months(entries) if m.month == today.replace(day=1)), None
+        )
+        state = f"nothing yet in {today:%B}"
+        if this and this.paid_out:
+            state = f"{format_money(-this.paid_out)} spent in {today:%B}"
+        elif this and this.paid_in:
+            state = f"{format_money(this.paid_in)} added in {today:%B}"
+        tiles.append(Tile("Record", f"{base}/entry{query}", "Spend or add", state))
+    if _destinations(doc, pot) and (not pot.archived or balance > 0):
+        state = f"{format_money(balance)} to move" if balance > 0 else "nothing to move"
+        tiles.append(Tile("Transfer", f"{base}/transfer{query}", "Move money", state))
+    value, detail = "Nothing yet", ""
+    if entries:
+        last = entries[0]
+        value = format_money(last.amount_pence)
+        what = "Transfer" if last.transfer_id else _entry_note(last) or _ENTRY_KINDS[last.kind]
+        detail = f"{last.on:%-d %b} \u00b7 {what}"
+    tiles.append(Tile("Ledger", f"{base}/ledger{query}", value, detail))
+    tiles.append(
+        Tile(
+            "Edit pot",
+            f"{base}/edit{query}",
+            "Change details",
+            " \u00b7 ".join(
+                [
+                    f"{format_money(pot.monthly_pence)} a month"
+                    if pot.counts_toward_payday and not pot.archived
+                    else "not topped up",
+                    "archived" if pot.archived else pot.purpose,
+                ]
+            ),
+        )
+    )
+    return tiles
+
+
+def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> Any:
+    """A pot's page or one of its sub-pages, which lead back to the pot."""
+    doc, _etag = store.load()
+    pot = doc.pot(pot_id)
+    if pot is None:
+        return _back("/pots")
+    query = _from(request)
+    links = calc.linked_pots(doc)
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "doc": doc,
+            "pot": pot,
+            "today": _today(),
+            "way_back": (f"/pots/{pot.id}{query}", _pot_name(pot)),
+            "query": query,
+            "balance": calc.pot_balance(doc, pot.id),
+            "is_debt": calc.pot_part(pot) == "debt",
+            "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
+            "tiles": _pot_tiles(doc, pot, _today(), query),
+            **context,
+        },
+    )
+
+
+@router.get("/pots/{pot_id}", response_class=HTMLResponse, include_in_schema=False)
+def pot_page(request: Request, pot_id: str) -> Any:
+    """A pot: its figures, and a tile for each thing to do with it."""
+    return _pot_view(request, pot_id, "pot.html", way_back=_way_back(request, "/pots", "Savings"))
+
+
+@router.get("/pots/{pot_id}/entry", response_class=HTMLResponse, include_in_schema=False)
+def pot_record_page(request: Request, pot_id: str) -> Any:
+    return _pot_view(request, pot_id, "pot_record.html")
+
+
+@router.get("/pots/{pot_id}/transfer", response_class=HTMLResponse, include_in_schema=False)
+def pot_transfer_page(request: Request, pot_id: str) -> Any:
+    doc, _etag = store.load()
+    pot = doc.pot(pot_id)
+    destinations = _destinations(doc, pot) if pot else []
+    if pot is None:
+        return _back("/pots")
+    if not destinations:
+        return _done(request, f"/pots/{pot.id}{_from(request)}", "nowhere")
+    return _pot_view(
+        request, pot_id, "pot_transfer.html", destinations=destinations, new_transfer=new_id()
+    )
+
+
+@router.get("/pots/{pot_id}/ledger", response_class=HTMLResponse, include_in_schema=False)
+def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
+    """A pot's ledger by month; `month=YYYY-MM` opens that month instead."""
+    doc, _etag = store.load()
+    months = calc.ledger_months(doc.entries_for(pot_id))
+    keys = {m.month.strftime("%Y-%m") for m in months}
+    return _pot_view(
+        request,
+        pot_id,
+        "pot_ledger.html",
+        months=months,
+        open_month=month if month in keys else "",
+        transfers=_transfer_names(doc),
+    )
+
+
+@router.get("/pots/{pot_id}/edit", response_class=HTMLResponse, include_in_schema=False)
+def pot_edit_page(request: Request, pot_id: str) -> Any:
+    return _pot_view(request, pot_id, "pot_edit.html")
+
+
 @router.post("/pots/add", include_in_schema=False)
 def pot_add(
+    request: Request,
     name: str = Form(default=""),
     monthly: str = Form(default=""),
     purpose: str = Form(default="savings"),
@@ -866,7 +1144,7 @@ def pot_add(
         return doc
 
     _apply(change)
-    return _back("/pots")
+    return _done(request, "/pots", "added")
 
 
 def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
@@ -902,8 +1180,10 @@ def pot_edit(
     title = forms.name(name, "A pot")
     pence = forms.amount_out(monthly, "A monthly amount")
     terms = _debt_terms(posted)
+    stored = ""
 
     def change(doc: Document) -> Document:
+        nonlocal stored
         pot = doc.pot(pot_id)
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
@@ -923,10 +1203,11 @@ def pot_edit(
             setattr(pot, field, value)
         if chosen is not None:
             pot.set_purpose(chosen)
+        stored = pot.id
         return doc
 
     _apply(change)
-    return _back("/debt" if _from_debt(request) else f"/pots/{pot_id}")
+    return _done(request, _way_back(request, f"/pots/{stored}", "")[0], "saved")
 
 
 @router.post("/pots/{pot_id}/entry", include_in_schema=False)
@@ -944,13 +1225,17 @@ def pot_entry(
         raise InvalidInput("An amount of zero records nothing.")
     signed = -value if kind == "spend" else value
     when = forms.recorded_day(on, _today())
+    stored = ""
 
     def change(doc: Document) -> Document:
-        if doc.pot(pot_id) is None:
+        nonlocal stored
+        pot = doc.pot(pot_id)
+        if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
+        stored = pot.id
         doc.pot_entries.append(
             PotEntry(
-                pot_id=pot_id,
+                pot_id=pot.id,
                 on=when,
                 amount_pence=signed,
                 kind="spend" if kind == "spend" else "deposit",
@@ -960,7 +1245,7 @@ def pot_entry(
         return doc
 
     _apply(change)
-    return _back(f"/pots/{pot_id}{_from_debt(request)}")
+    return _done(request, f"/pots/{stored}{_from(request)}", "recorded", value)
 
 
 @router.post("/pots/{pot_id}/transfer", include_in_schema=False)
@@ -985,16 +1270,17 @@ def pot_transfer(
     note = note.strip()
     # The page chose the id, so submitting it again moves nothing.
     key = new_transfer if _ID.fullmatch(new_transfer) else ""
-    stored = ""
+    stored = used = ""
 
     def change(doc: Document) -> Document:
-        nonlocal stored
+        nonlocal stored, used
         sides = [e for e in doc.pot_entries if key and e.transfer_id == key]
         if {(e.pot_id, e.amount_pence, e.on, e.note) for e in sides} == {
             (pot_id, -value, when, note),
             (to, value, when, note),
         }:
-            stored = sides[0].pot_id
+            stored = next(e.pot_id for e in sides if e.amount_pence < 0)
+            used = key
             return doc
         source, target = doc.pot(pot_id), doc.pot(to)
         if source is None:
@@ -1018,11 +1304,19 @@ def pot_transfer(
             )
             for pot, signed in ((source, -value), (target, value))
         ]
-        stored = source.id
+        stored, used = source.id, transfer_id
         return doc
 
     _apply(change)
-    return _back(f"/pots/{stored}{_from_debt(request)}")
+    # The cookie carries what was saved, read back from the document, never what came in.
+    held, _etag = store.load()
+    credit = next(
+        (e for e in held.pot_entries if e.transfer_id == used and e.amount_pence > 0), None
+    )
+    where = f"/pots/{stored}{_from(request)}"
+    if credit is None:
+        return _done(request, where, "saved")
+    return _done(request, where, "moved", credit.amount_pence, credit.pot_id)
 
 
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
@@ -1051,9 +1345,9 @@ def pot_entry_delete(
     if _MONTH.fullmatch(month):
         year, number = (int(part) for part in month.split("-"))
         reopen = f"?month={year:04d}-{number:02d}"
-    if _from_debt(request):
-        reopen += "&from=debt" if reopen else "?from=debt"
-    return _back(f"/pots/{stored[0]}{reopen}")
+    if origin := _origin(request):
+        reopen += f"{'&' if reopen else '?'}from={origin}"
+    return _done(request, f"/pots/{stored[0]}/ledger{reopen}", "deleted")
 
 
 # --- insights -----------------------------------------------------------------
@@ -1082,30 +1376,93 @@ def _shares(split: list[calc.IncomeShare]) -> list[Share]:
     ]
 
 
+_INSIGHTS = ("/insights", "Insights")
+
+# A pot's verdicts that are worth opening the trends for.
+_WATCH = ("overdrawn", "empty", "running down")
+
+
 @router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
 def insights_page(request: Request) -> Any:
     doc, _etag = store.load()
     today = _today()
-    flows = calc.monthly_flows(doc, today)
+    summary = calc.summary(doc)
+    split = calc.income_split(summary)
+    trends = calc.pot_health(doc, today)
+    watch = sum(h.verdict in _WATCH for h in trends)
+    tiles = [
+        Tile(
+            "Where it goes",
+            "/insights/income",
+            f"{format_money(summary.income)} a month",
+            f"most on {split[0].label}"
+            if split
+            else "more planned than comes in"
+            if summary.spare < 0
+            else "",
+        ),
+        Tile(
+            "Savings balance",
+            "/insights/balance",
+            format_money(calc.monthly_flows(doc, today)[-1].closing),
+            "every pot, month by month",
+        ),
+        Tile(
+            "Pot trends",
+            "/insights/trends",
+            f"{watch} to watch" if watch else "All steady" if trends else "No pots",
+            calc.plural(len(trends), "pot"),
+            "warn" if watch else "",
+        ),
+    ]
+    return templates.TemplateResponse(request, "insights.html", {"doc": doc, "tiles": tiles})
+
+
+@router.get("/insights/income", response_class=HTMLResponse, include_in_schema=False)
+def insights_income_page(request: Request) -> Any:
+    doc, _etag = store.load()
     summary = calc.summary(doc)
     split = calc.income_split(summary)
     return templates.TemplateResponse(
         request,
-        "insights.html",
+        "insights_income.html",
         {
             "doc": doc,
-            "today": today,
-            "flows": flows,
-            "balance_chart": charts.balance_chart(flows),
-            "health": calc.pot_health(doc, today),
+            "way_back": _INSIGHTS,
             "summary": summary,
             "split": _shares(split),
             "bar": _shares(calc.income_bar(split, summary.income)),
+        },
+    )
+
+
+@router.get("/insights/balance", response_class=HTMLResponse, include_in_schema=False)
+def insights_balance_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    flows = calc.monthly_flows(doc, _today())
+    return templates.TemplateResponse(
+        request,
+        "insights_balance.html",
+        {
+            "doc": doc,
+            "way_back": _INSIGHTS,
+            "flows": flows,
+            "balance_chart": charts.balance_chart(flows),
             "W": charts.WIDTH,
             "H": charts.HEIGHT,
             "LEFT": charts.LEFT,
             "RIGHT": charts.RIGHT,
         },
+    )
+
+
+@router.get("/insights/trends", response_class=HTMLResponse, include_in_schema=False)
+def insights_trends_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    return templates.TemplateResponse(
+        request,
+        "insights_trends.html",
+        {"doc": doc, "way_back": _INSIGHTS, "health": calc.pot_health(doc, _today())},
     )
 
 
@@ -1121,7 +1478,7 @@ def insights_part_page(request: Request, part: str) -> Any:
         "breakdown.html",
         {
             "doc": doc,
-            "today": _today(),
+            "way_back": ("/insights/income", "Where it goes"),
             "title": calc.PART_LABELS[part],
             "part": part,
             "items": items,
@@ -1133,18 +1490,66 @@ def insights_part_page(request: Request, part: str) -> Any:
 # --- the monthly picture ------------------------------------------------------
 
 
+_IN_OUT = ("/monthly", "In / Out")
+
+# Each side's sub-page and its heading.
+_SIDES = {"income": ("/monthly/in", "Money in"), "outgoing": ("/monthly/out", "Money out")}
+
+
 @router.get("/monthly", response_class=HTMLResponse, include_in_schema=False)
 def monthly_page(request: Request) -> Any:
     doc, _etag = store.load()
+    summary = calc.summary(doc)
+    counts = {"income": len(doc.income), "outgoing": len(doc.outgoings)}
+    totals = {"income": summary.income, "outgoing": summary.outgoings}
+    tiles = [
+        Tile(title, path, format_money(totals[side]), calc.plural(counts[side], "line"))
+        for side, (path, title) in _SIDES.items()
+    ]
+    tiles.append(
+        Tile("New line", "/monthly/add", "+ Add a line", calc.plural(sum(counts.values()), "line"))
+    )
+    return templates.TemplateResponse(
+        request, "monthly.html", {"doc": doc, "summary": summary, "tiles": tiles}
+    )
+
+
+def _lines_page(request: Request, side: str) -> Any:
+    doc, _etag = store.load()
+    summary = calc.summary(doc)
     return templates.TemplateResponse(
         request,
-        "monthly.html",
+        "monthly_lines.html",
         {
             "doc": doc,
-            "today": _today(),
-            "summary": calc.summary(doc),
-            "groups": calc.outgoings_by_category(doc),
+            "way_back": _IN_OUT,
+            "title": _SIDES[side][1],
+            "side": side,
+            "total": summary.income if side == "income" else summary.outgoings,
+            "groups": calc.outgoings_by_category(doc) if side == "outgoing" else [],
+            "side_kind": side,
         },
+    )
+
+
+@router.get("/monthly/in", response_class=HTMLResponse, include_in_schema=False)
+def money_in_page(request: Request) -> Any:
+    return _lines_page(request, "income")
+
+
+@router.get("/monthly/out", response_class=HTMLResponse, include_in_schema=False)
+def money_out_page(request: Request) -> Any:
+    return _lines_page(request, "outgoing")
+
+
+@router.get("/monthly/add", response_class=HTMLResponse, include_in_schema=False)
+def monthly_add_page(request: Request, kind: str = "") -> Any:
+    """`kind=income` opens it on Money in, as the empty Money in page does."""
+    doc, _etag = store.load()
+    return templates.TemplateResponse(
+        request,
+        "monthly_add.html",
+        {"doc": doc, "way_back": _IN_OUT, "start": "income" if kind == "income" else "outgoing"},
     )
 
 
@@ -1177,6 +1582,7 @@ def line_page(request: Request, line_id: str) -> Any:
         {
             "doc": doc,
             "today": today,
+            "way_back": _way_back(request, *_SIDES[side]),
             "line": line,
             "debt": calc.line_debt(doc, line, today),
             "left_now": "" if standing is None else format_pounds(standing[0]),
@@ -1191,7 +1597,7 @@ def line_page(request: Request, line_id: str) -> Any:
             "linkable": [p for p in pots if p.id not in taken],
             # Still offered, or saving the page would drop the link.
             "not_counting": linked if linked not in pots else None,
-            "query": _from_debt(request),
+            "query": _from(request),
         },
     )
 
@@ -1250,9 +1656,10 @@ def line_edit(
     was_shown = posted.get("left_now_was")
     shown = None if was_shown is None else _optional_amount(was_shown)
     became_debt = False
+    stored = goes_to = ""
 
     def change(doc: Document) -> Document:
-        nonlocal became_debt
+        nonlocal became_debt, stored, goes_to
         found = _find_line(doc, line_id)
         if found is None:
             raise InvalidInput("That line no longer exists.", status.HTTP_404_NOT_FOUND)
@@ -1299,17 +1706,19 @@ def line_edit(
                 doc.outgoings = [x for x in doc.outgoings if x.id != line_id]
                 doc.income.append(line)
         became_debt = target == "outgoing" and line.spent_on == "debt" and not was_debt
+        stored, goes_to = line.id, target
         return doc
 
     _apply(change)
     if became_debt:
         # Its debt fields are only on the page it now has.
-        return _back(f"/monthly/{line_id}")
-    return _back("/debt" if _from_debt(request) else "/monthly")
+        return _done(request, f"/monthly/{stored}{_from(request)}", "saved")
+    return _done(request, _way_back(request, *_SIDES[goes_to])[0], "saved")
 
 
 @router.post("/monthly/add", include_in_schema=False)
 def monthly_add(
+    request: Request,
     kind: str = Form(...),
     name: str = Form(default=""),
     amount: str = Form(default=""),
@@ -1327,7 +1736,7 @@ def monthly_add(
     # Money in may be negative (a deduction); money out may not.
     pence = forms.amount(amount) if kind == "income" else forms.amount_out(amount, "Money out")
 
-    opens = ""
+    opens = _SIDES["income" if kind == "income" else "outgoing"][0]
 
     def change(doc: Document) -> Document:
         nonlocal opens
@@ -1337,22 +1746,28 @@ def monthly_add(
         else:
             line.set_group(group)
             doc.outgoings.append(line)
-            opens = f"/{line.id}" if line.spent_on == "debt" else ""
+            if line.spent_on == "debt":
+                opens = f"/monthly/{line.id}"
         return doc
 
     _apply(change)
-    return _back(f"/monthly{opens}")
+    return _done(request, opens, "added")
 
 
 @router.post("/monthly/{line_id}/delete", include_in_schema=False)
 def monthly_delete(request: Request, line_id: str) -> Any:
+    side = "outgoing"
+
     def change(doc: Document) -> Document:
+        nonlocal side
+        found = _find_line(doc, line_id)
+        side = found[1] if found else side
         doc.income = [line for line in doc.income if line.id != line_id]
         doc.outgoings = [line for line in doc.outgoings if line.id != line_id]
         return doc
 
     _apply(change)
-    return _back("/debt" if _from_debt(request) else "/monthly")
+    return _done(request, _way_back(request, *_SIDES[side])[0], "deleted")
 
 
 # --- renewals -----------------------------------------------------------------
@@ -1363,11 +1778,21 @@ def renewals_page(request: Request) -> Any:
     doc, _etag = store.load()
     today = _today()
     renewals = calc.renewals_by_date(doc, today)
+    ahead = calc.next_renewal(doc, today)
+    add = Tile(
+        "New renewal",
+        "/renewals/add",
+        "+ Add a renewal",
+        f"{len(doc.renewals)} tracked, next in {calc.plural(ahead[1], 'day')}"
+        if ahead
+        else f"{len(doc.renewals)} tracked",
+    )
     return templates.TemplateResponse(
         request,
         "renewals.html",
         {
             "doc": doc,
+            "tiles": [add],
             "today": today,
             "renewals": [
                 (r, calc.days_until(r, today), calc.is_due(r, today), calc.renewal_line(doc, r))
@@ -1377,9 +1802,24 @@ def renewals_page(request: Request) -> Any:
     )
 
 
-def _expiry(raw: str, rolling: str) -> date | None:
-    """Optional, and never kept on a rolling renewal. Years ahead is normal."""
-    if rolling or not raw.strip():
+@router.get("/renewals/add", response_class=HTMLResponse, include_in_schema=False)
+def renewal_add_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    return templates.TemplateResponse(
+        request, "renewal_add.html", {"doc": doc, "way_back": ("/renewals", "Renewals")}
+    )
+
+
+_NEEDS_DATE = "Pick a date, or tick Rolling."
+
+
+def _expiry(raw: str, rolling: str, *, needed: bool = True) -> date | None:
+    """Needed unless rolling, and never kept on one. Years ahead is normal."""
+    if rolling:
+        return None
+    if not raw.strip():
+        if needed:
+            raise InvalidInput(_NEEDS_DATE)
         return None
     return forms.day(raw, date(forms.LAST_YEAR, 12, 31))
 
@@ -1393,6 +1833,7 @@ def _renewal_link(doc: Document, chosen: str, stored: str | None = None) -> str 
 
 @router.post("/renewals/add", include_in_schema=False)
 def renewal_add(
+    request: Request,
     posted: Posted,
     kind: str = Form(default=""),
     company: str = Form(default=""),
@@ -1418,7 +1859,7 @@ def renewal_add(
         return doc
 
     _apply(change)
-    return _back("/renewals")
+    return _done(request, "/renewals", "added")
 
 
 def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
@@ -1437,7 +1878,8 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
         "renewal.html",
         {
             "doc": doc,
-            "today": _today(),
+            "way_back": _way_back(request, "/renewals", "Renewals"),
+            "query": _from(request),
             "renewal": renewal,
             "linked_line": calc.renewal_line(doc, renewal),
             # Still offered, or saving the page would drop the link.
@@ -1448,6 +1890,7 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
 
 @router.post("/renewals/{renewal_id}", include_in_schema=False)
 def renewal_edit(
+    request: Request,
     renewal_id: str,
     posted: Posted,
     kind: str = Form(default=""),
@@ -1458,13 +1901,15 @@ def renewal_edit(
     comment: str = Form(default=""),
 ) -> Any:
     title = forms.name(kind, "A renewal")
-    expires = _expiry(expires_on, rolling)
+    expires = _expiry(expires_on, rolling, needed=False)
     notice = forms.whole(notice_days, "The days of warning", 0, 3650)
 
     def change(doc: Document) -> Document:
         renewal = _find_renewal(doc, renewal_id)
         if renewal is None:
             raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        if expires is None and not rolling and renewal.expires_on is not None:
+            raise InvalidInput(_NEEDS_DATE)
         renewal.kind = title
         renewal.company = company.strip()
         renewal.rolling = bool(rolling)
@@ -1476,11 +1921,11 @@ def renewal_edit(
         return doc
 
     _apply(change)
-    return _back("/renewals")
+    return _done(request, _way_back(request, "/renewals", "")[0], "saved")
 
 
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
-def renewal_delete(renewal_id: str) -> Any:
+def renewal_delete(request: Request, renewal_id: str) -> Any:
     def change(doc: Document) -> Document:
         renewal = _find_renewal(doc, renewal_id)
         if renewal is None:
@@ -1489,7 +1934,7 @@ def renewal_delete(renewal_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _back("/renewals")
+    return _done(request, _way_back(request, "/renewals", "")[0], "deleted")
 
 
 # --- debt ---------------------------------------------------------------------
@@ -1553,49 +1998,164 @@ def debt_page(request: Request) -> Any:
 # --- wealth -------------------------------------------------------------------
 
 
+_PENSIONS = ("/wealth", "Pensions")
+
+
+def _account_row(doc: Document, account: WealthAccount, today: date) -> dict[str, Any]:
+    history = doc.snapshots_for(account.id)
+    latest = doc.latest_snapshot(account.id)
+    valued = calc.last_valued(history)
+    return {
+        "account": account,
+        "latest": latest,
+        "valued": valued,
+        "projected": calc.last_projected(history),
+        "age": (today - latest.as_of).days if latest else None,
+        "history": history,
+        "sparkline": _sparkline(history),
+        "estimate": calc.projected_retirement_value(account, valued, today),
+        "change": calc.valuation_change(history),
+    }
+
+
+def _account_name(account: WealthAccount) -> str:
+    return account.company or "Unnamed account"
+
+
+def _age(row: dict[str, Any]) -> str:
+    return "never valued" if row["age"] is None else f"{calc.plural(row['age'], 'day')} ago"
+
+
+def _account_tile(row: dict[str, Any]) -> Tile:
+    account, valued, projected = row["account"], row["valued"], row["projected"]
+    if valued:
+        value = format_money(valued.current_pence)
+    elif projected:
+        value = f"{format_money(projected.yearly_projection_pence)} a year"
+    else:
+        value = "No figure"
+    stale = row["age"] is not None and row["age"] > settings().wealth_stale_days
+    details = [_age(row)]
+    if stale:
+        details.append("out of date")
+    if account.still_contributing:
+        details.append("contributing")
+    return Tile(
+        _account_name(account),
+        f"/wealth/{account.id}",
+        value,
+        " \u00b7 ".join(details),
+        "warn" if stale else "",
+    )
+
+
 @router.get("/wealth", response_class=HTMLResponse, include_in_schema=False)
 def wealth_page(request: Request) -> Any:
     doc, _etag = store.load()
     today = _today()
-    accounts: list[dict[str, Any]] = []
-    for account in doc.wealth_accounts:
-        history = doc.snapshots_for(account.id)
-        latest = doc.latest_snapshot(account.id)
-        age = (today - latest.as_of).days if latest else None
-        valued = calc.last_valued(history)
-        estimate = calc.projected_retirement_value(account, valued, today)
-        accounts.append(
-            {
-                "account": account,
-                "latest": latest,
-                "valued": valued,
-                "projected": calc.last_projected(history),
-                "age": age,
-                "history": history,
-                "sparkline": _sparkline(history),
-                "estimate": estimate,
-                "change": calc.valuation_change(history),
-            }
-        )
     # Still-contributing first.
-    accounts.sort(key=lambda row: not row["account"].still_contributing)
+    accounts = sorted(doc.wealth_accounts, key=lambda a: not a.still_contributing)
+    tiles = [_account_tile(_account_row(doc, a, today)) for a in accounts]
+    count = calc.plural(len(accounts), "account") if accounts else "None yet"
+    tiles.append(Tile("New account", "/wealth/add", "+ Add an account", count))
     return templates.TemplateResponse(
         request,
         "wealth.html",
         {
             "doc": doc,
-            "today": today,
-            "accounts": accounts,
+            "tiles": tiles,
             "total": calc.wealth_total(doc),
             "projection": calc.projection_total(doc),
             "retirement_estimate": calc.retirement_estimate_total(doc, today),
+        },
+    )
+
+
+@router.get("/wealth/add", response_class=HTMLResponse, include_in_schema=False)
+def wealth_add_page(request: Request) -> Any:
+    doc, _etag = store.load()
+    return templates.TemplateResponse(
+        request, "wealth_add.html", {"doc": doc, "way_back": _PENSIONS}
+    )
+
+
+def _account_view(request: Request, account_id: str, template: str) -> Any:
+    """An account's page or one of its sub-pages, which lead back to it."""
+    doc, _etag = store.load()
+    account = doc.account(account_id)
+    if account is None:
+        return _back("/wealth")
+    today = _today()
+    row = _account_row(doc, account, today)
+    query = _from(request)
+    base = f"/wealth/{account.id}"
+    if template == "wealth_account.html":
+        way_back = _way_back(request, *_PENSIONS)
+    else:
+        way_back = (f"{base}{query}", _account_name(account))
+    history = row["history"]
+    tiles = [
+        Tile(
+            "New valuation",
+            f"{base}/snapshot{query}",
+            "Add a valuation",
+            _age(row) if row["age"] is None else f"valued {_age(row)}",
+        ),
+        Tile(
+            "History",
+            f"{base}/history{query}",
+            calc.plural(len(history), "valuation"),
+            f"since {history[-1].as_of:%b %Y}" if history else "",
+        ),
+    ]
+    if account.editable:
+        state = "contributing" if account.still_contributing else "not contributing"
+        detail = f"{state} \u00b7 {account.notes}" if account.notes else state
+        tiles.append(Tile("Edit account", f"{base}/edit{query}", "Change details", detail))
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "doc": doc,
+            "today": today,
+            "way_back": way_back,
+            "query": query,
+            "name": _account_name(account),
+            "row": row,
+            "account": account,
+            "tiles": tiles,
             "stale_after": settings().wealth_stale_days,
         },
     )
 
 
+@router.get("/wealth/{account_id}", response_class=HTMLResponse, include_in_schema=False)
+def wealth_account_page(request: Request, account_id: str) -> Any:
+    return _account_view(request, account_id, "wealth_account.html")
+
+
+@router.get("/wealth/{account_id}/snapshot", response_class=HTMLResponse, include_in_schema=False)
+def wealth_snapshot_page(request: Request, account_id: str) -> Any:
+    return _account_view(request, account_id, "wealth_snapshot.html")
+
+
+@router.get("/wealth/{account_id}/history", response_class=HTMLResponse, include_in_schema=False)
+def wealth_history_page(request: Request, account_id: str) -> Any:
+    return _account_view(request, account_id, "wealth_history.html")
+
+
+@router.get("/wealth/{account_id}/edit", response_class=HTMLResponse, include_in_schema=False)
+def wealth_edit_page(request: Request, account_id: str) -> Any:
+    doc, _etag = store.load()
+    account = doc.account(account_id)
+    if account is None or not account.editable:
+        return _back("/wealth")
+    return _account_view(request, account_id, "wealth_edit.html")
+
+
 @router.post("/wealth/accounts/add", include_in_schema=False)
 def wealth_account_add(
+    request: Request,
     company: str = Form(default=""),
     notes: str = Form(default=""),
     still_contributing: str = Form(default=""),
@@ -1613,11 +2173,12 @@ def wealth_account_add(
         return doc
 
     _apply(change)
-    return _back("/wealth")
+    return _done(request, "/wealth", "added")
 
 
 @router.post("/wealth/accounts/{account_id}", include_in_schema=False)
 def wealth_account_edit(
+    request: Request,
     account_id: str,
     company: str = Form(default=""),
     notes: str = Form(default=""),
@@ -1630,11 +2191,14 @@ def wealth_account_edit(
         target_retirement_year, "A retirement year", forms.FIRST_YEAR, forms.LAST_YEAR
     )
     growth = forms.rate(assumed_growth_rate)
+    stored = ""
 
     def change(doc: Document) -> Document:
+        nonlocal stored
         account = doc.account(account_id)
         if account is None or not account.editable:
             return doc
+        stored = account.id
         account.company = title
         account.notes = notes.strip()
         account.still_contributing = bool(still_contributing)
@@ -1643,11 +2207,14 @@ def wealth_account_edit(
         return doc
 
     _apply(change)
-    return _back("/wealth")
+    if not stored:
+        return _back("/wealth")
+    return _done(request, _way_back(request, f"/wealth/{stored}", "")[0], "saved")
 
 
 @router.post("/wealth/{account_id}/snapshot", include_in_schema=False)
 def wealth_snapshot_add(
+    request: Request,
     account_id: str,
     as_of: str = Form(default=""),
     current: str = Form(default=""),
@@ -1667,9 +2234,14 @@ def wealth_snapshot_add(
     if current_pence is None and projection_pence is None:
         raise InvalidInput("Type a figure, or 0 if it is worth nothing.")
 
+    stored = ""
+
     def change(doc: Document) -> Document:
-        if doc.account(account_id) is None:
+        nonlocal stored
+        account = doc.account(account_id)
+        if account is None:
             raise InvalidInput("That account no longer exists.", status.HTTP_404_NOT_FOUND)
+        stored = account.id
         history = doc.snapshots_for(account_id)
         newest = not history or history[0].as_of <= when
         for what, figure, before in (
@@ -1694,17 +2266,22 @@ def wealth_snapshot_add(
         return doc
 
     _apply(change)
-    return _back("/wealth")
+    return _done(request, f"/wealth/{stored}{_from(request)}", "valued")
 
 
 @router.post("/wealth/{account_id}/snapshot/{snapshot_id}/delete", include_in_schema=False)
-def wealth_snapshot_delete(account_id: str, snapshot_id: str) -> Any:
+def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) -> Any:
     """Correct a mistyped valuation, matched on both ids so a stale form can't hit another.
 
     Later snapshots' `year_growth` isn't recomputed.
     """
 
+    stored = ""
+
     def change(doc: Document) -> Document:
+        nonlocal stored
+        account = doc.account(account_id)
+        stored = account.id if account else ""
         doc.wealth_snapshots = [
             s
             for s in doc.wealth_snapshots
@@ -1713,11 +2290,13 @@ def wealth_snapshot_delete(account_id: str, snapshot_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _back("/wealth")
+    if not stored:
+        return _back("/wealth")
+    return _done(request, f"/wealth/{stored}/history{_from(request)}", "deleted")
 
 
 @router.post("/wealth/accounts/{account_id}/delete", include_in_schema=False)
-def wealth_account_delete(account_id: str) -> Any:
+def wealth_account_delete(request: Request, account_id: str) -> Any:
     def change(doc: Document) -> Document:
         account = doc.account(account_id)
         if account is None or not account.editable:
@@ -1728,7 +2307,7 @@ def wealth_account_delete(account_id: str) -> Any:
         return doc
 
     _apply(change)
-    return _back("/wealth")
+    return _done(request, _way_back(request, *_PENSIONS)[0], "deleted")
 
 
 # --- refusals -----------------------------------------------------------------
@@ -1739,17 +2318,17 @@ _FORM_PAGES: dict[Callable[..., Any], Callable[..., Any]] = {
     payday_settings_save: payday_form,
     payday_transfer_add: payday_form,
     payday_transfer_delete: payday_form,
-    pot_add: pots_page,
-    pot_edit: pot_page,
-    pot_entry: pot_page,
-    pot_transfer: pot_page,
-    monthly_add: monthly_page,
+    pot_add: pot_add_page,
+    pot_edit: pot_edit_page,
+    pot_entry: pot_record_page,
+    pot_transfer: pot_transfer_page,
+    monthly_add: monthly_add_page,
     line_edit: line_page,
-    renewal_add: renewals_page,
+    renewal_add: renewal_add_page,
     renewal_edit: renewal_page,
-    wealth_account_add: wealth_page,
-    wealth_account_edit: wealth_page,
-    wealth_snapshot_add: wealth_page,
+    wealth_account_add: wealth_add_page,
+    wealth_account_edit: wealth_edit_page,
+    wealth_snapshot_add: wealth_snapshot_page,
 }
 
 # The pages themselves, by the first part of every address under them.

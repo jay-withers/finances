@@ -163,7 +163,7 @@ def test_an_overdrawn_debt_pot_shows_a_negative_balance_in_pounds(client, debts)
     html = client.get("/debt").text
     row = html[html.index(">Overdrawn<") :]
     row = row[: row.index("</tr>")]
-    assert "-£25" in row
+    assert "-£25" in row.replace("\u2060", "")
     assert "-25.0" not in row and "-2500" not in row
 
 

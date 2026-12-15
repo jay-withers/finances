@@ -57,7 +57,7 @@ def test_the_renewal_page_offers_the_money_out_lines(client, linked):
     line, renewal = linked
     page = client.get(f"/renewals/{renewal.id}").text
     assert re.search(rf'<option value="{line.id}"\s+selected', page)
-    assert 'name="line_id"' in client.get("/renewals").text
+    assert 'name="line_id"' in client.get("/renewals/add").text
 
 
 def test_editing_a_renewal_links_keeps_and_unlinks_it(client, linked):
@@ -74,8 +74,9 @@ def test_editing_a_renewal_links_keeps_and_unlinks_it(client, linked):
 
 def test_a_new_renewal_can_be_linked(client, linked):
     line, _ = linked
-    client.post("/renewals/add", data={"kind": "Breakdown", "line_id": line.id})
-    client.post("/renewals/add", data={"kind": "Passport", "line_id": ""})
+    soon = {"expires_on": "2027-01-01"}
+    client.post("/renewals/add", data={"kind": "Breakdown", "line_id": line.id, **soon})
+    client.post("/renewals/add", data={"kind": "Passport", "line_id": "", **soon})
     added = {r.kind: r.line_id for r in store.load()[0].renewals}
     assert (added["Breakdown"], added["Passport"]) == (line.id, None)
 
@@ -86,7 +87,7 @@ def test_linking_to_a_line_that_is_not_money_out_is_refused(client, linked, path
     url = f"/renewals/{renewal.id}" if path == "edit" else path
     response = client.post(
         url,
-        data={"kind": "Typed name", "line_id": "ffffffff"},
+        data={"kind": "Typed name", "line_id": "ffffffff", "expires_on": "2027-01-01"},
         headers={"accept": "text/html"},
     )
     assert response.status_code == 422
@@ -116,7 +117,7 @@ def test_a_linked_renewal_shows_the_line_and_its_monthly_amount(client, linked):
     line, renewal = linked
     for url in ("/renewals", f"/renewals/{renewal.id}"):
         page = client.get(url).text
-        assert f'href="/monthly/{line.id}"' in page, url
+        assert f'href="/monthly/{line.id}?from=renewals"' in page, url
         assert "Money out: Car insurance · £12.50 a month" in _text(page), url
         assert "inactive" not in _text(page), url
 

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_purpose.html" import purpose_field %}
+{% from "_form.html" import problem %}
+{% from "_debt.html" import debt_terms %}
+{% block title %}Edit &middot; {{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
+{% block subtitle %}{{ pot.name or 'Unnamed pot' }} &middot; Edit{% endblock %}
+{% block body %}
+{% set form = form_at(request, '/pots/' ~ pot.id ~ '/edit') %}
+<form method="post" action="/pots/{{ pot.id }}/edit{{ query }}" class="card">
+  {{ problem(form.error) }}
+  <div class="field">
+    <label for="name">Name</label>
+    <input type="text" id="name" name="name" value="{{ form.value('name', pot.name) }}" required>
+  </div>
+  <div class="field">
+    <label for="monthly">Monthly amount</label>
+    <input type="number" id="monthly" name="monthly" step="0.01" inputmode="decimal"
+           value="{{ form.value('monthly', pot.monthly_pence | pounds) }}">
+  </div>
+  <div class="field">
+    <label class="tick"><input type="checkbox" name="counts" value="1"
+           {{ 'checked' if form.ticked('counts', pot.counts_toward_payday) }}> Top up on payday</label>
+  </div>
+  <div class="field">
+    <label class="tick"><input type="checkbox" name="archived" value="1"
+           {{ 'checked' if form.ticked('archived', pot.archived) }}> Archived</label>
+  </div>
+  {{ purpose_field(form.value('purpose', pot.purpose)) }}
+  {% if linked_line %}
+    <p class="muted">Linked to <a href="/monthly/{{ linked_line.id }}{{ query }}">{{ linked_line.name or 'Unnamed line' }}</a>:
+      its total owed (or Left now), end date and Paid off tick are used.</p>
+  {% elif is_debt %}
+    {{ debt_terms(form, pot) }}
+  {% endif %}
+  <button type="submit">Save</button>
+</form>
+{% endblock %}

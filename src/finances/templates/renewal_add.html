@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_form.html" import problem %}
+{% from "_renewal_line.html" import line_field %}
+{% block title %}Add a renewal &middot; finances{% endblock %}
+{% block subtitle %}Renewals &middot; Add a renewal{% endblock %}
+{% block body %}
+{% set form = form_at(request, '/renewals/add') %}
+<form method="post" action="/renewals/add" class="card">
+  {{ problem(form.error) }}
+  <div class="row">
+    <div class="field">
+      <label for="kind">What</label>
+      <input type="text" id="kind" name="kind" value="{{ form.value('kind') }}" required>
+    </div>
+    <div class="field">
+      <label for="company">Company</label>
+      <input type="text" id="company" name="company" value="{{ form.value('company') }}">
+    </div>
+  </div>
+  <div class="field">
+    <label for="expires_on">Expires</label>
+    <input type="date" id="expires_on" name="expires_on" value="{{ form.value('expires_on') }}"
+           {{ 'required' if not form.ticked('rolling') }}>
+  </div>
+  <div class="field">
+    <label class="tick"><input type="checkbox" name="rolling" value="1"
+           {{ 'checked' if form.ticked('rolling') }}>
+      Rolling — no end date, never chase it</label>
+  </div>
+  <div class="field">
+    <label for="comment">Note</label>
+    <input type="text" id="comment" name="comment" value="{{ form.value('comment') }}">
+  </div>
+  {{ line_field(form.value('line_id'), doc.outgoings) }}
+  <button type="submit">Add</button>
+</form>
+<script nonce="{{ request.state.csp_nonce }}">
+  (() => {
+    const rolling = document.querySelector('input[name="rolling"]');
+    const date = document.getElementById("expires_on");
+    if (rolling && date) rolling.addEventListener("change", () => { date.required = !rolling.checked; });
+  })();
+</script>
+{% endblock %}

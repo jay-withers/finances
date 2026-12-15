@@ -4,7 +4,6 @@
 {% from "_debt.html" import debt_terms %}
 {% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
-{% block back %}<a class="back" href="{{ '/debt' if query else '/monthly' }}"><span class="arrow">&larr;</span> {{ 'Debt' if query else 'In / Out' }}</a>{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a line is to change it. #}
@@ -35,8 +34,9 @@
     <label class="tick"><input type="checkbox" name="active" value="1"
            {{ 'checked' if form.ticked('active', line.active) }}> Active (counts toward the totals)</label>
   </div>
-  {# Money out only: a money-in line ignores it. #}
-  {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
+  {% if to == 'outgoing' %}
+    {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
+  {% endif %}
   {% if is_debt %}
     {{ debt_terms(form, line) }}
     <div class="field">
