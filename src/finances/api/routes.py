@@ -1310,6 +1310,9 @@ def pot_transfer(
         return doc
 
     _apply(change)
+    # The cookie carries an id read back from the document, never one that came in.
+    held, _etag = store.load()
+    moved_to = next((p.id for p in held.pots if p.id == moved_to), "")
     return _done(request, f"/pots/{stored}{_from(request)}", "moved", value, moved_to)
 
 
