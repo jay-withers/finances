@@ -1270,19 +1270,17 @@ def pot_transfer(
     note = note.strip()
     # The page chose the id, so submitting it again moves nothing.
     key = new_transfer if _ID.fullmatch(new_transfer) else ""
-    stored = moved_to = ""
+    stored = used = ""
 
     def change(doc: Document) -> Document:
-        nonlocal stored, moved_to
+        nonlocal stored, used
         sides = [e for e in doc.pot_entries if key and e.transfer_id == key]
         if {(e.pot_id, e.amount_pence, e.on, e.note) for e in sides} == {
             (pot_id, -value, when, note),
             (to, value, when, note),
         }:
-            stored, moved_to = (
-                next(e.pot_id for e in sides if (e.amount_pence > 0) == positive)
-                for positive in (False, True)
-            )
+            stored = next(e.pot_id for e in sides if e.amount_pence < 0)
+            used = key
             return doc
         source, target = doc.pot(pot_id), doc.pot(to)
         if source is None:
@@ -1306,14 +1304,19 @@ def pot_transfer(
             )
             for pot, signed in ((source, -value), (target, value))
         ]
-        stored, moved_to = source.id, target.id
+        stored, used = source.id, transfer_id
         return doc
 
     _apply(change)
-    # The cookie carries an id read back from the document, never one that came in.
+    # The cookie carries what was saved, read back from the document, never what came in.
     held, _etag = store.load()
-    moved_to = next((p.id for p in held.pots if p.id == moved_to), "")
-    return _done(request, f"/pots/{stored}{_from(request)}", "moved", value, moved_to)
+    credit = next(
+        (e for e in held.pot_entries if e.transfer_id == used and e.amount_pence > 0), None
+    )
+    where = f"/pots/{stored}{_from(request)}"
+    if credit is None:
+        return _done(request, where, "saved")
+    return _done(request, where, "moved", credit.amount_pence, credit.pot_id)
 
 
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
