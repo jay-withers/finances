@@ -1,7 +1,7 @@
 name: cd-terraform
 
-# Plans dev on merge; applies only when run by hand. The identity can't assign
-# roles outside rg-finances-dev: apply such a change with `make apply ENV=dev`.
+# Plans dev on merge; applies only when run by hand. The identity has no project
+# IAM: a grant that needs it belongs in gcp-landingzone.
 on:
   push:
     branches: [main]
@@ -24,4 +24,5 @@ jobs:
     uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@7c91e49b876ad0eedc8c2870b5a5865bf425bc8e # v1.45.5
     with:
       environment: dev
+      cloud: gcp
       apply: ${{ github.event_name == 'workflow_dispatch' }}

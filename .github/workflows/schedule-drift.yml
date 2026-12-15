@@ -19,4 +19,5 @@ jobs:
     uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@7c91e49b876ad0eedc8c2870b5a5865bf425bc8e # v1.45.5
     with:
       environment: dev
+      cloud: gcp
       drift: true

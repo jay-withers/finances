@@ -10,8 +10,8 @@ crash.log
 crash.*.log
 
 # *.tfvars files are committed intentionally (the dev environment's inputs —
-# see terraform/environments/). Do not put secrets in them; use Azure Key
-# Vault, GitHub Actions secrets, or ARM_* environment variables instead.
+# see terraform/environments/). Do not put secrets in them; use Secret
+# Manager or GitHub Actions secrets instead.
 # gitleaks (pre-commit and CI) scans every commit as a backstop.
 
 # CLI configuration and override files
@@ -46,8 +46,11 @@ htmlcov/
 dist/
 *.egg-info/
 
-# Local secrets and local state. `make run` with no STATE_CONTAINER_URL writes
-# the document here instead of to the blob.
+# Written into the workspace by google-github-actions/auth.
+gha-creds-*.json
+
+# Local secrets and local state. `make run` with no STATE_BUCKET writes
+# the document here instead of to the bucket.
 .env
 .finances.json
 

@@ -14,6 +14,8 @@ jobs:
       contents: read
       pull-requests: read
     uses: jay-withers/workflows/.github/workflows/terraform.yml@7c91e49b876ad0eedc8c2870b5a5865bf425bc8e # v1.45.5
+    with:
+      test-directories: '["terraform"]'
 
   # Reuses validate's path filter rather than a second one, so it starts after
   # validate.
@@ -27,6 +29,7 @@ jobs:
     uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@7c91e49b876ad0eedc8c2870b5a5865bf425bc8e # v1.45.5
     with:
       environment: dev
+      cloud: gcp
 
   # Required check for the plan, which the shared workflow's gate doesn't cover.
   # Skipped counts as success.
