@@ -180,7 +180,7 @@ rollback.
 
 **Every deploy is smoke-tested, and a failed one rolls back.** Before deploying,
 the workflow records `make deployed-tag` (the tag on the service now). After it,
-`make smoke` (jay-withers/workflows' `scripts/smoke-cloud-run.sh`, fetched at the
+`make smoke` (jay-withers/workflows' `scripts/smoke-cloud-run.sh`, fetched at the <!-- docs-check: ignore -->
 commit cd-publish pins) checks that the service and every job are configured
 with the new tag, that the service's `/health` reports it as `version` on its
 `run.app` address (allowing five minutes for a cold start), and that `/ready`

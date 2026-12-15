@@ -168,7 +168,7 @@ bug in every copy.
   from this one ("fix contract bugs in both").
 - `scripts/check-tf-standards.sh`: shared verbatim with the Terraform repos.
 
-The smoke test is not a copy: `make smoke` fetches `scripts/smoke-cloud-run.sh`
+The smoke test is not a copy: `make smoke` fetches `scripts/smoke-cloud-run.sh` <!-- docs-check: ignore -->
 from jay-withers/workflows at the commit `cd-publish.yml` pins
 `container-apps-deploy.yml` to, so change it there. `browser-check: true`
 there also loads the login page in Chromium on every release and rolls back
