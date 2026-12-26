@@ -1357,7 +1357,8 @@ def test_deleting_a_valuation_under_the_wrong_account_is_a_noop(client, stored):
     assert snapshot.id in [s.id for s in document.snapshots_for(pension.id)]
 
 
-def test_a_fresh_valuation_clears_the_stale_warning(client):
+def test_a_fresh_valuation_clears_the_stale_warning(client, monkeypatch, today):
+    monkeypatch.setattr("finances.api.routes._today", lambda: today)
     assert "out of date" in client.get("/today").text
     for account in reload().wealth_accounts:
         client.post(
