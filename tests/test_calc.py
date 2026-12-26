@@ -1081,6 +1081,30 @@ def test_a_pot_with_both_flags_counts_as_debt():
     assert Pot(name="x", debt=True, bills=True).purpose == "debt"
 
 
+def test_debt_totals_leave_out_switched_off_lines_and_paid_off_ones_with_no_total():
+    lines = [
+        Line(name="Off", amount_pence=20_000, active=False, owed_pence=240_000),
+        Line(name="On", amount_pence=5_000, owed_pence=50_000, ends_on=date(2027, 6, 20)),
+        Line(name="Cleared", amount_pence=1_000, paid_off=True),
+    ]
+    for line in lines:
+        line.set_group("debt")
+    debts = calc.debts(Document(outgoings=lines), date(2026, 9, 20))
+
+    assert {d.line.name: d.counted for d in debts if d.line} == {
+        "Off": False,
+        "On": True,
+        "Cleared": False,
+    }
+    assert calc.debt_totals(debts) == calc.DebtTotals(
+        left=45_000, paid=5_000, left_known=1, paid_known=1, counted=1
+    )
+
+
+def test_debt_totals_are_unknown_with_no_figures():
+    assert calc.debt_totals([]) == calc.DebtTotals(None, None, 0, 0, 0)
+
+
 _PENCE = st.integers(min_value=0, max_value=10**10)
 
 
