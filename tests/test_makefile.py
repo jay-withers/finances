@@ -308,10 +308,12 @@ def _terraform_secrets() -> set[str]:
 def _secrets_the_code_reads() -> set[str]:
     from appkit.passcode import PASSCODE_SECRET
 
-    from finances import selfcheck
+    from finances import mcp, selfcheck
 
+    # The MCP token is read by the service alone, and only once /mcp is called.
     return {
         PASSCODE_SECRET,
+        mcp.TOKEN_SECRET,
         *selfcheck.SECRETS,
         *selfcheck.OPTIONAL_SECRETS,
         *selfcheck.BACKUP_SECRETS,

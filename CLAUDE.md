@@ -105,6 +105,26 @@ Container Apps in December 2026. Shaped like
 - **There is no database.** The whole document is one JSON object in a bucket, read
   whole and written whole. A Postgres server would bill ~£13/month for tens of kilobytes.
 
+### `/mcp`
+
+- **`/mcp` (`mcp.py`) is read-only and sends everything the document holds**,
+  notes included, with the figures the pages work out (from `calc.py`, as for
+  the digest, never computed in `mcp.py`). The document holds no credentials,
+  and secrets, the passcode and the token are never sent. Records are sent by
+  the names in `SENT`, so a new field or record type fails
+  `tests/test_mcp_records.py` until it is listed there, or in that test's
+  `WITHHELD`: the schema version, and the stored flags behind a line's
+  category, its payday toggle and a pot's purpose, which go as the app reads
+  them. Every list is paged, and no tool writes.
+- **`/mcp` is POST only, with no server stream**: an open one would stop the
+  service scaling to zero.
+- **`/mcp` has the SDK's DNS-rebinding protection off**: it guards an
+  unauthenticated server on localhost, every request here needs a token no
+  browser holds, and a host list would have to track both domains.
+- **`/mcp` stays behind `appkit.csrf`.** claude.ai calls it server to server
+  with no `Origin` and passes; a client in a browser on another site is
+  refused.
+
 ## Storage: the inversion from repo-agent
 
 `store.py` comes from health (which adapted repo-agent's), and **the error
@@ -151,7 +171,8 @@ CSP nonce), `appkit.csrf` (refuses cross-site POSTs, and the login form's
 `appkit.secretmanager` (`settings.py` keeps `Settings` and the cached
 `secret`/`optional_secret`/`storage_client` wrappers the tests clear),
 `appkit.backup` and `appkit.selfcheck` (`backup.py` and `selfcheck.py` keep
-what is finances'). It is pinned by tag in `pyproject.toml`'s
+what is finances'), and `appkit.mcp` (`/mcp`'s server and token gate; `mcp.py`
+holds finances' tools). It is pinned by tag in `pyproject.toml`'s
 `[tool.uv.sources]` (the builder image carries git). **Fix a bug in those in
 appkit, with its regression test there**; Renovate then raises the tag bump
 here, `uv lock` included. appkit's lines reach Cloud Logging through the same root
@@ -187,6 +208,9 @@ defaults on, so a missing passcode fails closed.** The cookie key derives from
 the passcode unless `COOKIE_SECRET` is set, so rotating the passcode signs
 everyone out.
 
+`/mcp` is outside the gate, behind its own bearer token (`MCP-TOKEN`): the
+cookie doesn't open `/mcp`, and the token opens no page.
+
 Every inline `<script>` needs `nonce="{{ request.state.csp_nonce }}"`, and
 templates must have no `on*=` attributes (a nonce can't cover them). The
 security-testing scan reports any missing header.
@@ -206,6 +230,9 @@ resolved at start-up, and values are cached).
 `selfcheck.SECRETS` / `OPTIONAL_SECRETS` must list every secret the digest
 reads, and `BACKUP_SECRETS` every secret the backup job reads (checked only in
 the job given `BACKUP_BUCKET`, so the digest doesn't need the R2 keys).
+`MCP-TOKEN` is in neither: only the service reads it, when `/mcp` is called,
+so a release deploys before it is set, and `/mcp` answers 404 until it is
+(503 while the secret can't be read).
 `selfcheck` runs on every deploy, so **keep it free of side effects**: no
 email, no writes.
 

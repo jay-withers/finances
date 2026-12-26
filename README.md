@@ -154,6 +154,7 @@ migration time they had drifted £28 apart.
 | `src/finances/backup.py` | The daily encrypted backup to R2 |
 | `src/finances/selfcheck.py` | The post-deploy check each job runs |
 | `src/finances/cli.py` | `finances serve`, `digest`, `backup`, `import`, `show`, `seed`, `selfcheck` |
+| `src/finances/mcp.py` | The read-only tools behind `/mcp`, for Claude |
 | `src/finances/api/` | Routes, the passcode gate, the app |
 | `terraform/` | The infrastructure — see [its README](terraform/README.md) |
 
@@ -165,7 +166,64 @@ Run's own sign-in would put every visitor behind a Google account. Shared suits 
 household's, not a person's, so per-user identity would add a sign-in without
 adding a boundary.
 
-The gate defaults **on**, so a missing passcode fails closed.
+The gate defaults **on**, so a missing passcode fails closed. `/mcp` has a token
+of its own instead (see [below](#asking-claude-about-your-finances)).
+
+## Asking Claude about your finances
+
+`/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server, so a Claude
+app can answer "how much is left on the car loan?" or "what came out of Holidays
+this year?" from the document. It is off until you give it a token.
+
+| Tool | Returns |
+|---|---|
+| `finances_summary` | What needs attention, this month's payday, the month's totals, savings, debt, the next renewal, pensions, and the money moved in the last N days (7 unless asked, up to 31) |
+| `money_in_and_out` | Every line of money in and money out, inactive ones too, money out by category, and the month's totals |
+| `where_the_income_goes` | Insights' split of the income: each part, its share and what makes it up |
+| `payday` | The transfer steps and what each moves, what is left, and every payday recorded with what it put in each pot |
+| `savings_pots` | Every pot with its balance, and how each has done over the last year |
+| `pot_entries` | The pots' ledgers, newest first: all of them, one pot's, one kind, or between two dates |
+| `savings_by_month` | Every pot together, month by month: saved, spent, imported, corrected, moved and the balance at the month's end |
+| `debts` | Each debt line and debt pot, with what is owed, left and paid |
+| `renewals` | Everything tracked for renewal, soonest first, with the days to go and the line that pays for it |
+| `pensions` | Each account's latest figures and retirement estimate, and every valuation, optionally between two dates |
+
+**Everything the document holds is readable**, notes included, and what a tool
+returns goes to Claude. The document holds no credentials, and secrets, the
+passcode and this token are never sent. A few stored fields go as the app reads
+them: a money-out line's category (and whether its name chose it) rather than
+the purpose flags behind it, a pot's purpose rather than its flags, and whether
+a line of money in funds payday. Amounts are whole pence. Long lists come a page
+at a time, and a cut answer says how to get the rest.
+
+To set it up:
+
+1. Make a long random token (`openssl rand -hex 32`) and keep it in your
+   password manager.
+2. Store it with the `MCP-TOKEN` command `make secrets` prints.
+3. Start a new revision, so the service reads it:
+
+   ```bash
+   gcloud run services update finances --region europe-west1 \
+     --project jaywithers-finances-dev --update-env-vars "MCP_TOKEN_CHANGED=$(date +%s)"
+   ```
+4. In claude.ai, add a custom connector with the URL
+   `https://finances.jaywithers.uk/mcp` and the token as its API key, which
+   claude.ai sends as `Authorization: Bearer <token>`.
+
+The token opens `/mcp` only, never the pages, and the passcode doesn't open
+`/mcp`. Without the right token it answers 401; with none set up, 404; and 503
+when the secret can't be read.
+
+**The service keeps what it read** until its instance stops, the finding that
+there was no token included, which is why step 3 doesn't wait for it to scale to
+zero.
+
+To change the token, store a new one as in step 2, disable or destroy the
+previous version (only a destroyed one stops being billed), repeat step 3, then
+remove the connector in claude.ai and add it again with the new key. To turn
+`/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
+503.
 
 ## Deploying
 
@@ -226,9 +284,11 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
    [below](#moving-the-data-from-azure)). Then run `make secrets` and set only
    the names the script reported missing: a freshly generated
    `BACKUP-AGE-DRILL-KEY` would make the script stop part-way. On a brand-new
-   install with nothing to move, `make secrets` prints all six: `APP-PASSCODE`,
+   install with nothing to move, `make secrets` prints all seven: `APP-PASSCODE`,
    `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, `R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY`
-   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)).
+   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)), and `MCP-TOKEN`, which
+   can wait until you want Claude to read the app (see
+   [Asking Claude](#asking-claude-about-your-finances)).
 4. **The GHCR package must be public**: there is no pull secret.
 5. The document must be in the bucket **before the first `cd-publish`**, or the
    first save starts an empty one.

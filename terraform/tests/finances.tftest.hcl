@@ -38,7 +38,7 @@ run "every_secret_is_a_container_the_runtime_account_can_read" {
   command = plan
 
   assert {
-    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 6
+    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 7 && contains(keys(google_secret_manager_secret.this), "MCP-TOKEN")
     error_message = "each secret needs its own accessor grant"
   }
   assert {

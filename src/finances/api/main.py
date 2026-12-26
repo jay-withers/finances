@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
+from appkit.mcp import BearerGate, session_manager
 from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import (
@@ -18,20 +19,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
+from starlette.routing import Route
 
-from .. import telemetry
-from ..settings import secret, settings
+from .. import mcp, telemetry
+from ..settings import optional_secret, secret, settings
 from . import deps, forms, routes
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Resolve the passcode at startup; a changed secret needs a restart."""
     if settings().require_passcode:
         secret("APP-PASSCODE")
-    yield
+    async with app.state.mcp.run():
+        yield
 
 
 def _ready() -> None:
@@ -72,6 +75,11 @@ def create_app() -> FastAPI:
 
     health.install(app, environment=cfg.environment, ready=_ready)
     _alias_probes(app)
+
+    # Outside the routers: its own token, never the session cookie.
+    app.state.mcp = session_manager("finances", instructions=mcp.INSTRUCTIONS, tools=mcp.TOOLS)
+    gate = BearerGate(app.state.mcp.handle_request, lambda: optional_secret(mcp.TOKEN_SECRET))
+    app.router.routes.append(Route("/mcp", gate))
 
     @app.middleware("http")
     async def _say_once(

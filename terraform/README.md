@@ -20,9 +20,10 @@ with the deploy identity the pipeline signs in as. State is in the shared
 
 Terraform creates **no secret version**. No secret value belongs in source or
 in state, so they are set once by hand: `make secrets` prints the commands
-(`APP-PASSCODE`, `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, and the backup job's
-`R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY`; see the
-repo README's Backups section).
+(`APP-PASSCODE`, `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, the backup job's
+`R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY`, and
+`/mcp`'s `MCP-TOKEN`; see the repo README's Backups and "Asking Claude"
+sections).
 
 The alert address is a required, sensitive variable that stays out of the
 repository: CI reads it from the `TF_VAR_ALERT_EMAIL_ADDRESS` variable on the
