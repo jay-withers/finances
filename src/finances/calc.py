@@ -557,6 +557,36 @@ class Debt:
         terms = self.line or self.pot
         return terms is not None and bool(terms.paid_off)
 
+    @property
+    def counted(self) -> bool:
+        """Whether Debt's totals count it: not a switched-off line, nor one paid off with
+        no total, which needs none to have nothing left."""
+        return (not self.line or self.line.active) and not (self.paid_off and self.owed is None)
+
+
+@dataclass(frozen=True)
+class DebtTotals:
+    """Debt's "Left to pay" and "Paid or saved", each None when no debt's is known."""
+
+    left: int | None
+    paid: int | None
+    left_known: int
+    paid_known: int
+    counted: int
+
+
+def debt_totals(debts: list[Debt]) -> DebtTotals:
+    counted = [d for d in debts if d.counted]
+    lefts = [d.headline_left for d in counted if d.headline_left is not None]
+    paids = [d.paid for d in counted if d.paid is not None]
+    return DebtTotals(
+        left=sum(lefts) if lefts else None,
+        paid=sum(paids) if paids else None,
+        left_known=len(lefts),
+        paid_known=len(paids),
+        counted=len(counted),
+    )
+
 
 def _saved_for(line: Line | None, pot: Pot, saved: int, today: date) -> Debt:
     """A debt cleared from a pot: the line's total and end date when linked, else the pot's."""

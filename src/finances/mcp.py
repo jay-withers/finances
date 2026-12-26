@@ -338,11 +338,15 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
     owed_pence is the total owed, left_pence what is left to pay (with a pot, what the pot
     still has to find) and paid_pence what has been paid or saved, each null when it can't be
     worked out. left_now_pence is what a line with a pot and a typed figure still owes today,
-    and left_to_pay_pence what the Debt page's "Left to pay" counts for it. monthly_pence is
-    the monthly debt figure, and in_debt_pots_pence what the debt pots hold.
+    and left_to_pay_pence what is left to pay on it. counted is false for a switched-off line
+    and one paid off with no total, which the Debt page's totals leave out:
+    left_to_pay_total_pence and paid_total_pence are those totals over every debt, not only
+    this page, null when none is known. monthly_pence is the monthly debt figure, and
+    in_debt_pots_pence what the debt pots hold.
     """
     doc = _doc()
     balances = calc.pot_balances(doc)
+    found = calc.debts(doc, _today())
     listed = [
         {
             "line": debt.line,
@@ -356,15 +360,19 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
             "left_now_pence": debt.left_now,
             "left_to_pay_pence": debt.headline_left,
             "paid_off": debt.paid_off,
+            "counted": debt.counted,
         }
-        for debt in calc.debts(doc, _today())
+        for debt in found
     ]
+    totals = calc.debt_totals(found)
     return to_json(
         paged(
             limit,
             offset,
             {"debts": listed},
             SENT,
+            left_to_pay_total_pence=totals.left,
+            paid_total_pence=totals.paid,
             monthly_pence=calc.summary(doc).parts["debt"],
             in_debt_pots_pence=sum(balances[p.id] for p in calc.debt_pots(doc)),
         )

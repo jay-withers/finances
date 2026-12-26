@@ -20,6 +20,7 @@ from finances import settings as settings_module
 from finances.api.main import create_app
 from finances.mcp import INSTRUCTIONS
 from finances.model import Document, Line, PaydayRun, Pot, PotEntry, WealthSnapshot
+from finances.money import format_money
 
 TODAY = date(2026, 9, 20)
 TOKEN = "test-mcp-token"
@@ -467,6 +468,27 @@ def test_savings_by_month_keeps_imports_apart_from_saving(server, stored):
             "closing_pence": 777_500,
         },
     ]
+
+
+def test_the_debt_totals_are_the_debt_pages(server, client, monkeypatch):
+    """A switched-off line and a paid-off one with no total aren't in the page's totals."""
+    from test_debt_page import _figure
+
+    monkeypatch.setattr("finances.api.routes._today", lambda: TODAY)
+    car = Line(name="Car loan", amount_pence=20_000, active=False, owed_pence=240_000)
+    card = Line(name="Card", amount_pence=5_000, owed_pence=50_000, ends_on=date(2027, 6, 20))
+    cleared = Line(name="Old card", amount_pence=1_000, paid_off=True)
+    for line in (car, card, cleared):
+        line.set_group("debt")
+    store.save(Document(outgoings=[car, card, cleared]))
+
+    page = records(server, "debts")
+    html = client.get("/debt").text
+
+    counted = {debt["line"]["name"]: debt["counted"] for debt in page["debts"]}
+    assert counted == {"Car loan": False, "Card": True, "Old card": False}
+    assert format_money(page["left_to_pay_total_pence"]) == _figure(html, "Left to pay")
+    assert format_money(page["paid_total_pence"]) == _figure(html, "Paid or saved")
 
 
 def test_debts_are_the_debt_lines_and_pots_with_what_is_left(server, doc):

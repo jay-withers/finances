@@ -184,7 +184,7 @@ this year?" from the document. It is off until you give it a token.
 | `savings_pots` | Every pot with its balance, and how each has done over the last year |
 | `pot_entries` | The pots' ledgers, newest first: all of them, one pot's, one kind, or between two dates |
 | `savings_by_month` | Every pot together, month by month: saved, spent, imported, corrected, moved and the balance at the month's end |
-| `debts` | Each debt line and debt pot, with what is owed, left and paid |
+| `debts` | Each debt line and debt pot, with what is owed, left and paid, and the Debt page's totals |
 | `renewals` | Everything tracked for renewal, soonest first, with the days to go and the line that pays for it |
 | `pensions` | Each account's latest figures and retirement estimate, and every valuation, optionally between two dates |
 

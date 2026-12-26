@@ -1958,12 +1958,7 @@ def debt_page(request: Request) -> Any:
     line_debts = [d for d in debts if d.line]
     pot_debts = [d for d in debts if not d.line]
     tracking = any(t.tracks_pots for t in doc.transfers)
-    # A paid off debt needs no total to have nothing left.
-    countable = [
-        d for d in debts if (not d.line or d.line.active) and not (d.paid_off and d.owed is None)
-    ]
-    lefts = [d.headline_left for d in countable if d.headline_left is not None]
-    paids = [d.paid for d in countable if d.paid is not None]
+    totals = calc.debt_totals(debts)
     return templates.TemplateResponse(
         request,
         "debt.html",
@@ -1983,11 +1978,11 @@ def debt_page(request: Request) -> Any:
             "pots_monthly_total": sum(pot_monthly.get(d.pot.id, 0) for d in pot_debts if d.pot),
             "listed_balance": sum(balances[d.pot.id] for d in pot_debts if d.pot),
             "pot_balance": sum(balances[p.id] for p in pots),
-            "left_total": sum(lefts) if lefts else None,
-            "paid_total": sum(paids) if paids else None,
-            "left_known": len(lefts),
-            "paid_known": len(paids),
-            "countable": len(countable),
+            "left_total": totals.left,
+            "paid_total": totals.paid,
+            "left_known": totals.left_known,
+            "paid_known": totals.paid_known,
+            "countable": totals.counted,
             "payday_note": any(
                 not tracking or p.archived or not p.counts_toward_payday for p in pots
             ),
