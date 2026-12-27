@@ -505,11 +505,14 @@ def test_a_second_valuation_on_the_latest_day_needs_every_figure(client):
 def test_no_delete_is_one_tap(client):
     document = reload()
     pot, line, renewal = document.pots[0], document.outgoings[0], document.renewals[0]
+    # Only an archived one offers its delete.
+    document.wealth_accounts[0].archived = renewal.archived = True
+    store.save(document, store.load()[1])
     seen = 0
     for path in (
         "/payday",
         f"/wealth/{document.wealth_accounts[0].id}/history",
-        f"/wealth/{document.wealth_accounts[0].id}/edit",
+        f"/wealth/{document.wealth_accounts[0].id}",
         f"/pots/{pot.id}/ledger",
         f"/monthly/{line.id}",
         f"/renewals/{renewal.id}",

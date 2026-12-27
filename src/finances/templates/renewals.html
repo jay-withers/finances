@@ -2,7 +2,7 @@
 {% from "_tiles.html" import tiles as tile_grid %}
 {% from "_renewal_line.html" import line_link %}
 {% block title %}Renewals &middot; finances{% endblock %}
-{% block subtitle %}Renewals &middot; {{ doc.renewals | length }} tracked{% endblock %}
+{% block subtitle %}Renewals &middot; {{ renewals | length }} tracked{% endblock %}
 {% block body %}
 
 {# Read only, like In / Out: a renewal's name opens it on its own page,

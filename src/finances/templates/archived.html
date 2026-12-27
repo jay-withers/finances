@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Archived &middot; finances{% endblock %}
+{% block subtitle %}{{ way_back[1] }} &middot; Archived{% endblock %}
+{% block body %}
+<table><tbody>
+{% for row in rows %}
+  <tr class="dim">
+    <td class="tap">
+      <a href="{{ row.href }}">{{ row.name }}</a>
+      {% if row.detail %}<br><span class="muted">{{ row.detail }}</span>{% endif %}
+    </td>
+    <td class="num">{{ row.value | unbroken }}</td>
+  </tr>
+{% else %}
+  <tr><td class="muted">Nothing archived.</td></tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

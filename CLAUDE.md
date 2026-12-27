@@ -97,6 +97,13 @@ Container Apps in December 2026. Shaped like
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees
   with "By month" and Insights. New ones can't be archived until empty.
+- **Renewals and pension accounts are archived, and deleted only from there.**
+  Read them through `calc.live_renewals` and `calc.live_accounts`, never the
+  document's own lists, or an archived one is counted or chased. An archived
+  account leaves the totals whatever it is worth, unlike a pot, and its
+  valuations stay in the activity history. `archived` is True or None on both,
+  as for `skips_payday`, so a release from before it fails the selfcheck once
+  something is archived.
 - **A save's confirmation is a cookie, not a query string.** The address
   can then never put text on a page. `main._say_once` clears it after one
   page is shown. The digest's links still point at the section roots.

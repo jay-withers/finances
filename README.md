@@ -31,13 +31,15 @@ It exists to make the recurring jobs quicker and harder to forget:
 - **Renewals** — see what is coming up for renewal without opening anything.
   Debts and their end dates are tracked under Debt, not here. A renewal can be
   linked to the money-out line that pays for it: each then shows the other, and
-  Today and the email say what a due one costs a month.
+  Today and the email say what a due one costs a month. One that is finished with
+  is archived, not deleted: it stops being counted or chased, and can be restored.
 - **Wealth** — record a valuation each quarter, and be told when the figures
-  have gone stale.
+  have gone stale. An archived account keeps its valuations but leaves the totals.
 
 A form that is half-filled or holds an unlikely value is refused, with the reason
 beside it and what was typed kept. Deletes take a second tap, and a pot has to be
-empty before it can be archived.
+empty before it can be archived. A renewal or pension account can be deleted for
+good only once it is archived.
 
 The home screen is a tile for each area, each saying whether it needs
 opening; every other page links back to it or to its section. Areas with
@@ -46,6 +48,7 @@ Transfer, Ledger and Edit pot; Savings a tile per pot, By month, Add a pot
 and Archived; In / Out Money in, Money out and Add a line; Insights Where it
 goes, Savings balance and Pot trends; Pensions a tile per account, and each
 account New valuation, History and Edit account; Renewals Add a renewal.
+Pensions and Renewals also have Archived once something is.
 Every save returns with a short confirmation, kept in a one-minute cookie
 (never read from the address). A page opened from another (Today, Debt,
 Renewals, Insights) returns there: `?from=` takes only a fixed list of
@@ -185,8 +188,8 @@ this year?" from the document. It is off until you give it a token.
 | `pot_entries` | The pots' ledgers, newest first: all of them, one pot's, one kind, or between two dates |
 | `savings_by_month` | Every pot together, month by month: saved, spent, imported, corrected, moved and the balance at the month's end |
 | `debts` | Each debt line and debt pot, with what is owed, left and paid, and the Debt page's totals |
-| `renewals` | Everything tracked for renewal, soonest first, with the days to go and the line that pays for it |
-| `pensions` | Each account's latest figures and retirement estimate, and every valuation, optionally between two dates |
+| `renewals` | Everything tracked for renewal, soonest first and archived ones last, with the days to go and the line that pays for it |
+| `pensions` | Each account's latest figures and retirement estimate, archived ones last and out of the totals, and every valuation, optionally between two dates |
 
 **Everything the document holds is readable**, notes included, and what a tool
 returns goes to Claude. The document holds no credentials, and secrets, the

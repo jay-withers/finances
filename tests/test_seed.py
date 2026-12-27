@@ -56,6 +56,12 @@ def test_seeded_paydays_carry_the_note_a_real_one_does():
     assert "Payday 2026-10" in notes and "" not in notes
 
 
+def test_the_sample_has_one_archived_renewal_and_pension():
+    doc = sample_document(date(2026, 11, 19))
+    assert len(calc.archived_renewals(doc)) == len(calc.archived_accounts(doc)) == 1
+    assert calc.live_renewals(doc) and calc.live_accounts(doc)
+
+
 def test_the_sample_shows_each_kind_of_debt_figure():
     today = date(2026, 11, 19)
     doc = sample_document(today)

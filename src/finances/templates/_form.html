@@ -16,3 +16,12 @@
   {% if action %}</form>{% endif %}
 </details>
 {% endmacro %}
+
+{# Archive or Restore, beside Save in the same form so what was typed is kept.
+   After Save, which Enter presses. #}
+{% macro save_and(name, label) %}
+<div class="actions">
+  <button type="submit">Save</button>
+  <button class="ghost" type="submit" name="{{ name }}" value="1">{{ label }}</button>
+</div>
+{% endmacro %}
