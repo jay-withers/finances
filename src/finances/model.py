@@ -12,7 +12,7 @@ import secrets
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
@@ -140,15 +140,9 @@ class Line(BaseModel):
     # reads a debt as a debt.
     category: Purpose | None = None
     debt: bool = False
-    # Money in only: True when it doesn't fund the payday transfers. "On" is
-    # None, never False, so an older release can drop it on a round trip. Read
+    # Money in only: True when it doesn't fund the payday transfers. Read
     # `funds_payday`, write `set_funds_payday`.
-    skips_payday: Literal[True] | None = None
-
-    @field_validator("skips_payday", "paid_off", mode="before")
-    @classmethod
-    def _on_is_none(cls, value: object) -> object:
-        return None if value is False else value
+    skips_payday: OnlyTrue = None
 
     @property
     def funds_payday(self) -> bool:
@@ -170,7 +164,7 @@ class Line(BaseModel):
     ends_on: date | None = None
     # The debt pot saving to clear it.
     pot_id: str | None = None
-    paid_off: Literal[True] | None = None
+    paid_off: OnlyTrue = None
     # What was typed as left to pay, and when, overriding what Debt works out.
     left_pence: int | None = None
     left_on: date | None = None
@@ -231,12 +225,7 @@ class Pot(BaseModel):
     # Debt only, and not used while a line is linked to the pot.
     owed_pence: int | None = None
     ends_on: date | None = None
-    paid_off: Literal[True] | None = None
-
-    @field_validator("paid_off", mode="before")
-    @classmethod
-    def _off_is_none(cls, value: object) -> object:
-        return None if value is False else value
+    paid_off: OnlyTrue = None
 
     @property
     def purpose(self) -> Purpose:

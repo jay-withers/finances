@@ -2322,7 +2322,6 @@ def wealth_snapshot_add(
     same history. Every figure the account has must be given, or the totals
     would pass an old one off as today's.
     """
-    # A day's leeway: the clock is UTC, an hour behind in summer.
     # A day's leeway: the clock is UTC, an hour behind the household in summer.
     when = forms.day(as_of, _today() + timedelta(days=1))
     current_pence = forms.amount_out(current, "A valuation") if current.strip() else None
