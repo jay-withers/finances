@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, archive_step %}
+{% from "_form.html" import problem, save_and %}
 {% block title %}Edit account &middot; finances{% endblock %}
 {% block subtitle %}{{ name }} &middot; Edit{% endblock %}
 {% block body %}
@@ -29,7 +29,6 @@
       <label class="tick"><input type="checkbox" name="still_contributing" value="1"
              {{ 'checked' if form.ticked('still_contributing', account.still_contributing) }}> Still contributing</label>
     </div>
-    <button type="submit">Save</button>
+    {% if account.archived %}<button type="submit">Save</button>{% else %}{{ save_and('archive', 'Archive') }}{% endif %}
   </form>
-{% if not account.archived %}{{ archive_step('/wealth/accounts/' ~ account.id, query) }}{% endif %}
 {% endblock %}

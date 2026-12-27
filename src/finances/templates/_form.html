@@ -17,17 +17,11 @@
 </details>
 {% endmacro %}
 
-{# One tap, with no confirm: Restore undoes it. `path` is what it acts on. #}
-{% macro archive_step(path, query) %}
-<form method="post" action="{{ path }}/archive{{ query }}" class="archive">
-  <button class="ghost" type="submit">Archive</button>
-</form>
-{% endmacro %}
-
-{% macro archived_steps(noun, what, path, query) %}
-<form method="post" action="{{ path }}/restore{{ query }}" class="archive">
-  <p class="muted">This {{ noun }} is archived.</p>
-  <button class="ghost" type="submit">Restore</button>
-</form>
-{{ delete_step(what, action=path ~ '/delete' ~ query, summary='Delete for good') }}
+{# Archive or Restore, beside Save in the same form so what was typed is kept.
+   After Save, which Enter presses. #}
+{% macro save_and(name, label) %}
+<div class="actions">
+  <button type="submit">Save</button>
+  <button class="ghost" type="submit" name="{{ name }}" value="1">{{ label }}</button>
+</div>
 {% endmacro %}

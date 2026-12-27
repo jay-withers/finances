@@ -295,7 +295,7 @@ def test_a_renewal_is_edited_and_saved_from_its_name(signed_in: Page) -> None:
     expect(form.locator('input[name="kind"]')).to_have_value(kind)
     form.locator('input[name="kind"]').fill(renamed)
     form.locator('input[name="company"]').fill("A Gas Co")
-    form.locator('[type="submit"]').click()
+    form.get_by_role("button", name="Save", exact=True).click()
     page.wait_for_load_state("load")
 
     assert urlparse(page.url).path == "/renewals"
@@ -309,6 +309,7 @@ def test_a_renewal_is_archived_then_deleted_for_good(signed_in: Page) -> None:
     href = _add_renewal(page, kind)
 
     page.goto(href)
+    page.locator('input[name="comment"]').fill("Sold")
     page.get_by_role("button", name="Archive", exact=True).click()
     page.wait_for_load_state("load")
     assert urlparse(page.url).path == "/renewals"
@@ -316,6 +317,15 @@ def test_a_renewal_is_archived_then_deleted_for_good(signed_in: Page) -> None:
 
     page.locator('a.tile[href="/renewals/archived"]').click()
     page.get_by_role("link", name=kind, exact=True).click()
+    comment = page.locator('input[name="comment"]')
+    expect(comment).to_have_value("Sold")
+    comment.fill("Sold in May")
+    comment.press("Enter")  # saves, and doesn't restore it
+    page.wait_for_load_state("load")
+    expect(page.get_by_text(kind)).to_have_count(0)
+
+    page.goto(href)
+    expect(page.locator('input[name="comment"]')).to_have_value("Sold in May")
     page.get_by_text("Delete for good").click()  # behind a toggle
     page.locator(f'form[action="{href}/delete"] [type="submit"]').click()
     page.wait_for_load_state("load")

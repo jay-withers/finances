@@ -7,6 +7,7 @@ import re
 from datetime import date, timedelta
 
 import pytest
+from test_forms import form, submit
 from test_mcp import TOKEN, answer, records
 
 from finances import calc, digest, integrity, store
@@ -32,6 +33,25 @@ def tile(html: str, title: str) -> str | None:
         if f'<div class="label">{title}</div>' in body:
             return re.sub(r"<[^>]+>|\s+", " ", body)
     return None
+
+
+def buttons(html: str) -> list[str]:
+    """The words on every button, in the order Enter would choose from."""
+    return re.findall(r"<button[^>]*>(.*?)</button>", html, re.S)
+
+
+def press_renewal(client, renewal: Renewal, button: str = "", **typed: str):
+    """Press a button on a renewal's page, with `typed` typed first."""
+    path = f"/renewals/{renewal.id}"
+    if button:
+        assert f'name="{button}" value="1"' in page(client, path)
+    return submit(client, path, path, {button: "1"} if button else None, **typed)
+
+
+def archive_account(client, account: WealthAccount, **typed: str):
+    path = f"/wealth/{account.id}/edit"
+    assert 'name="archive" value="1"' in page(client, path)
+    return submit(client, path, f"/wealth/accounts/{account.id}", {"archive": "1"}, **typed)
 
 
 @pytest.fixture(autouse=True)
@@ -85,15 +105,14 @@ def test_nothing_archived_stores_nothing_an_older_release_would_drop(doc, kind):
 
 def test_a_live_renewal_offers_archive_and_no_delete(client, renewal):
     html = page(client, f"/renewals/{renewal.id}")
-    form = re.search(rf'<form[^>]*action="/renewals/{renewal.id}/archive".*?</form>', html, re.S)
-    assert form and "Archive</button>" in form[0]
+    assert buttons(html) == ["Save", "Archive"]
     assert "<details" not in html
-    assert "/delete" not in html and "/restore" not in html
+    assert "/delete" not in html
 
 
 def test_archiving_a_renewal_removes_nothing_and_restoring_puts_it_back(client, renewal):
     before = reload()
-    archived = client.post(f"/renewals/{renewal.id}/archive")
+    archived = press_renewal(client, renewal, "archive")
     assert archived.url.path == "/renewals"
     assert "Archived" in archived.text
 
@@ -102,7 +121,7 @@ def test_archiving_a_renewal_removes_nothing_and_restoring_puts_it_back(client, 
     after.renewals[0].archived = None
     assert after == before
 
-    restored = client.post(f"/renewals/{renewal.id}/restore")
+    restored = press_renewal(client, renewal, "restore")
     assert restored.url.path == "/renewals"
     assert "Restored" in restored.text
     assert reload() == before
@@ -117,7 +136,7 @@ def test_an_archived_renewal_is_off_every_page_and_count(client, renewal, stored
     pages = ("/", "/today", "/renewals", f"/monthly/{line.id}")
     assert all("Zebra" in page(client, path) for path in pages)
 
-    client.post(f"/renewals/{renewal.id}/archive")
+    press_renewal(client, renewal, "archive")
 
     assert not any("Zebra" in page(client, path) for path in pages)
     assert "2 tracked" in page(client, "/renewals")
@@ -148,7 +167,7 @@ def test_archived_renewals_have_a_tile_and_a_page_only_when_there_are_some(clien
     assert tile(page(client, "/renewals"), "Archived") is None
     assert "Nothing archived." in page(client, "/renewals/archived")
 
-    client.post(f"/renewals/{renewal.id}/archive")
+    press_renewal(client, renewal, "archive")
 
     html = page(client, "/renewals")
     assert "1 renewal" in (tile(html, "Archived") or "")
@@ -159,12 +178,11 @@ def test_archived_renewals_have_a_tile_and_a_page_only_when_there_are_some(clien
 
 
 def test_an_archived_renewal_offers_restore_and_a_delete_behind_a_confirm(client, renewal):
-    client.post(f"/renewals/{renewal.id}/archive")
+    press_renewal(client, renewal, "archive")
     html = page(client, f"/renewals/{renewal.id}")
-    assert "This renewal is archived" in html
+    assert html.index("This renewal is archived.") < html.index("<form")
     assert "Car MOT &middot; archived</span>" in html
-    assert f'action="/renewals/{renewal.id}/restore"' in html
-    assert f'action="/renewals/{renewal.id}/archive"' not in html
+    assert buttons(html)[:2] == ["Save", "Restore"] and "Archive" not in buttons(html)
     details = html[html.index("<details") : html.index("</details>")]
     assert "<summary>Delete for good</summary>" in details
     assert f'action="/renewals/{renewal.id}/delete"' in details
@@ -182,9 +200,46 @@ def test_a_live_renewal_is_not_deleted_by_a_page_left_open(client, renewal):
     assert reload() == before
 
 
-@pytest.mark.parametrize("action", ["archive", "restore"])
-def test_a_renewal_deleted_since_cannot_be_archived_or_restored(client, stored, action):
-    response = client.post(f"/renewals/nosuchid/{action}")
+def test_edits_typed_before_archiving_or_restoring_a_renewal_are_saved(client, renewal):
+    press_renewal(client, renewal, "archive", comment="Sold the car", company="A Garage")
+    kept = reload().renewals[0]
+    assert (kept.archived, kept.comment, kept.company) == (True, "Sold the car", "A Garage")
+
+    press_renewal(client, renewal, "restore", comment="Bought it back", notice_days="30")
+    kept = reload().renewals[0]
+    assert (kept.archived, kept.comment, kept.notice_days) == (None, "Bought it back", 30)
+
+
+@pytest.mark.parametrize("button", ["archive", "restore"])
+def test_a_refused_value_leaves_a_renewal_where_it_is_and_keeps_what_was_typed(
+    client, renewal, button
+):
+    if button == "restore":
+        press_renewal(client, renewal, "archive")
+    before = reload()
+    typed = {"comment": "Sold the car", "notice_days": "9999"}
+    response = press_renewal(client, renewal, button, **typed)
+    assert response.status_code == 422
+    assert "The days of warning is between 0 and 3650." in response.text
+    fields = form(response.text, f"/renewals/{renewal.id}").fields
+    assert {name: fields[name] for name in typed} == typed
+    assert f'name="{button}" value="1"' in response.text
+    assert reload() == before
+
+
+def test_saving_a_renewal_neither_archives_nor_restores_it(client, renewal):
+    press_renewal(client, renewal, comment="one")
+    assert (reload().renewals[0].comment, reload().renewals[0].archived) == ("one", None)
+    press_renewal(client, renewal, "archive")
+    assert "Saved" in press_renewal(client, renewal, comment="two").text
+    assert (reload().renewals[0].comment, reload().renewals[0].archived) == ("two", True)
+
+
+@pytest.mark.parametrize("button", ["archive", "restore"])
+def test_a_renewal_deleted_since_cannot_be_archived_or_restored(client, stored, button):
+    response = client.post(
+        "/renewals/nosuchid", data={"kind": "Boiler", "rolling": "1", button: "1"}
+    )
     assert response.status_code == 404
     assert response.json() == {"detail": "That renewal no longer exists."}
 
@@ -194,16 +249,14 @@ def test_a_renewal_deleted_since_cannot_be_archived_or_restored(client, stored, 
 
 def test_a_live_account_offers_archive_and_no_delete(client, pension):
     html = page(client, f"/wealth/{pension.id}/edit")
-    action = f"/wealth/accounts/{pension.id}/archive"
-    form = re.search(rf'<form[^>]*action="{action}".*?</form>', html, re.S)
-    assert form and "Archive</button>" in form[0]
+    assert buttons(html) == ["Save", "Archive"]
     assert "<details" not in html and "/delete" not in html
     assert "/restore" not in page(client, f"/wealth/{pension.id}")
 
 
 def test_archiving_an_account_keeps_its_valuations_and_restoring_puts_it_back(client, pension):
     before = reload()
-    archived = client.post(f"/wealth/accounts/{pension.id}/archive")
+    archived = archive_account(client, pension)
     assert archived.url.path == "/wealth"
     assert "Archived" in archived.text
 
@@ -223,7 +276,7 @@ def test_an_archived_account_is_out_of_every_total_count_and_nudge(client, pensi
     assert calc.wealth_total(live) and calc.retirement_estimate_total(live, today)
     assert calc.stale_wealth(live, today)
 
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
 
     document = reload()
     assert calc.wealth_total(document) == 0
@@ -251,7 +304,7 @@ def test_an_archived_accounts_past_valuations_stay_in_the_activity(client, pensi
     before = calc.recent_movements(doc, today)
     assert any("A Pension" in m.label for m in before)
 
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
 
     assert calc.recent_movements(reload(), today) == before
     assert "A Pension" in page(client, "/today")
@@ -261,7 +314,7 @@ def test_archived_accounts_have_a_tile_and_a_page_only_when_there_are_some(clien
     assert tile(page(client, "/wealth"), "Archived") is None
     assert "Nothing archived." in page(client, "/wealth/archived")
 
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
 
     html = page(client, "/wealth")
     assert "1 account" in (tile(html, "Archived") or "")
@@ -273,7 +326,7 @@ def test_archived_accounts_have_a_tile_and_a_page_only_when_there_are_some(clien
 
 
 def test_an_archived_account_offers_restore_and_a_delete_behind_a_confirm(client, pension):
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
     html = page(client, f"/wealth/{pension.id}")
     assert "This account is archived" in html
     assert f'action="/wealth/accounts/{pension.id}/restore"' in html
@@ -281,7 +334,7 @@ def test_an_archived_account_offers_restore_and_a_delete_behind_a_confirm(client
     assert "<summary>Delete for good</summary>" in details
     assert f'action="/wealth/accounts/{pension.id}/delete"' in details
     assert "A Pension and its valuations" in details
-    assert "/archive" not in page(client, f"/wealth/{pension.id}/edit")
+    assert buttons(page(client, f"/wealth/{pension.id}/edit")) == ["Save"]
 
     response = client.post(f"/wealth/accounts/{pension.id}/delete")
     assert response.url.path == "/wealth"
@@ -300,7 +353,7 @@ def test_a_live_account_is_not_deleted_by_a_page_left_open(client, pension):
 
 
 def test_an_archived_account_takes_no_new_valuation(client, pension):
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
     assert tile(page(client, f"/wealth/{pension.id}"), "New valuation") is None
     form = client.get(f"/wealth/{pension.id}/snapshot", follow_redirects=False)
     assert form.headers["location"] == f"/wealth/{pension.id}"
@@ -316,20 +369,60 @@ def test_an_archived_account_takes_no_new_valuation(client, pension):
     assert reload() == before
 
 
-@pytest.mark.parametrize("action", ["archive", "restore", "delete"])
-def test_the_army_and_state_pensions_are_neither_archived_nor_deleted(client, stored, action):
-    army = stored.wealth_accounts[1]
-    response = client.post(f"/wealth/accounts/{army.id}/{action}", headers=HTML)
+def test_edits_typed_before_archiving_an_account_are_saved(client, pension):
+    archive_account(client, pension, notes="Moved to A Fund", assumed_growth_rate="4")
+    kept = reload().wealth_accounts[0]
+    assert (kept.archived, kept.notes, kept.assumed_growth_rate) == (True, "Moved to A Fund", 0.04)
+
+
+def test_a_refused_value_archives_no_account_and_keeps_what_was_typed(client, pension):
+    before = reload()
+    typed = {"notes": "Moved to A Fund", "assumed_growth_rate": "400"}
+    response = archive_account(client, pension, **typed)
     assert response.status_code == 422
-    assert "can&#39;t be archived or deleted" in response.text
+    assert "Assumed growth is a percentage" in response.text
+    fields = form(response.text, f"/wealth/accounts/{pension.id}").fields
+    assert {name: fields[name] for name in typed} == typed
+    assert reload() == before
+
+
+def test_saving_an_account_does_not_archive_or_restore_it(client, pension):
+    path, action = f"/wealth/{pension.id}/edit", f"/wealth/accounts/{pension.id}"
+    submit(client, path, action, notes="one")
+    assert (reload().wealth_accounts[0].notes, reload().wealth_accounts[0].archived) == (
+        "one",
+        None,
+    )
+    archive_account(client, pension)
+    submit(client, path, action, notes="two")
+    assert (reload().wealth_accounts[0].notes, reload().wealth_accounts[0].archived) == (
+        "two",
+        True,
+    )
+
+
+# Archive is a button on the edit form; the other two are forms of their own.
+ACCOUNT_POSTS = [
+    ("", {"company": "Renamed", "archive": "1"}),
+    ("/restore", {}),
+    ("/delete", {}),
+]
+
+
+@pytest.mark.parametrize(("path", "data"), ACCOUNT_POSTS)
+def test_the_army_and_state_pensions_are_neither_archived_nor_deleted(client, stored, path, data):
+    army = stored.wealth_accounts[1]
+    response = client.post(f"/wealth/accounts/{army.id}{path}", data=data, headers=HTML)
+    assert response.status_code == 422
+    assert "Army can&#39;t be archived or deleted" in response.text
     assert reload() == stored
     html = page(client, f"/wealth/{army.id}")
-    assert not any(f"/{a}" in html for a in ("archive", "restore", "delete"))
+    assert buttons(html) == []
 
 
-@pytest.mark.parametrize("action", ["archive", "restore", "delete"])
-def test_an_account_deleted_since_says_so(client, stored, action):
-    response = client.post(f"/wealth/accounts/nosuchid/{action}")
+@pytest.mark.parametrize(("path", "data"), ACCOUNT_POSTS)
+def test_an_account_deleted_since_says_so(client, stored, path, data):
+    response = client.post(f"/wealth/accounts/nosuchid{path}", data=data)
     assert response.status_code == 404
     assert response.json() == {"detail": "That account no longer exists."}
 
@@ -339,7 +432,7 @@ def test_an_account_deleted_since_says_so(client, stored, action):
 
 def test_mcp_lists_archived_renewals_last_and_never_due(client, renewal):
     assert records(client, "renewals")["renewals"][0]["due"] is True
-    client.post(f"/renewals/{renewal.id}/archive")
+    press_renewal(client, renewal, "archive")
 
     listed = records(client, "renewals")["renewals"]
     assert [r["kind"] for r in listed] == ["Mortgage", "SIM", "Car MOT"]
@@ -350,7 +443,7 @@ def test_mcp_lists_archived_renewals_last_and_never_due(client, renewal):
 
 def test_mcp_lists_archived_accounts_last_and_out_of_the_totals(client, pension):
     assert records(client, "pensions")["wealth_accounts"][0]["out_of_date"] is True
-    client.post(f"/wealth/accounts/{pension.id}/archive")
+    archive_account(client, pension)
 
     page = records(client, "pensions")
     listed = page["wealth_accounts"]

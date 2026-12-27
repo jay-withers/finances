@@ -1958,7 +1958,10 @@ def renewal_edit(
     rolling: str = Form(default=""),
     notice_days: str = Form(default=""),
     comment: str = Form(default=""),
+    archive: str = Form(default=""),
+    restore: str = Form(default=""),
 ) -> Any:
+    """Save a renewal; its Archive and Restore buttons save what was typed too."""
     title = forms.name(kind, "A renewal")
     expires = _expiry(expires_on, rolling, needed=False)
     notice = forms.whole(notice_days, "The days of warning", 0, 3650)
@@ -1975,30 +1978,15 @@ def renewal_edit(
         renewal.comment = comment.strip()
         if "line_id" in posted:
             renewal.line_id = _renewal_link(doc, posted["line_id"], renewal.line_id)
+        if archive:
+            renewal.archived = True
+        elif restore:
+            renewal.archived = None
         return doc
 
     _apply(change)
-    return _done(request, _way_back(request, *_RENEWALS)[0], "saved")
-
-
-@router.post("/renewals/{renewal_id}/archive", include_in_schema=False)
-def renewal_archive(request: Request, renewal_id: str) -> Any:
-    def change(doc: Document) -> Document:
-        _renewal_to_change(doc, renewal_id).archived = True
-        return doc
-
-    _apply(change)
-    return _done(request, _way_back(request, *_RENEWALS)[0], "archived")
-
-
-@router.post("/renewals/{renewal_id}/restore", include_in_schema=False)
-def renewal_restore(request: Request, renewal_id: str) -> Any:
-    def change(doc: Document) -> Document:
-        _renewal_to_change(doc, renewal_id).archived = None
-        return doc
-
-    _apply(change)
-    return _done(request, _way_back(request, *_RENEWALS)[0], "restored")
+    said = "archived" if archive else "restored" if restore else "saved"
+    return _done(request, _way_back(request, *_RENEWALS)[0], said)
 
 
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
@@ -2281,7 +2269,9 @@ def wealth_account_edit(
     still_contributing: str = Form(default=""),
     target_retirement_year: str = Form(default=""),
     assumed_growth_rate: str = Form(default=""),
+    archive: str = Form(default=""),
 ) -> Any:
+    """Save an account; its Archive button saves what was typed too."""
     title = forms.name(company, "An account")
     year = forms.whole(
         target_retirement_year, "A retirement year", forms.FIRST_YEAR, forms.LAST_YEAR
@@ -2291,7 +2281,7 @@ def wealth_account_edit(
 
     def change(doc: Document) -> Document:
         nonlocal stored
-        account = doc.account(account_id)
+        account = _account_to_change(doc, account_id) if archive else doc.account(account_id)
         if account is None or not account.editable:
             return doc
         stored = account.id
@@ -2300,11 +2290,15 @@ def wealth_account_edit(
         account.still_contributing = bool(still_contributing)
         account.target_retirement_year = year
         account.assumed_growth_rate = growth
+        if archive:
+            account.archived = True
         return doc
 
     _apply(change)
     if not stored:
         return _back("/wealth")
+    if archive:
+        return _done(request, _way_back(request, *_PENSIONS)[0], "archived")
     return _done(request, _way_back(request, f"/wealth/{stored}", "")[0], "saved")
 
 
@@ -2402,16 +2396,6 @@ def _account_to_change(doc: Document, account_id: str) -> WealthAccount:
     if not account.editable:
         raise InvalidInput(f"{_account_name(account)} can't be archived or deleted.")
     return account
-
-
-@router.post("/wealth/accounts/{account_id}/archive", include_in_schema=False)
-def wealth_account_archive(request: Request, account_id: str) -> Any:
-    def change(doc: Document) -> Document:
-        _account_to_change(doc, account_id).archived = True
-        return doc
-
-    _apply(change)
-    return _done(request, _way_back(request, *_PENSIONS)[0], "archived")
 
 
 @router.post("/wealth/accounts/{account_id}/restore", include_in_schema=False)

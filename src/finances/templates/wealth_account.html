@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_tiles.html" import tiles as tile_grid %}
-{% from "_form.html" import archived_steps %}
+{% from "_form.html" import delete_step %}
 {% block title %}{{ name }} &middot; finances{% endblock %}
 {% block subtitle %}{{ name }}{% if account.archived %} &middot; archived{% elif account.still_contributing %} &middot; contributing{% endif %}{% endblock %}
 {% block body %}
@@ -75,6 +75,10 @@
 
 {{ tile_grid(tiles) }}
 {% if account.archived %}
-  {{ archived_steps('account', name ~ ' and its valuations', '/wealth/accounts/' ~ account.id, query) }}
+  <form method="post" action="/wealth/accounts/{{ account.id }}/restore{{ query }}" class="restore">
+    <p class="muted">This account is archived.</p>
+    <button class="ghost" type="submit">Restore</button>
+  </form>
+  {{ delete_step(name ~ ' and its valuations', action='/wealth/accounts/' ~ account.id ~ '/delete' ~ query, summary='Delete for good') }}
 {% endif %}
 {% endblock %}
