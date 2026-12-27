@@ -502,10 +502,13 @@ def test_a_valuation_of_zero_is_a_figure(client, stored):
 
 
 def test_every_delete_is_behind_a_yes_delete_step(client, stored):
+    # Only an archived one offers its delete.
+    stored.wealth_accounts[0].archived = stored.renewals[0].archived = True
+    store.save(stored)
     seen = 0
     pages = ["/payday", *(f"/pots/{p.id}/ledger" for p in stored.pots)]
     for account in stored.wealth_accounts:
-        pages += [f"/wealth/{account.id}/history", f"/wealth/{account.id}/edit"]
+        pages += [f"/wealth/{account.id}/history", f"/wealth/{account.id}"]
     pages += [f"/monthly/{stored.income[0].id}", f"/renewals/{stored.renewals[0].id}"]
     for page in pages:
         for found in forms(client.get(page).text):

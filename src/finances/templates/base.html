@@ -201,7 +201,9 @@
   /* Off the page but still pressed by Enter (see payday.html). */
   button.first { position: absolute; left: -9999px; }
   /* A delete's two steps: clear of the Save above it, small in a table row. */
-  details.delete { margin-top: 28px; }
+  details.delete, form.restore { margin-top: 28px; }
+  /* Save, and a second button held clear of it. */
+  .actions { display: flex; justify-content: space-between; }
   /* The cell's own padding is part of the toggle's 44px, so the row stays short. */
   td details.delete { margin: -9px 0; text-align: right; }
   td details.delete[open] { margin-bottom: 0; }

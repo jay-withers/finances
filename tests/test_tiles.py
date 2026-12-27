@@ -274,3 +274,9 @@ def test_adding_a_renewal_is_a_page_of_its_own(client, stored):
     added = client.get("/renewals/add").text
     assert 'action="/renewals/add"' in added
     assert back_link(added) == ("/renewals", "Renewals")
+
+
+def test_an_accounts_figures_card_ends_before_its_tiles(client, stored):
+    html = client.get(f"/wealth/{stored.wealth_accounts[0].id}").text
+    assert html.count("<div") == html.count("</div>")
+    assert re.search(r'</table>\s*</div>\s*<div class="tiles">', html)
