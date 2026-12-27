@@ -5,7 +5,7 @@ pre-commit = "4.7.0"
 # actionlint lints workflow run: blocks with it, and silently skips them without it.
 shellcheck = "0.12.0"
 hadolint = "2.17.0"
-terraform = "1.17.3"
+terraform = "1.17.2"
 # By hand, with `mise lock gcloud`: Renovate can bump this line but not its mise.lock entry, so its PRs fail CI.
 gcloud = "596.0.2"
 tflint = "0.66.0"
