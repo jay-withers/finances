@@ -193,6 +193,8 @@ def test_a_renewal_page_and_its_save_need_a_session(anonymous, stored):
     assert page.headers["location"] == "/login"
     for path, data in (
         (f"/renewals/{renewal.id}", {"kind": "hijacked"}),
+        (f"/renewals/{renewal.id}/archive", {}),
+        (f"/renewals/{renewal.id}/restore", {}),
         (f"/renewals/{renewal.id}/delete", {}),
     ):
         response = anonymous.post(path, data=data)

@@ -961,7 +961,7 @@ def test_add_a_remainder_transfer(client):
 # --- renewals -----------------------------------------------------------------
 
 
-def test_add_edit_and_delete_a_renewal(client):
+def test_add_edit_archive_and_delete_a_renewal(client):
     client.post(
         "/renewals/add",
         data={"kind": "Boiler", "company": "A Gas Co", "expires_on": "2027-01-15"},
@@ -981,6 +981,7 @@ def test_add_edit_and_delete_a_renewal(client):
     updated = next(r for r in reload().renewals if r.id == renewal.id)
     assert (updated.kind, updated.notice_days) == ("Boiler service", 90)
 
+    client.post(f"/renewals/{renewal.id}/archive")
     client.post(f"/renewals/{renewal.id}/delete")
     assert renewal.id not in [r.id for r in reload().renewals]
 
@@ -991,7 +992,7 @@ def test_a_renewal_opens_in_edit_mode(client, stored):
     assert f'action="/renewals/{mot.id}"' in html
     assert 'value="Car MOT"' in html
     assert f'value="{mot.expires_on.isoformat()}"' in html
-    assert f'action="/renewals/{mot.id}/delete"' in html
+    assert f'action="/renewals/{mot.id}/archive"' in html
     assert 'href="/renewals"' in html  # the way back
 
 
@@ -1034,13 +1035,14 @@ def test_deleting_a_deleted_renewal_says_so(client, stored):
 
 def test_a_stored_unnamed_renewal_can_still_be_opened(client, stored):
     """A renewal saved with no name before names were required still gets a
-    link with text, a title and a delete button that say what it is."""
+    link with text, a title and, once archived, a delete button that say what it is."""
     unnamed = stored.renewals[0]
     unnamed.kind = ""
     store.save(stored)
     html = client.get("/renewals").text
     match = re.search(rf'<a href="/renewals/{unnamed.id}"[^>]*>(.*?)</a>', html, re.S)
     assert match and match.group(1).strip() == "Unnamed renewal"
+    client.post(f"/renewals/{unnamed.id}/archive")
     page = client.get(f"/renewals/{unnamed.id}").text
     assert "<title>Unnamed renewal &middot; finances</title>" in page
     assert "Yes, delete Unnamed renewal" in page
@@ -1147,6 +1149,7 @@ def test_saving_one_renewal_leaves_the_others_alone(client, stored):
 
 def test_deleting_from_the_renewal_page_removes_only_that_one(client, stored):
     mot = _renewal(stored, "Car MOT")
+    client.post(f"/renewals/{mot.id}/archive")
     response = client.post(f"/renewals/{mot.id}/delete", follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == "/renewals"
@@ -1159,6 +1162,7 @@ def test_deleting_from_the_renewal_page_removes_only_that_one(client, stored):
 
 def test_the_delete_on_the_renewal_page_sits_behind_a_toggle(client, stored):
     mot = _renewal(stored, "Car MOT")
+    client.post(f"/renewals/{mot.id}/archive")
     html = client.get(f"/renewals/{mot.id}").text
     details = html[html.index("<details") : html.index("</details>")]
     assert f'action="/renewals/{mot.id}/delete"' in details
@@ -1414,6 +1418,7 @@ def test_add_and_delete_an_account_removes_its_snapshots(client):
     client.post(f"/wealth/{account.id}/snapshot", data={"as_of": "2026-09-01", "current": "500"})
     assert reload().snapshots_for(account.id)
 
+    client.post(f"/wealth/accounts/{account.id}/archive")
     client.post(f"/wealth/accounts/{account.id}/delete")
     document = reload()
     assert account.id not in [a.id for a in document.wealth_accounts]

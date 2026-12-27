@@ -188,6 +188,8 @@ _NOTICES = {
     "saved": "Saved",
     "added": "Added",
     "deleted": "Deleted",
+    "archived": "Archived",
+    "restored": "Restored",
     "payday": "Payday recorded",
     "valued": "Valuation recorded",
     "recorded": "Recorded {amount}",
@@ -229,6 +231,9 @@ def _notice(request: Request, doc: Document | None = None) -> str:
 
 
 templates.env.globals["notice"] = _notice
+
+
+_NOT_ARCHIVED = "isn't archived. Archive it first, then delete it."
 
 
 def _back(path: str) -> RedirectResponse:
@@ -488,7 +493,10 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         renewal_tile = Tile("Renewals", "/renewals", renewal.kind, f"in {calc.plural(days, 'day')}")
     else:
         renewal_tile = Tile(
-            "Renewals", "/renewals", calc.plural(len(doc.renewals), "renewal"), "none coming up"
+            "Renewals",
+            "/renewals",
+            calc.plural(len(calc.live_renewals(doc)), "renewal"),
+            "none coming up",
         )
 
     # A warning is named first, as on the Renewals tile.
@@ -511,11 +519,12 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         )
 
     stale = calc.stale_wealth(doc, today) is not None
+    accounts = calc.live_accounts(doc)
     wealth_tile = Tile(
         "Pensions",
         "/wealth",
-        format_money(calc.wealth_total(doc)) if doc.wealth_accounts else "None yet",
-        "figures out of date" if stale else calc.plural(len(doc.wealth_accounts), "account"),
+        format_money(calc.wealth_total(doc)) if accounts else "None yet",
+        "figures out of date" if stale else calc.plural(len(accounts), "account"),
         "warn" if stale else "",
     )
 
@@ -561,6 +570,8 @@ def today_page(request: Request) -> Any:
         {
             "doc": doc,
             "pots": len(calc.held_pots(doc)),
+            "renewals": len(calc.live_renewals(doc)),
+            "accounts": len(calc.live_accounts(doc)),
             "today": today,
             "attention": calc.attention(doc, today),
             "recent": calc.recent_movements(doc, today),
@@ -969,6 +980,25 @@ def pots_page(request: Request) -> Any:
 _SAVINGS = ("/pots", "Savings")
 
 
+@dataclass(frozen=True)
+class ArchivedRow:
+    """One archived thing: its name, its page and a figure to know it by."""
+
+    name: str
+    href: str
+    value: str
+    detail: str = ""
+
+
+def _archived_view(
+    request: Request, doc: Document, section: tuple[str, str], rows: list[ArchivedRow]
+) -> Any:
+    """A section's archived page, which leads back to the section."""
+    return templates.TemplateResponse(
+        request, "archived.html", {"doc": doc, "way_back": section, "rows": rows}
+    )
+
+
 @router.get("/pots/months", response_class=HTMLResponse, include_in_schema=False)
 def pots_months_page(request: Request) -> Any:
     doc, _generation = store.load()
@@ -995,16 +1025,13 @@ def pot_add_page(request: Request) -> Any:
 def pots_archived_page(request: Request) -> Any:
     doc, _generation = store.load()
     held = calc.held_pots(doc)
-    return templates.TemplateResponse(
-        request,
-        "pots_archived.html",
-        {
-            "doc": doc,
-            "way_back": _SAVINGS,
-            "pots": [p for p in doc.pots if p not in held],
-            "balances": calc.pot_balances(doc),
-        },
-    )
+    balances = calc.pot_balances(doc)
+    rows = [
+        ArchivedRow(_pot_name(p), f"/pots/{p.id}", format_money(balances[p.id]))
+        for p in doc.pots
+        if p not in held
+    ]
+    return _archived_view(request, doc, _SAVINGS, rows)
 
 
 def _destinations(doc: Document, pot: Pot) -> list[Pot]:
@@ -1590,9 +1617,7 @@ def line_page(request: Request, line_id: str) -> Any:
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
             "renewals": [
-                r
-                for r in calc.renewals_by_date(doc, today)
-                if side == "outgoing" and r.line_id == line.id
+                r for r in calc.live_renewals(doc) if side == "outgoing" and r.line_id == line.id
             ],
             "linkable": [p for p in pots if p.id not in taken],
             # Still offered, or saving the page would drop the link.
@@ -1773,26 +1798,37 @@ def monthly_delete(request: Request, line_id: str) -> Any:
 # --- renewals -----------------------------------------------------------------
 
 
+_RENEWALS = ("/renewals", "Renewals")
+
+
+def _renewal_name(renewal: Renewal) -> str:
+    return renewal.kind or "Unnamed renewal"
+
+
 @router.get("/renewals", response_class=HTMLResponse, include_in_schema=False)
 def renewals_page(request: Request) -> Any:
     doc, _generation = store.load()
     today = _today()
-    renewals = calc.renewals_by_date(doc, today)
+    renewals = calc.live_renewals(doc)
     ahead = calc.next_renewal(doc, today)
-    add = Tile(
-        "New renewal",
-        "/renewals/add",
-        "+ Add a renewal",
-        f"{len(doc.renewals)} tracked, next in {calc.plural(ahead[1], 'day')}"
-        if ahead
-        else f"{len(doc.renewals)} tracked",
-    )
+    tiles = [
+        Tile(
+            "New renewal",
+            "/renewals/add",
+            "+ Add a renewal",
+            f"{len(renewals)} tracked, next in {calc.plural(ahead[1], 'day')}"
+            if ahead
+            else f"{len(renewals)} tracked",
+        )
+    ]
+    if archived := len(calc.archived_renewals(doc)):
+        tiles.append(Tile("Archived", "/renewals/archived", calc.plural(archived, "renewal")))
     return templates.TemplateResponse(
         request,
         "renewals.html",
         {
             "doc": doc,
-            "tiles": [add],
+            "tiles": tiles,
             "today": today,
             "renewals": [
                 (r, calc.days_until(r, today), calc.is_due(r, today), calc.renewal_line(doc, r))
@@ -1806,8 +1842,23 @@ def renewals_page(request: Request) -> Any:
 def renewal_add_page(request: Request) -> Any:
     doc, _generation = store.load()
     return templates.TemplateResponse(
-        request, "renewal_add.html", {"doc": doc, "way_back": ("/renewals", "Renewals")}
+        request, "renewal_add.html", {"doc": doc, "way_back": _RENEWALS}
     )
+
+
+@router.get("/renewals/archived", response_class=HTMLResponse, include_in_schema=False)
+def renewals_archived_page(request: Request) -> Any:
+    doc, _generation = store.load()
+    rows = [
+        ArchivedRow(
+            _renewal_name(r),
+            f"/renewals/{r.id}",
+            "rolling" if r.rolling else f"{r.expires_on:%-d %b %y}" if r.expires_on else "no date",
+            r.company,
+        )
+        for r in calc.archived_renewals(doc)
+    ]
+    return _archived_view(request, doc, _RENEWALS, rows)
 
 
 _NEEDS_DATE = "Pick a date, or tick Rolling."
@@ -1866,6 +1917,13 @@ def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
     return next((r for r in doc.renewals if r.id == renewal_id), None)
 
 
+def _renewal_to_change(doc: Document, renewal_id: str) -> Renewal:
+    renewal = _find_renewal(doc, renewal_id)
+    if renewal is None:
+        raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+    return renewal
+
+
 @router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
 def renewal_page(request: Request, renewal_id: str) -> Any:
     """One renewal, open for editing."""
@@ -1878,9 +1936,10 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
         "renewal.html",
         {
             "doc": doc,
-            "way_back": _way_back(request, "/renewals", "Renewals"),
+            "way_back": _way_back(request, *_RENEWALS),
             "query": _from(request),
             "renewal": renewal,
+            "name": _renewal_name(renewal),
             "linked_line": calc.renewal_line(doc, renewal),
             # Still offered, or saving the page would drop the link.
             "not_counting": next((x for x in doc.income if x.id == renewal.line_id), None),
@@ -1905,9 +1964,7 @@ def renewal_edit(
     notice = forms.whole(notice_days, "The days of warning", 0, 3650)
 
     def change(doc: Document) -> Document:
-        renewal = _find_renewal(doc, renewal_id)
-        if renewal is None:
-            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        renewal = _renewal_to_change(doc, renewal_id)
         if expires is None and not rolling and renewal.expires_on is not None:
             raise InvalidInput(_NEEDS_DATE)
         renewal.kind = title
@@ -1921,20 +1978,40 @@ def renewal_edit(
         return doc
 
     _apply(change)
-    return _done(request, _way_back(request, "/renewals", "")[0], "saved")
+    return _done(request, _way_back(request, *_RENEWALS)[0], "saved")
+
+
+@router.post("/renewals/{renewal_id}/archive", include_in_schema=False)
+def renewal_archive(request: Request, renewal_id: str) -> Any:
+    def change(doc: Document) -> Document:
+        _renewal_to_change(doc, renewal_id).archived = True
+        return doc
+
+    _apply(change)
+    return _done(request, _way_back(request, *_RENEWALS)[0], "archived")
+
+
+@router.post("/renewals/{renewal_id}/restore", include_in_schema=False)
+def renewal_restore(request: Request, renewal_id: str) -> Any:
+    def change(doc: Document) -> Document:
+        _renewal_to_change(doc, renewal_id).archived = None
+        return doc
+
+    _apply(change)
+    return _done(request, _way_back(request, *_RENEWALS)[0], "restored")
 
 
 @router.post("/renewals/{renewal_id}/delete", include_in_schema=False)
 def renewal_delete(request: Request, renewal_id: str) -> Any:
     def change(doc: Document) -> Document:
-        renewal = _find_renewal(doc, renewal_id)
-        if renewal is None:
-            raise InvalidInput("That renewal no longer exists.", status.HTTP_404_NOT_FOUND)
+        renewal = _renewal_to_change(doc, renewal_id)
+        if not renewal.archived:
+            raise InvalidInput(f"{_renewal_name(renewal)} {_NOT_ARCHIVED}")
         doc.renewals.remove(renewal)
         return doc
 
     _apply(change)
-    return _done(request, _way_back(request, "/renewals", "")[0], "deleted")
+    return _done(request, _way_back(request, *_RENEWALS)[0], "deleted")
 
 
 # --- debt ---------------------------------------------------------------------
@@ -1994,6 +2071,7 @@ def debt_page(request: Request) -> Any:
 
 
 _PENSIONS = ("/wealth", "Pensions")
+_NO_ACCOUNT = "That account no longer exists."
 
 
 def _account_row(doc: Document, account: WealthAccount, today: date) -> dict[str, Any]:
@@ -2006,6 +2084,7 @@ def _account_row(doc: Document, account: WealthAccount, today: date) -> dict[str
         "valued": valued,
         "projected": calc.last_projected(history),
         "age": (today - latest.as_of).days if latest else None,
+        "stale": calc.is_stale(account, latest, today),
         "history": history,
         "sparkline": _sparkline(history),
         "estimate": calc.projected_retirement_value(account, valued, today),
@@ -2021,26 +2100,27 @@ def _age(row: dict[str, Any]) -> str:
     return "never valued" if row["age"] is None else f"{calc.plural(row['age'], 'day')} ago"
 
 
+def _account_value(row: dict[str, Any]) -> str:
+    if valued := row["valued"]:
+        return format_money(valued.current_pence)
+    if projected := row["projected"]:
+        return f"{format_money(projected.yearly_projection_pence)} a year"
+    return "No figure"
+
+
 def _account_tile(row: dict[str, Any]) -> Tile:
-    account, valued, projected = row["account"], row["valued"], row["projected"]
-    if valued:
-        value = format_money(valued.current_pence)
-    elif projected:
-        value = f"{format_money(projected.yearly_projection_pence)} a year"
-    else:
-        value = "No figure"
-    stale = row["age"] is not None and row["age"] > settings().wealth_stale_days
+    account = row["account"]
     details = [_age(row)]
-    if stale:
+    if row["stale"]:
         details.append("out of date")
     if account.still_contributing:
         details.append("contributing")
     return Tile(
         _account_name(account),
         f"/wealth/{account.id}",
-        value,
+        _account_value(row),
         " \u00b7 ".join(details),
-        "warn" if stale else "",
+        "warn" if row["stale"] else "",
     )
 
 
@@ -2048,11 +2128,12 @@ def _account_tile(row: dict[str, Any]) -> Tile:
 def wealth_page(request: Request) -> Any:
     doc, _generation = store.load()
     today = _today()
-    # Still-contributing first.
-    accounts = sorted(doc.wealth_accounts, key=lambda a: not a.still_contributing)
+    accounts = calc.live_accounts(doc)
     tiles = [_account_tile(_account_row(doc, a, today)) for a in accounts]
     count = calc.plural(len(accounts), "account") if accounts else "None yet"
     tiles.append(Tile("New account", "/wealth/add", "+ Add an account", count))
+    if archived := len(calc.archived_accounts(doc)):
+        tiles.append(Tile("Archived", "/wealth/archived", calc.plural(archived, "account")))
     return templates.TemplateResponse(
         request,
         "wealth.html",
@@ -2074,6 +2155,19 @@ def wealth_add_page(request: Request) -> Any:
     )
 
 
+@router.get("/wealth/archived", response_class=HTMLResponse, include_in_schema=False)
+def wealth_archived_page(request: Request) -> Any:
+    doc, _generation = store.load()
+    today = _today()
+    rows = [
+        ArchivedRow(
+            _account_name(a), f"/wealth/{a.id}", _account_value(_account_row(doc, a, today))
+        )
+        for a in calc.archived_accounts(doc)
+    ]
+    return _archived_view(request, doc, _PENSIONS, rows)
+
+
 def _account_view(request: Request, account_id: str, template: str) -> Any:
     """An account's page or one of its sub-pages, which lead back to it."""
     doc, _generation = store.load()
@@ -2089,20 +2183,24 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
     else:
         way_back = (f"{base}{query}", _account_name(account))
     history = row["history"]
-    tiles = [
-        Tile(
-            "New valuation",
-            f"{base}/snapshot{query}",
-            "Add a valuation",
-            _age(row) if row["age"] is None else f"valued {_age(row)}",
-        ),
+    tiles = []
+    if not account.archived:
+        tiles.append(
+            Tile(
+                "New valuation",
+                f"{base}/snapshot{query}",
+                "Add a valuation",
+                _age(row) if row["age"] is None else f"valued {_age(row)}",
+            )
+        )
+    tiles.append(
         Tile(
             "History",
             f"{base}/history{query}",
             calc.plural(len(history), "valuation"),
             f"since {history[-1].as_of:%b %Y}" if history else "",
-        ),
-    ]
+        )
+    )
     if account.editable:
         state = "contributing" if account.still_contributing else "not contributing"
         detail = f"{state} \u00b7 {account.notes}" if account.notes else state
@@ -2119,7 +2217,6 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
             "row": row,
             "account": account,
             "tiles": tiles,
-            "stale_after": settings().wealth_stale_days,
         },
     )
 
@@ -2131,6 +2228,10 @@ def wealth_account_page(request: Request, account_id: str) -> Any:
 
 @router.get("/wealth/{account_id}/snapshot", response_class=HTMLResponse, include_in_schema=False)
 def wealth_snapshot_page(request: Request, account_id: str) -> Any:
+    doc, _generation = store.load()
+    account = doc.account(account_id)
+    if account is not None and account.archived:
+        return _back(f"/wealth/{account.id}")
     return _account_view(request, account_id, "wealth_snapshot.html")
 
 
@@ -2235,7 +2336,11 @@ def wealth_snapshot_add(
         nonlocal stored
         account = doc.account(account_id)
         if account is None:
-            raise InvalidInput("That account no longer exists.", status.HTTP_404_NOT_FOUND)
+            raise InvalidInput(_NO_ACCOUNT, status.HTTP_404_NOT_FOUND)
+        if account.archived:
+            raise InvalidInput(
+                f"{_account_name(account)} is archived. Restore it to add a valuation."
+            )
         stored = account.id
         history = doc.snapshots_for(account_id)
         newest = not history or history[0].as_of <= when
@@ -2290,12 +2395,42 @@ def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) 
     return _done(request, f"/wealth/{stored}/history{_from(request)}", "deleted")
 
 
+def _account_to_change(doc: Document, account_id: str) -> WealthAccount:
+    """The account to archive, restore or delete: never the Army or State pension."""
+    account = doc.account(account_id)
+    if account is None:
+        raise InvalidInput(_NO_ACCOUNT, status.HTTP_404_NOT_FOUND)
+    if not account.editable:
+        raise InvalidInput(f"{_account_name(account)} can't be archived or deleted.")
+    return account
+
+
+@router.post("/wealth/accounts/{account_id}/archive", include_in_schema=False)
+def wealth_account_archive(request: Request, account_id: str) -> Any:
+    def change(doc: Document) -> Document:
+        _account_to_change(doc, account_id).archived = True
+        return doc
+
+    _apply(change)
+    return _done(request, _way_back(request, *_PENSIONS)[0], "archived")
+
+
+@router.post("/wealth/accounts/{account_id}/restore", include_in_schema=False)
+def wealth_account_restore(request: Request, account_id: str) -> Any:
+    def change(doc: Document) -> Document:
+        _account_to_change(doc, account_id).archived = None
+        return doc
+
+    _apply(change)
+    return _done(request, _way_back(request, *_PENSIONS)[0], "restored")
+
+
 @router.post("/wealth/accounts/{account_id}/delete", include_in_schema=False)
 def wealth_account_delete(request: Request, account_id: str) -> Any:
     def change(doc: Document) -> Document:
-        account = doc.account(account_id)
-        if account is None or not account.editable:
-            return doc
+        account = _account_to_change(doc, account_id)
+        if not account.archived:
+            raise InvalidInput(f"{_account_name(account)} {_NOT_ARCHIVED}")
         doc.wealth_accounts = [a for a in doc.wealth_accounts if a.id != account_id]
         # Its snapshots go with it: nothing would show or count them.
         doc.wealth_snapshots = [s for s in doc.wealth_snapshots if s.account_id != account_id]

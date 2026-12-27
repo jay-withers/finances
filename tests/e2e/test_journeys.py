@@ -28,9 +28,11 @@ PAGES = [
     "/monthly/add",
     "/renewals",
     "/renewals/add",
+    "/renewals/archived",
     "/debt",
     "/wealth",
     "/wealth/add",
+    "/wealth/archived",
     "/insights",
     "/insights/income",
     "/insights/balance",
@@ -81,6 +83,8 @@ LISTINGS = {
     "/monthly": ("/monthly/out", "/monthly/"),
     "/renewals": ("/renewals", "/renewals/"),
     "/wealth": ("/wealth", "/wealth/"),
+    "/renewals/archived": ("/renewals/archived", "/renewals/"),
+    "/wealth/archived": ("/wealth/archived", "/wealth/"),
 }
 BELOW = [
     *(f"{section}/*" for section in LISTINGS),
@@ -299,13 +303,20 @@ def test_a_renewal_is_edited_and_saved_from_its_name(signed_in: Page) -> None:
     expect(page.get_by_role("link", name=kind, exact=True)).to_have_count(0)
 
 
-def test_a_renewal_is_deleted_from_its_page(signed_in: Page) -> None:
+def test_a_renewal_is_archived_then_deleted_for_good(signed_in: Page) -> None:
     page = signed_in
     kind = f"Insurance {uuid.uuid4().hex[:6]}"
     href = _add_renewal(page, kind)
 
     page.goto(href)
-    page.get_by_text("Delete this renewal").click()  # behind a toggle
+    page.get_by_role("button", name="Archive", exact=True).click()
+    page.wait_for_load_state("load")
+    assert urlparse(page.url).path == "/renewals"
+    expect(page.get_by_text(kind)).to_have_count(0)
+
+    page.locator('a.tile[href="/renewals/archived"]').click()
+    page.get_by_role("link", name=kind, exact=True).click()
+    page.get_by_text("Delete for good").click()  # behind a toggle
     page.locator(f'form[action="{href}/delete"] [type="submit"]').click()
     page.wait_for_load_state("load")
 

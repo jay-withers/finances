@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
@@ -116,6 +116,11 @@ def suggest_category(name: str) -> Category | None:
 
 # None rather than 0, so a genuine £0 transfer stays possible.
 REMAINDER = None
+
+
+# A switch stored as None when off, never False: an older release's round trip may
+# drop an empty value, but not a `false`.
+OnlyTrue = Annotated[Literal[True] | None, BeforeValidator(lambda v: None if v is False else v)]
 
 
 def new_id() -> str:
@@ -283,6 +288,7 @@ class Renewal(BaseModel):
     comment: str = ""
     # The money-out line that pays for it. Ignored once that line is gone.
     line_id: str | None = None
+    archived: OnlyTrue = None
 
 
 class WealthAccount(BaseModel):
@@ -300,6 +306,7 @@ class WealthAccount(BaseModel):
     assumed_growth_rate: float | None = None
     # False for the Army and State pensions, which still take valuations.
     editable: bool = True
+    archived: OnlyTrue = None
 
 
 class WealthSnapshot(BaseModel):

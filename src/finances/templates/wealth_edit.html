@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, delete_step %}
+{% from "_form.html" import problem, archive_step %}
 {% block title %}Edit account &middot; finances{% endblock %}
 {% block subtitle %}{{ name }} &middot; Edit{% endblock %}
 {% block body %}
@@ -31,5 +31,5 @@
     </div>
     <button type="submit">Save</button>
   </form>
-{{ delete_step((account.company or 'Unnamed account') ~ ' and its valuations', action='/wealth/accounts/' ~ account.id ~ '/delete' ~ query, summary='Delete this account') }}
+{% if not account.archived %}{{ archive_step('/wealth/accounts/' ~ account.id, query) }}{% endif %}
 {% endblock %}

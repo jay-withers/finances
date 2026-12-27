@@ -666,22 +666,36 @@ def notice_days(renewal: Renewal) -> int:
 
 
 def is_due(renewal: Renewal, today: date) -> bool:
-    """Whether a renewal is inside its notice window — including overdue."""
+    """Whether a live renewal is inside its notice window — including overdue."""
     days = days_until(renewal, today)
-    return days is not None and days <= notice_days(renewal)
+    return not renewal.archived and days is not None and days <= notice_days(renewal)
 
 
-def renewals_by_date(doc: Document, today: date) -> list[Renewal]:
-    """Every renewal, soonest first, with rolling ones last."""
+def renewals_in_order(doc: Document) -> list[Renewal]:
+    """Every renewal, soonest first with rolling ones after, then archived ones the same way."""
     return sorted(
         doc.renewals,
-        key=lambda r: (r.rolling or r.expires_on is None, r.expires_on or date.max, r.kind),
+        key=lambda r: (
+            bool(r.archived),
+            r.rolling or r.expires_on is None,
+            r.expires_on or date.max,
+            r.kind,
+        ),
     )
+
+
+def live_renewals(doc: Document) -> list[Renewal]:
+    """The renewals still tracked, soonest first, with rolling ones last."""
+    return [r for r in renewals_in_order(doc) if not r.archived]
+
+
+def archived_renewals(doc: Document) -> list[Renewal]:
+    return [r for r in renewals_in_order(doc) if r.archived]
 
 
 def next_renewal(doc: Document, today: date) -> tuple[Renewal, int] | None:
     """The soonest renewal still ahead (today counts), with its days to go."""
-    for renewal in renewals_by_date(doc, today):
+    for renewal in live_renewals(doc):
         days = days_until(renewal, today)
         if days is not None and days >= 0:
             return renewal, days
@@ -694,10 +708,24 @@ def renewal_line(doc: Document, renewal: Renewal) -> Line | None:
 
 
 def due_renewals(doc: Document, today: date) -> list[Renewal]:
-    return [r for r in renewals_by_date(doc, today) if is_due(r, today)]
+    return [r for r in live_renewals(doc) if is_due(r, today)]
 
 
 # --- wealth -------------------------------------------------------------------
+
+
+def accounts_in_order(doc: Document) -> list[WealthAccount]:
+    """Every account, those still contributed to first and archived ones last."""
+    return sorted(doc.wealth_accounts, key=lambda a: (bool(a.archived), not a.still_contributing))
+
+
+def live_accounts(doc: Document) -> list[WealthAccount]:
+    """The accounts the totals, counts and nudges cover."""
+    return [a for a in accounts_in_order(doc) if not a.archived]
+
+
+def archived_accounts(doc: Document) -> list[WealthAccount]:
+    return [a for a in accounts_in_order(doc) if a.archived]
 
 
 def last_valued(history: list[WealthSnapshot]) -> WealthSnapshot | None:
@@ -713,7 +741,7 @@ def last_projected(history: list[WealthSnapshot]) -> WealthSnapshot | None:
 def wealth_total(doc: Document) -> int:
     """The household's current valuation: the last known one of each account, if any."""
     total = 0
-    for account in doc.wealth_accounts:
+    for account in live_accounts(doc):
         snapshot = last_valued(doc.snapshots_for(account.id))
         if snapshot and snapshot.current_pence is not None:
             total += snapshot.current_pence
@@ -723,7 +751,7 @@ def wealth_total(doc: Document) -> int:
 def projection_total(doc: Document) -> int:
     """Combined yearly projection from defined-benefit schemes; never a pot's estimated value."""
     total = 0
-    for account in doc.wealth_accounts:
+    for account in live_accounts(doc):
         snapshot = last_projected(doc.snapshots_for(account.id))
         if snapshot and snapshot.yearly_projection_pence is not None:
             total += snapshot.yearly_projection_pence
@@ -822,7 +850,7 @@ def projected_retirement_value(
 def retirement_estimate_total(doc: Document, today: date) -> int:
     """Combined `projected_retirement_value`, kept apart from `projection_total`."""
     total = 0
-    for account in doc.wealth_accounts:
+    for account in live_accounts(doc):
         valued = last_valued(doc.snapshots_for(account.id))
         estimate = projected_retirement_value(account, valued, today)
         if estimate is not None:
@@ -833,7 +861,7 @@ def retirement_estimate_total(doc: Document, today: date) -> int:
 def oldest_wealth_snapshot(doc: Document) -> tuple[WealthAccount, WealthSnapshot] | None:
     """The account whose newest figure is the most out of date; never-valued ones aren't."""
     dated = []
-    for account in doc.wealth_accounts:
+    for account in live_accounts(doc):
         snapshot = doc.latest_snapshot(account.id)
         if snapshot is not None:
             dated.append((account, snapshot))
@@ -842,14 +870,22 @@ def oldest_wealth_snapshot(doc: Document) -> tuple[WealthAccount, WealthSnapshot
     return min(dated, key=lambda pair: pair[1].as_of)
 
 
+def is_stale(account: WealthAccount, latest: WealthSnapshot | None, today: date) -> bool:
+    """Whether a live account's newest valuation is older than `wealth_stale_days`."""
+    if account.archived or latest is None:
+        return False
+    return (today - latest.as_of).days > settings().wealth_stale_days
+
+
 def stale_wealth(doc: Document, today: date) -> tuple[WealthAccount, WealthSnapshot, int] | None:
     """The most out-of-date valuation and its age in days, if older than `wealth_stale_days`."""
     oldest = oldest_wealth_snapshot(doc)
     if oldest is None:
         return None
     account, snapshot = oldest
-    age = (today - snapshot.as_of).days
-    return (account, snapshot, age) if age > settings().wealth_stale_days else None
+    if not is_stale(account, snapshot, today):
+        return None
+    return account, snapshot, (today - snapshot.as_of).days
 
 
 def plural(count: int, noun: str) -> str:
@@ -976,7 +1012,7 @@ def attention(doc: Document, today: date) -> Attention:
                 )
             )
 
-    quiet = len([r for r in doc.renewals if not is_due(r, today)])
+    quiet = len([r for r in live_renewals(doc) if not is_due(r, today)])
     return Attention(items=items, quiet_renewals=quiet)
 
 
