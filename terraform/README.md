@@ -16,7 +16,7 @@ with the deploy identity the pipeline signs in as. State is in the shared
 | Storage bucket | The one JSON document that *is* the product, versioned |
 | Secret Manager secrets | Empty containers; each is readable by the runtime account alone |
 | Service accounts | The runtime account, and the one Scheduler calls the jobs as |
-| Monitoring | An email channel, alerts on a failed job run, a crashed container and a missing backup |
+| Monitoring | An email channel, alerts on a crashed container and a missing backup |
 
 Terraform creates **no secret version**. No secret value belongs in source or
 in state, so they are set once by hand: `make secrets` prints the commands
@@ -90,7 +90,6 @@ No modules.
 | [google_cloud_scheduler_job.digest](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_scheduler_job) | resource |
 | [google_logging_metric.backup_succeeded](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/logging_metric) | resource |
 | [google_monitoring_alert_policy.backup_missing](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/monitoring_alert_policy) | resource |
-| [google_monitoring_alert_policy.job_failed](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_alert_policy.service_crashed](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/monitoring_alert_policy) | resource |
 | [google_monitoring_notification_channel.email](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/monitoring_notification_channel) | resource |
 | [google_secret_manager_secret.this](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/secret_manager_secret) | resource |
