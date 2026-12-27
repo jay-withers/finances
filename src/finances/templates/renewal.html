@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, delete_step %}
+{% from "_form.html" import problem, delete_step, save_and %}
 {% from "_renewal_line.html" import line_field, line_link %}
-{% block title %}{{ renewal.kind or 'Unnamed renewal' }} &middot; finances{% endblock %}
-{% block subtitle %}{{ renewal.kind or 'Unnamed renewal' }}{% endblock %}
+{% block title %}{{ name }} &middot; finances{% endblock %}
+{% block subtitle %}{{ name }}{% if renewal.archived %} &middot; archived{% endif %}{% endblock %}
 {% block body %}
 
 {# Opens in edit mode: the only reason to open a renewal is to change it. #}
 {% set form = form_at(request, '/renewals/' ~ renewal.id) %}
+{% if renewal.archived %}<p class="muted">This renewal is archived.</p>{% endif %}
 <form method="post" action="/renewals/{{ renewal.id }}{{ query }}" class="card">
   {{ problem(form.error) }}
   <div class="row">
@@ -41,8 +42,10 @@
   </div>
   {{ line_field(form.value('line_id', renewal.line_id), doc.outgoings, not_counting) }}
   {% if linked_line %}{{ line_link(linked_line, '?from=renewals') }}{% endif %}
-  <button type="submit">Save</button>
+  {{ save_and('restore', 'Restore') if renewal.archived else save_and('archive', 'Archive') }}
 </form>
 
-{{ delete_step(renewal.kind or 'Unnamed renewal', action='/renewals/' ~ renewal.id ~ '/delete' ~ query, summary='Delete this renewal') }}
+{% if renewal.archived %}
+  {{ delete_step(name, action='/renewals/' ~ renewal.id ~ '/delete' ~ query, summary='Delete for good') }}
+{% endif %}
 {% endblock %}

@@ -396,7 +396,7 @@ def test_is_due_respects_per_renewal_notice(doc: Document, today: date):
 
 
 def test_renewals_sort_with_rolling_last(doc: Document, today: date):
-    order = [r.kind for r in calc.renewals_by_date(doc, today)]
+    order = [r.kind for r in calc.live_renewals(doc)]
     assert order == ["Car MOT", "Mortgage", "SIM"]
 
 

@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_tiles.html" import tiles as tile_grid %}
+{% from "_form.html" import delete_step %}
 {% block title %}{{ name }} &middot; finances{% endblock %}
-{% block subtitle %}{{ name }}{% if account.still_contributing %} &middot; contributing{% endif %}{% endblock %}
+{% block subtitle %}{{ name }}{% if account.archived %} &middot; archived{% elif account.still_contributing %} &middot; contributing{% endif %}{% endblock %}
 {% block body %}
 {# A figure from before the latest valuation says when it is from. #}
 {% macro known(snapshot, pence, latest) %}
@@ -64,13 +65,20 @@
           {{ latest.as_of.strftime('%-d %b %y') }}<br>
           {# The whole point of the quarterly ritual: say out loud how old
              this number is, which the spreadsheet only implied. #}
-          <span class="{{ 'neg' if age > stale_after else 'muted' }}">{{ age }} days ago</span>
+          <span class="{{ 'neg' if row.stale else 'muted' }}">{{ age }} days ago</span>
         {% else %}<span class="muted">never valued</span>{% endif %}
       </td>
     </tr>
     </tbody>
   </table>
-
+</div>
 
 {{ tile_grid(tiles) }}
+{% if account.archived %}
+  <form method="post" action="/wealth/accounts/{{ account.id }}/restore{{ query }}" class="restore">
+    <p class="muted">This account is archived.</p>
+    <button class="ghost" type="submit">Restore</button>
+  </form>
+  {{ delete_step(name ~ ' and its valuations', action='/wealth/accounts/' ~ account.id ~ '/delete' ~ query, summary='Delete for good') }}
+{% endif %}
 {% endblock %}

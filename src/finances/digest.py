@@ -96,8 +96,8 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
         # Said, so an empty digest is distinguishable from a broken one.
         lines.append("Nothing needs attention.")
         lines.append(
-            f"Checked {len(doc.renewals)} renewal(s), {len(calc.held_pots(doc))} pot(s) "
-            f"and {len(doc.wealth_accounts)} wealth account(s)."
+            f"Checked {len(calc.live_renewals(doc))} renewal(s), {len(calc.held_pots(doc))} pot(s) "
+            f"and {len(calc.live_accounts(doc))} wealth account(s)."
         )
     lines.append("")
 
@@ -189,8 +189,8 @@ def _html(
     else:
         body = (
             '<p style="color:#2e7d32">Nothing needs attention. Checked '
-            f"{len(doc.renewals)} renewal(s), {len(calc.held_pots(doc))} pot(s) and "
-            f"{len(doc.wealth_accounts)} wealth account(s).</p>"
+            f"{len(calc.live_renewals(doc))} renewal(s), {len(calc.held_pots(doc))} pot(s) and "
+            f"{len(calc.live_accounts(doc))} wealth account(s).</p>"
         )
 
     summary_rows = "".join(

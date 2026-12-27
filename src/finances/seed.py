@@ -161,6 +161,12 @@ def sample_document(today: date | None = None) -> Document:
             kind="Boiler service", company="Example Gas", expires_on=today + timedelta(days=300)
         ),
         Renewal(kind="Mobile", company="Example Mobile", rolling=True),
+        Renewal(
+            kind="Travel insurance",
+            company="Example Insurance",
+            expires_on=today - timedelta(days=70),
+            archived=True,
+        ),
     ]
 
     # A defined-contribution pension beside the two defined-benefit ones, which
@@ -172,7 +178,8 @@ def sample_document(today: date | None = None) -> Document:
     )
     army = WealthAccount(company="Example Army Pension", editable=False)
     state = WealthAccount(company="State Pension", editable=False)
-    doc.wealth_accounts = [pension, army, state]
+    moved = WealthAccount(company="Example Old Pension", archived=True)
+    doc.wealth_accounts = [pension, army, state, moved]
     doc.wealth_snapshots = [
         WealthSnapshot(
             account_id=pension.id, as_of=today - timedelta(days=200), current_pence=3_800_000
@@ -192,6 +199,9 @@ def sample_document(today: date | None = None) -> Document:
             account_id=state.id,
             as_of=today - timedelta(days=118),
             yearly_projection_pence=1_150_000,
+        ),
+        WealthSnapshot(
+            account_id=moved.id, as_of=today - timedelta(days=400), current_pence=640_000
         ),
     ]
 

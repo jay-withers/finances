@@ -76,6 +76,7 @@ SENT: dict[type, tuple[str, ...]] = {
         "notice_days",
         "comment",
         "line_id",
+        "archived",
     ),
     WealthAccount: (
         "id",
@@ -85,6 +86,7 @@ SENT: dict[type, tuple[str, ...]] = {
         "target_retirement_year",
         "assumed_growth_rate",
         "editable",
+        "archived",
     ),
     WealthSnapshot: (
         "id",
@@ -380,7 +382,9 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
 
 
 def renewals(limit: Limit = 100, offset: Offset = 0) -> str:
-    """Everything tracked for renewal, soonest first and rolling ones last.
+    """Everything tracked for renewal, soonest first, then rolling ones, then archived ones.
+
+    archived is true for one no longer tracked, which is never due, and null otherwise.
 
     kind is its name. days_until is negative once it has expired, and null for a rolling
     one, which never does. due means it is inside its notice window: notice_days before it
@@ -395,7 +399,7 @@ def renewals(limit: Limit = 100, offset: Offset = 0) -> str:
             "due": calc.is_due(renewal, today),
             "line": calc.renewal_line(doc, renewal),
         }
-        for renewal in calc.renewals_by_date(doc, today)
+        for renewal in calc.renewals_in_order(doc)
     ]
     return to_json(
         paged(
@@ -418,12 +422,12 @@ def pensions(
     change runs from the first valuation to the last. estimated_at_retirement_pence is the
     app's rough lump sum at target_retirement_year. year_growth and assumed_growth_rate are
     ratios (0.05 is 5%). out_of_date means the last valuation is over stale_after_days old.
+    archived is true for an account no longer kept up, and null otherwise: archived ones come
+    last, are never out_of_date and are left out of the totals.
     """
     doc = _doc()
     today = _today()
-    stale_after = settings().wealth_stale_days
-    contributing_first = sorted(doc.wealth_accounts, key=lambda a: not a.still_contributing)
-    accounts = [_account(doc, account, today, stale_after) for account in contributing_first]
+    accounts = [_account(doc, account, today) for account in calc.accounts_in_order(doc)]
     companies = {account.id: account.company for account in doc.wealth_accounts}
     snapshots = [
         {**record(snapshot, SENT), "company": companies.get(snapshot.account_id)}
@@ -439,7 +443,7 @@ def pensions(
             valued_total_pence=calc.wealth_total(doc),
             yearly_projection_total_pence=calc.projection_total(doc),
             retirement_estimate_total_pence=calc.retirement_estimate_total(doc, today),
-            stale_after_days=stale_after,
+            stale_after_days=settings().wealth_stale_days,
         )
     )
 
@@ -507,9 +511,7 @@ def _trend(health: calc.PotHealth | None) -> dict[str, Any] | None:
     }
 
 
-def _account(
-    doc: Document, account: WealthAccount, today: date, stale_after: int
-) -> dict[str, Any]:
+def _account(doc: Document, account: WealthAccount, today: date) -> dict[str, Any]:
     """One account's own fields and its latest figures, as its page shows them."""
     history = doc.snapshots_for(account.id)
     valued = calc.last_valued(history)
@@ -530,7 +532,7 @@ def _account(
         },
         "estimated_at_retirement_pence": calc.projected_retirement_value(account, valued, today),
         "last_updated": history[0].as_of if history else None,
-        "out_of_date": bool(history) and (today - history[0].as_of).days > stale_after,
+        "out_of_date": calc.is_stale(account, history[0] if history else None, today),
     }
 
 
@@ -566,11 +568,12 @@ def _next_renewal(doc: Document, today: date) -> str:
 
 
 def _pensions_state(doc: Document, today: date) -> str:
-    if not doc.wealth_accounts:
+    accounts = calc.live_accounts(doc)
+    if not accounts:
         return "none yet"
     figures = [f"{format_money(calc.wealth_total(doc))} valued"]
     if projection := calc.projection_total(doc):
         figures.append(f"{format_money(projection)} a year projected")
     if estimate := calc.retirement_estimate_total(doc, today):
         figures.append(f"{format_money(estimate)} estimated at retirement")
-    return f"{', '.join(figures)}, across {calc.plural(len(doc.wealth_accounts), 'account')}"
+    return f"{', '.join(figures)}, across {calc.plural(len(accounts), 'account')}"
