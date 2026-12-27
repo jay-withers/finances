@@ -192,7 +192,7 @@ def _seed(args: argparse.Namespace) -> int:
 def _digest(args: argparse.Namespace) -> int:
     from .digest import run
 
-    # Always 0: a bad minute at Resend shouldn't raise a job-failure alert.
+    # Always 0: a bad minute at Resend shouldn't fail the job.
     run(dry_run=args.dry_run, app_url=args.url)
     return 0
 

@@ -372,9 +372,9 @@ is `backup_age_recipient` in `environments/dev.tfvars` (the same key as
 health's) and whose private half lives only in a password manager. The other
 is a **drill key** in Secret Manager (`BACKUP-AGE-DRILL-KEY`). After every upload
 the job downloads the copy, decrypts it with the drill key, checks it matches
-byte for byte and parses it as a `Document`. Any failure fails the job, and
-the project's job-failure alert emails. The missing-backup alert also emails
-soon after the first apply, until the first backup has run.
+byte for byte and parses it as a `Document`. Any failure fails the job, which gcp-observability shows, and
+the missing-backup alert emails once 25 hours pass without a verified copy. It
+also emails soon after the first apply, until the first backup has run.
 
 **Setup (once):** put the R2 token's two halves (an Account API token with
 **Object Read & Write** on `jw-app-backups` only; health's works) in Secret

@@ -428,7 +428,7 @@ README's Backups section covers setup and restoring.
   that has the job, or its selfcheck fails the smoke test and rolls back.
 - **A rollback to a release from before the job** leaves the job running an
   image with no `backup` subcommand. It fails every night, and the
-  job-failure alert says so, until a release with it deploys again.
+  missing-backup alert says so, until a release with it deploys again.
 
 ## Commit messages
 

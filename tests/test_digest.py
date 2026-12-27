@@ -146,7 +146,7 @@ def test_send_with_no_client_uses_httpx_directly(monkeypatch):
 
 
 def test_a_failed_send_is_reported_not_raised(monkeypatch):
-    """A mail provider's bad minute must not become a job-failure alert."""
+    """A mail provider's bad minute must not fail the job."""
     monkeypatch.setenv("DIGEST_EMAIL_TO", "a@example.com")
     monkeypatch.setenv("RESEND_API_KEY", "key-123")
     client = FakeClient(FakeResponse(error=RuntimeError("502 Bad Gateway")))
