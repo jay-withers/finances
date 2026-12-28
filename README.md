@@ -166,10 +166,13 @@ migration time they had drifted £28 apart.
 
 Google, for the people on a short list, or a single shared passcode, held in
 Secret Manager as `APP-PASSCODE`. Either gives an HMAC-signed session cookie
-lasting thirty days, and logging out ends it. Google lets one person be taken off
-without a new passcode for everyone. It adds no boundary inside the app: the data
-is a household's, so everyone signed in sees all of it. It is the app's own
-sign-in, not Cloud Run's, which would leave no way in without a Google account.
+lasting thirty days. Logging out only clears that browser's cookie, so a copy of
+it still works. To end a copy, change `APP-PASSCODE`, which signs everyone out,
+or for a Google session take the person off the list, then restart the service.
+Google lets one person be taken off without a new passcode for everyone. It adds
+no boundary inside the app: the data is a household's, so everyone signed in sees
+all of it. It is the app's own sign-in, not Cloud Run's, which would leave no way
+in without a Google account.
 [Signing in](#signing-in) says how to set it up.
 
 The gate defaults **on**, so a missing passcode fails closed. `/mcp` has a token
