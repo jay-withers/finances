@@ -24,14 +24,14 @@ def browser_type(browser_type: BrowserType) -> BrowserType:
 
 @pytest.fixture(scope="session")
 def server_env(
-    browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
+    browser_type: BrowserType, no_dotenv: None, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[str, str]:
     """The environment of a server with a freshly seeded document."""
     env = {
         "APP_PASSCODE": PASSCODE,
         "REQUIRE_PASSCODE": "true",
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "finances.json"),
-        # Set empty, not removed, or Settings would read a developer's `.env`.
+        # Whatever the developer's shell has set.
         "STATE_BUCKET": "",
         "GCP_PROJECT": "",
         "K_SERVICE": "",

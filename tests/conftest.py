@@ -55,6 +55,15 @@ settings.register_profile(
 settings.load_profile("ci" if os.environ.get("CI", "").lower() in {"true", "1"} else "dev")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_dotenv(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Run from an empty directory: the app reads `.env` from the working one, even
+    for a variable set to nothing, and a developer's holds real secrets."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(tmp_path_factory.mktemp("cwd"))
+        yield
+
+
 @pytest.fixture
 def passcode() -> str:
     """The passcode `_isolated` configures. A fixture rather than an import,
@@ -72,13 +81,10 @@ def _isolated(tmp_path, monkeypatch) -> Iterator[None]:
     # Or a shell that looks like Cloud Run would switch the logs to JSON.
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
-    # Empty, not removed, or `Settings` would read a developer's `.env`.
-    monkeypatch.setenv("PUBLIC_URL", "")
-    monkeypatch.setenv("GOOGLE_SIGN_IN", "")
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("GOOGLE_SIGN_IN", raising=False)
     # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
     monkeypatch.setattr(deps.google, "_retry_at", 0.0)
-    # Keep a developer's `.env` out; patched where appkit.keyvault looks it up.
-    monkeypatch.setattr("appkit.keyvault.dotenv", dict)
 
     _clear_caches()
     yield
@@ -89,6 +95,7 @@ def _clear_caches() -> None:
     settings_module.settings.cache_clear()
     settings_module.secret.cache_clear()
     settings_module.optional_secret.cache_clear()
+    settings_module.dotenv.cache_clear()
     settings_module.storage_client.cache_clear()
 
 
