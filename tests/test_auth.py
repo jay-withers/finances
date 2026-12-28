@@ -1,4 +1,4 @@
-"""The passcode gate. It is the only thing between the internet and the money."""
+"""The sign-in gate. It is the only thing between the internet and the money."""
 
 from __future__ import annotations
 

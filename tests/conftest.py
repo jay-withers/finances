@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
 from finances import settings as settings_module
+from finances.api import deps
 from finances.model import (
     Document,
     Line,
@@ -71,6 +72,11 @@ def _isolated(tmp_path, monkeypatch) -> Iterator[None]:
     # Or a shell that looks like Cloud Run would switch the logs to JSON.
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
+    # Empty, not removed, or `Settings` would read a developer's `.env`.
+    monkeypatch.setenv("PUBLIC_URL", "")
+    monkeypatch.setenv("GOOGLE_SIGN_IN", "")
+    # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
+    monkeypatch.setattr(deps.google, "_retry_at", 0.0)
     # Keep a developer's `.env` out; patched where appkit.keyvault looks it up.
     monkeypatch.setattr("appkit.keyvault.dotenv", dict)
 

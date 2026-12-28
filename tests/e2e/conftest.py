@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from appkit import testing
@@ -21,9 +23,11 @@ def browser_type(browser_type: BrowserType) -> BrowserType:
 
 
 @pytest.fixture(scope="session")
-def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """pytest-playwright's base URL: finances serving a freshly seeded document."""
-    env: dict[str, str | None] = {
+def server_env(
+    browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, str]:
+    """The environment of a server with a freshly seeded document."""
+    env = {
         "APP_PASSCODE": PASSCODE,
         "REQUIRE_PASSCODE": "true",
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "finances.json"),
@@ -33,19 +37,34 @@ def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
         "K_SERVICE": "",
         "CLOUD_RUN_JOB": "",
         "CSP_FORM_ACTION": "",
+        "PUBLIC_URL": "",
+        "GOOGLE_SIGN_IN": "",
     }
-    finances = testing.console_script("finances")
     seeded = subprocess.run(
-        [finances, "seed", "--force"],
-        env={k: v for k, v in {**os.environ, **env}.items() if v is not None},
+        [testing.console_script("finances"), "seed", "--force"],
+        env={**os.environ, **env},
         capture_output=True,
         text=True,
     )
     if seeded.returncode != 0:
         pytest.fail(f"finances seed failed:\n{seeded.stdout}{seeded.stderr}", pytrace=False)
-    with testing.live_server(
-        [finances, "serve", "--host", "{host}", "--port", "{port}"], env=env
-    ) as url:
+    return env
+
+
+@pytest.fixture(scope="session")
+def base_url(server_env: dict[str, str]) -> Iterator[str]:
+    """pytest-playwright's base URL: finances serving the seeded document."""
+    argv = [testing.console_script("finances"), "serve", "--host", "{host}", "--port", "{port}"]
+    with testing.live_server(argv, env=server_env) as url:
+        yield url
+
+
+@pytest.fixture(scope="session")
+def google_url(server_env: dict[str, str]) -> Iterator[str]:
+    """The app again, with Google sign-in set up."""
+    argv = [sys.executable, "-m", "e2e.google_app", "{port}"]
+    tests = str(Path(__file__).resolve().parents[1])
+    with testing.live_server(argv, env={**server_env, "PYTHONPATH": tests}) as url:
         yield url
 
 

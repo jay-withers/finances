@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from datetime import date
 from typing import Any
 
+import fake_google
 import httpx2
 import pytest
 from anyio.from_thread import start_blocking_portal
@@ -17,6 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from finances import calc, store
 from finances import settings as settings_module
+from finances.api import deps
 from finances.api.main import create_app
 from finances.mcp import INSTRUCTIONS
 from finances.model import Document, Line, PaydayRun, Pot, PotEntry, WealthSnapshot
@@ -147,6 +149,20 @@ def test_the_session_cookie_does_not_open_mcp(client, reads):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     response = client.post("/mcp", json=body, headers={"Accept": HEADERS["Accept"]})
     assert response.status_code == 401
+    assert reads == []
+
+
+def test_a_google_session_does_not_open_mcp(server, reads, monkeypatch):
+    fake_google.set_up(monkeypatch, fake_google.config(fake_google.PERSON))
+    server.get(fake_google.start(server))
+    session = server.cookies[deps.COOKIE_NAME]
+    for headers in ({}, {"Authorization": f"Bearer {session}"}):
+        response = server.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Accept": HEADERS["Accept"], **headers},
+        )
+        assert response.status_code == 401
     assert reads == []
 
 

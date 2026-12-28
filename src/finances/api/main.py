@@ -156,7 +156,8 @@ def create_app() -> FastAPI:
             if exc.status_code == status.HTTP_404_NOT_FOUND
             else "That address can't be opened."
         )
-        return routes.message_page(request, message, exc.status_code)
+        # Checking who is signed in may look up a secret, which blocks.
+        return await run_in_threadpool(routes.message_page, request, message, exc.status_code)
 
     return app
 

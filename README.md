@@ -96,7 +96,8 @@ On Cloud Run an unset `STATE_BUCKET` is an error, never a local file. `make
 import` defaults to the local file — pass `REMOTE=1` to import into the
 deployed bucket instead.
 `.env.example` lists the settings a local run reads; copy it to `.env` to
-change any of them.
+change any of them. The sign-in page shows only the passcode until `PUBLIC_URL`
+and `GOOGLE_SIGN_IN` are filled in there.
 
 ```
 make                # every target, with a description
@@ -158,19 +159,92 @@ migration time they had drifted £28 apart.
 | `src/finances/selfcheck.py` | The post-deploy check each job runs |
 | `src/finances/cli.py` | `finances serve`, `digest`, `backup`, `import`, `show`, `seed`, `selfcheck` |
 | `src/finances/mcp.py` | The read-only tools behind `/mcp`, for Claude |
-| `src/finances/api/` | Routes, the passcode gate, the app |
+| `src/finances/api/` | Routes, the sign-in gate, the app |
 | `terraform/` | The infrastructure — see [its README](terraform/README.md) |
 
 ### Getting in
 
-A single shared passcode, held in Secret Manager as `APP-PASSCODE`, with an
-HMAC-signed session cookie lasting thirty days. Not a Google identity: Cloud
-Run's own sign-in would put every visitor behind a Google account. Shared suits the data — it is a
-household's, not a person's, so per-user identity would add a sign-in without
-adding a boundary.
+Google, for the people on a short list, or a single shared passcode, held in
+Secret Manager as `APP-PASSCODE`. Either gives an HMAC-signed session cookie
+lasting thirty days, and logging out ends it. Google lets one person be taken off
+without a new passcode for everyone. It adds no boundary inside the app: the data
+is a household's, so everyone signed in sees all of it. It is the app's own
+sign-in, not Cloud Run's, which would leave no way in without a Google account.
+[Signing in](#signing-in) says how to set it up.
 
 The gate defaults **on**, so a missing passcode fails closed. `/mcp` has a token
 of its own instead (see [below](#asking-claude-about-your-finances)).
+
+## Signing in
+
+The passcode always works. **Sign in with Google** appears above it once it is
+set up, and lets in only the email addresses you list.
+
+One Google OAuth client, in the project `jaywithers-platform`, serves every app.
+It stays in **Testing** on purpose, as publishing it needs a privacy policy. So
+everyone allowed in must be in two places: Google's list of test users and this
+app's `allowed_emails`.
+
+To set it up:
+
+1. Open the [Google Auth Platform](https://console.cloud.google.com/auth/overview?project=jaywithers-platform)
+   and check the project is `jaywithers-platform`.
+2. Under **Clients**, open the client that is there and add exactly this
+   authorised redirect URI:
+
+   ```text
+   https://finances.jaywithers.uk/login/google/callback
+   ```
+
+3. Under **Audience > Test users**, add the address of everyone to let in.
+4. Take the line saved in your password manager when the client was made, and
+   change `allowed_emails` to who may open this app. Save it as this app's, on
+   one line:
+
+   ```json
+   {"client_id": "...", "client_secret": "...", "allowed_emails": ["...", "..."]}
+   ```
+
+5. Run `make secrets`, then the `GOOGLE-SIGN-IN` command it prints. The command
+   waits without saying anything: paste the line, press Enter, then Ctrl-D.
+6. Check it was stored whole. This prints how many people are allowed, and never
+   the line itself:
+
+   ```bash
+   gcloud secrets versions access latest --secret GOOGLE-SIGN-IN --project jaywithers-finances-dev \
+     | python3 -c 'import json, sys; line = json.load(sys.stdin); line["client_id"], line["client_secret"]; print("OK, people allowed:", len(line["allowed_emails"]))'
+   ```
+
+7. Start a new revision, so the service reads it:
+
+   ```bash
+   gcloud run services update finances --region europe-west1 \
+     --project jaywithers-finances-dev --update-env-vars "GOOGLE_SIGN_IN_CHANGED=$(date +%s)"
+   ```
+
+8. Open <https://finances.jaywithers.uk/login>, choose **Sign in with Google**, and
+   check you land on the home page.
+
+List Gmail or Google Workspace addresses: for any other, Google can't promise
+that the account is still its owner's.
+
+**To add someone**, do step 3, add them to `allowed_emails` in the saved line,
+then repeat steps 5 to 7.
+
+**To remove someone**, take them out of `allowed_emails` and repeat steps 5 to 7:
+step 7 signs them out. If they know the passcode they can still use it, so change
+`APP-PASSCODE` too, before step 7, which then signs everyone out. Take them out of
+the test users as well, unless they use another app.
+
+Either way, then destroy the previous versions, which are billed until you do.
+
+**To turn it off**, destroy every `GOOGLE-SIGN-IN` version and repeat step 7. The
+button goes, and everyone who used it is signed out.
+
+If the button is missing, look for a `GOOGLE-SIGN-IN` warning in the service's
+logs: the app writes one when the line is malformed or can't be read. If Google
+itself says access is blocked, the address isn't a test user, or the redirect URI
+in step 2 doesn't match.
 
 ## Asking Claude about your finances
 
@@ -214,9 +288,9 @@ To set it up:
    `https://finances.jaywithers.uk/mcp` and the token as its API key, which
    claude.ai sends as `Authorization: Bearer <token>`.
 
-The token opens `/mcp` only, never the pages, and the passcode doesn't open
-`/mcp`. Without the right token it answers 401; with none set up, 404; and 503
-when the secret can't be read.
+The token opens `/mcp` only, never the pages, and neither the passcode nor
+Google sign-in opens `/mcp`. Without the right token it answers 401; with none
+set up, 404; and 503 when the secret can't be read.
 
 **The service keeps what it read** until its instance stops, the finding that
 there was no token included, which is why step 3 doesn't wait for it to scale to
@@ -290,11 +364,12 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
    [below](#moving-the-data-from-azure)). Then run `make secrets` and set only
    the names the script reported missing: a freshly generated
    `BACKUP-AGE-DRILL-KEY` would make the script stop part-way. On a brand-new
-   install with nothing to move, `make secrets` prints all seven: `APP-PASSCODE`,
+   install with nothing to move, `make secrets` prints all eight: `APP-PASSCODE`,
    `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, `R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY`
-   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)), and `MCP-TOKEN`, which
-   can wait until you want Claude to read the app (see
-   [Asking Claude](#asking-claude-about-your-finances)).
+   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)), and two that can wait:
+   `MCP-TOKEN`, until you want Claude to read the app (see
+   [Asking Claude](#asking-claude-about-your-finances)), and `GOOGLE-SIGN-IN`, until
+   you want to sign in with Google (see [Signing in](#signing-in)).
 4. **The GHCR package must be public**: there is no pull secret.
 5. The document must be in the bucket **before the first `cd-publish`**, or the
    first save starts an empty one.
