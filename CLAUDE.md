@@ -409,9 +409,9 @@ SHA with the tag as a comment:
   and checks its Python is the one `mise.toml` pins, which local runs and CI
   test on (workflows v1.35.0+; `mise.toml` is in its path filter).
 - `cd-tag` → `cd-publish`, as above.
-- `cd-terraform`: plans dev on merge. A plan with changes opens a
-  `terraform-pending` issue, and the user applies by running `cd-terraform`
-  from the Actions tab. Never `make apply`.
+- `cd-terraform`: applies dev on merge, before the release deploys. A plan that
+  deletes or replaces anything opens a `terraform-pending` issue instead and
+  waits for a run from the Actions tab. Never `make apply`.
 - `schedule-drift`, `manual-terraform-unlock`: the estate's standard pair.
 
 Required checks are set in github-repos, not here.

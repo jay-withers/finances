@@ -230,7 +230,10 @@ remove the connector in claude.ai and add it again with the new key. To turn
 
 ## Deploying
 
-**Releases deploy themselves.** When a merge publishes a new image,
+**Releases deploy themselves**, except one with a major dependency update, or
+while Terraform is waiting to be applied or failed: those open a
+`deploy-pending` issue and wait for `cd-publish` to be run with the tag. When a
+merge publishes a new image,
 `cd-publish`'s `deploy` job runs this same `make deploy IMAGE_TAG=<release>`
 against dev, through the shared `container-apps-deploy.yml` with `cloud: gcp` (OIDC in the
 `dev` GitHub environment, exchanged for Google credentials by workload identity
@@ -350,8 +353,10 @@ SHA.
   **ci-codeql** scans the workflows.
 - **cd-tag** → **cd-publish**: a release on every merge, published and
   deployed as above.
-- **cd-terraform**: plans dev on merge and opens a `terraform-pending` issue;
-  **Actions → cd-terraform → Run workflow** applies it.
+- **cd-terraform**: applies dev on merge, before the release deploys. A plan
+  that deletes or replaces anything applies nothing: it opens a
+  `terraform-pending` issue, and **Actions → cd-terraform → Run workflow**
+  applies it.
 - **schedule-drift**: a nightly plan of dev, writes a job summary and a
   warning (no event reaches the dashboards from Google Cloud). **manual-terraform-unlock** releases a stuck state lock.
 
