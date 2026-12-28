@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -27,12 +28,18 @@ from . import deps, forms, routes
 
 logger = logging.getLogger(__name__)
 
+# Short of the startup probe's minute, which a failing lookup can use up.
+GOOGLE_WAIT_SECONDS = 10
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Resolve the passcode at startup; a changed secret needs a restart."""
+    """Resolve the sign-in secrets at startup; a changed one needs a restart."""
     if settings().require_passcode:
         secret("APP-PASSCODE")
+        # Now, not in a request, or the first sign-in page waits for it.
+        google = asyncio.create_task(run_in_threadpool(deps.google.available))
+        await asyncio.wait({google}, timeout=GOOGLE_WAIT_SECONDS)
     async with app.state.mcp.run():
         yield
 

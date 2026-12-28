@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from urllib.error import URLError
 from urllib.parse import parse_qsl, urlsplit
@@ -104,6 +105,55 @@ def test_a_wrong_passcode_is_named_and_its_box_is_ready_again(anonymous):
     assert page.status_code == 401
     assert '<p class="problem" role="alert">That passcode isn&#39;t right.</p>' in page.text
     assert BUTTON in page.text and "autofocus" in page.text
+
+
+# --- starting up --------------------------------------------------------------
+
+
+def looked_up_at_startup(monkeypatch, answer) -> list[str]:
+    """The names looked up from here on, each answered by `answer`."""
+    names: list[str] = []
+
+    def look_up(name: str, *, project: str) -> str:
+        names.append(name)
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return answer()
+
+    set_up(monkeypatch, "")
+    monkeypatch.setattr("finances.settings.secretmanager.resolve_optional", look_up)
+    return names
+
+
+def test_startup_reads_the_secret_so_the_first_page_does_not_wait(monkeypatch):
+    names = looked_up_at_startup(monkeypatch, lambda: config(PERSON))
+    with TestClient(create_app(), base_url=PUBLIC_URL) as client:
+        assert names == ["GOOGLE-SIGN-IN"]
+        assert BUTTON in client.get("/login").text
+        assert names == ["GOOGLE-SIGN-IN"]
+
+
+def test_a_secret_startup_cannot_read_leaves_the_passcode(monkeypatch):
+    names = looked_up_at_startup(monkeypatch, lambda: 1 / 0)
+    with TestClient(create_app(), base_url=PUBLIC_URL, follow_redirects=False) as client:
+        assert names == ["GOOGLE-SIGN-IN"]
+        assert "google" not in client.get("/login").text.lower()
+        login(client)
+        assert signed_in(client)
+
+
+def test_a_secret_that_is_slow_to_read_does_not_hold_up_startup(monkeypatch):
+    """Cloud Run kills an instance that isn't up within a minute, passcode and all."""
+    answered = threading.Event()
+    names = looked_up_at_startup(monkeypatch, lambda: str(answered.wait(10)))
+    monkeypatch.setattr("finances.api.main.GOOGLE_WAIT_SECONDS", 0.01)
+    with TestClient(create_app(), base_url=PUBLIC_URL) as client:
+        try:
+            assert client.get("/health").status_code == 200
+            assert names == ["GOOGLE-SIGN-IN"]
+            assert not answered.is_set()
+        finally:
+            answered.set()
 
 
 # --- getting in --------------------------------------------------------------
@@ -228,7 +278,8 @@ def test_a_signed_out_visitor_is_sent_to_sign_in_from_every_other_route(anonymou
 
 
 @pytest.mark.parametrize("answer", ["signs in", "is refused", "breaks"])
-def test_googles_code_and_state_are_never_logged(anonymous, monkeypatch, caplog, answer):
+def test_the_apps_own_logs_never_hold_googles_code_or_state(anonymous, monkeypatch, caplog, answer):
+    """Cloud Run's request log is not the app's: it does hold the callback's address."""
     set_up(monkeypatch, config("sam@example.com" if answer == "is refused" else PERSON))
     if answer == "breaks":
         monkeypatch.setattr(routes.deps.google, "finish", lambda *_, **__: 1 / 0)

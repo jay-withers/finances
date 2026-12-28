@@ -242,8 +242,8 @@ Secrets resolve from the environment, then `.env`, then Secret Manager
 prints the `gcloud` commands to set them by hand. Access is granted per secret,
 so a secret missing from `locals.tf`'s `secret_ids` reads as PermissionDenied,
 which raises even for an optional one; `tests/test_makefile.py` checks the list
-against what the code reads. Changing a secret needs a restart (the passcode is
-resolved at start-up, and values are cached).
+against what the code reads. Changing a secret needs a restart (the passcode and
+`GOOGLE-SIGN-IN` are read at start-up, and values are cached).
 
 `selfcheck.SECRETS` / `OPTIONAL_SECRETS` must list every secret the digest
 reads, and `BACKUP_SECRETS` every secret the backup job reads (checked only in
