@@ -142,7 +142,7 @@ next save would write that back.
 
 - **Every write carries the generation from its read.** No generation means
   create-only (`if_generation_match=0`). A lost race is `ConflictError`, and `update()` retries once against the newer
-  document. Two people share the passcode, so this race is real.
+  document. Two people use the app, so this race is real.
 - **`update(change)` may call `change` twice**, so it must be pure: no I/O, and
   no `new_id()` for anything outside the document it is handed.
 - **A missing bucket is not a first run.** A 404 on the object is a first run only
@@ -175,6 +175,8 @@ CSP nonce), `appkit.csrf` (refuses cross-site POSTs, and the login form's
 `csrf_token`, checked before the passcode; tests sign in through
 `login_data()`), `appkit.manifest` (`/manifest.json`, opening on `/`),
 `appkit.passcode` (`api/deps.py` only names the cookie),
+`appkit.googlesignin` (wired to the gate in `api/deps.py`; `tests/fake_google.py`
+stands in for Google),
 `appkit.secretmanager` (`settings.py` keeps `Settings` and the cached
 `secret`/`optional_secret`/`storage_client` wrappers the tests clear),
 `appkit.backup` and `appkit.selfcheck` (`backup.py` and `selfcheck.py` keep
@@ -206,17 +208,26 @@ may answer some `...z` paths itself**, so `_alias_probes` serves the same two
 handlers at `/health` and `/ready`, and the smoke script, the service's probes
 and Terraform use those.
 
-## The passcode gate
+## The sign-in gate
 
-One shared passcode (`APP-PASSCODE` in Secret Manager) and an HMAC-signed cookie
-lasting thirty days. Not a Google identity: the data is a household's, not a
-person's. **The gate
-defaults on, so a missing passcode fails closed.** The cookie key derives from
-the passcode unless `COOKIE_SECRET` is set, so rotating the passcode signs
-everyone out.
+Google for the people on the list in `GOOGLE-SIGN-IN`, or one shared passcode
+(`APP-PASSCODE`), both in Secret Manager, and an HMAC-signed cookie lasting thirty
+days. The owner chose Google beside the passcode, which stays as the fallback, so
+that one person can be let in or taken off without changing it for everyone. It
+sets no per-person rights: the data is a household's, so everyone signed in sees
+all of it. **The gate defaults on, so a missing passcode fails closed.** The
+cookie key derives from the passcode unless `COOKIE_SECRET` is set, so rotating
+the passcode signs everyone out, Google sessions included.
 
-`/mcp` is outside the gate, behind its own bearer token (`MCP-TOKEN`): the
-cookie doesn't open `/mcp`, and the token opens no page.
+- **The Google button links to `PUBLIC_URL`, not a relative path.** The app also
+  answers on its `run.app` address, where the flow's cookie would never reach
+  the callback. No `PUBLIC_URL`, one that isn't an origin, or no
+  `GOOGLE-SIGN-IN` means no button.
+- **Checking a session may look up `GOOGLE-SIGN-IN`, which blocks**, so an
+  `async` handler does it in a thread (`_http` in `api/main.py`).
+
+`/mcp` is outside the gate, behind its own bearer token (`MCP-TOKEN`): neither
+kind of session opens `/mcp`, and the token opens no page.
 
 Every inline `<script>` needs `nonce="{{ request.state.csp_nonce }}"`, and
 templates must have no `on*=` attributes (a nonce can't cover them). The
@@ -231,15 +242,16 @@ Secrets resolve from the environment, then `.env`, then Secret Manager
 prints the `gcloud` commands to set them by hand. Access is granted per secret,
 so a secret missing from `locals.tf`'s `secret_ids` reads as PermissionDenied,
 which raises even for an optional one; `tests/test_makefile.py` checks the list
-against what the code reads. Changing a secret needs a restart (the passcode is
-resolved at start-up, and values are cached).
+against what the code reads. Changing a secret needs a restart (the passcode and
+`GOOGLE-SIGN-IN` are read at start-up, and values are cached).
 
 `selfcheck.SECRETS` / `OPTIONAL_SECRETS` must list every secret the digest
 reads, and `BACKUP_SECRETS` every secret the backup job reads (checked only in
 the job given `BACKUP_BUCKET`, so the digest doesn't need the R2 keys).
 `MCP-TOKEN` is in neither: only the service reads it, when `/mcp` is called,
 so a release deploys before it is set, and `/mcp` answers 404 until it is
-(503 while the secret can't be read).
+(503 while the secret can't be read). `GOOGLE-SIGN-IN` is in neither for the same
+reason: until it is set, the sign-in page shows only the passcode.
 `selfcheck` runs on every deploy, so **keep it free of side effects**: no
 email, no writes.
 
@@ -283,8 +295,9 @@ needs), never a guessed release tag. After that, `image` **and the whole `env`
 map** sit under `ignore_changes` and `make deploy IMAGE_TAG=vX.Y.Z` owns them.
 So a change to any value in `common_env` needs a `make deploy` to reach a
 running revision, even though `terraform plan` shows no diff (`deploy` sets
-`STATE_BUCKET` and, on the backup job, the `BACKUP_*` values from outputs, so a
-new env var needs adding there too). Moving tags (`latest`, `main`) are
+`STATE_BUCKET`, on the service `PUBLIC_URL`, which Terraform can't because it may
+be the service's own address, and, on the backup job, the `BACKUP_*` values from
+outputs, so a new env var needs adding there too). Moving tags (`latest`, `main`) are
 rejected: a rollback names the tag that was live. Each job's env carries
 `CONTAINER_APP_JOB_NAME`, which is what makes the placeholder exit instead of
 serving until the task times out.
@@ -337,8 +350,8 @@ document in a way the previous version can't read.**
 ["error"]`, with one ignore for starlette's `TestClient` import (health and
 market-agent carry the same one).
 
-- `conftest.py` clears `STATE_BUCKET`, `GCP_PROJECT`, `K_SERVICE` and
-  `CLOUD_RUN_JOB`, stubs `.env`, points
+- `conftest.py` clears `STATE_BUCKET`, `GCP_PROJECT`, `K_SERVICE`,
+  `CLOUD_RUN_JOB`, `PUBLIC_URL` and `GOOGLE_SIGN_IN`, stubs `.env`, points
   `LOCAL_STATE_PATH` at a tmp file and clears the `settings()`/`secret()`/`storage_client()`
   caches around every test. A test that sets one of those must clear the cache
   itself.

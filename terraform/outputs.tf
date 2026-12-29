@@ -34,7 +34,7 @@ output "app_url" {
 }
 
 output "public_url" {
-  description = "The custom domain when one is set, else the `run.app` URL."
+  description = "Where people open the app: the custom domain when one is set, else the `run.app` URL. `make deploy` tells the service, for Google sign-in."
   value       = local.public_url
 }
 

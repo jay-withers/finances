@@ -8,6 +8,7 @@ first.
 from __future__ import annotations
 
 import os
+import re
 from functools import cache, lru_cache
 from typing import Any
 
@@ -15,7 +16,7 @@ from appkit import secretmanager
 
 # Re-exported: conftest clears its cache.
 from appkit.keyvault import dotenv as dotenv
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +44,10 @@ class Settings(BaseSettings):
     # Thirty days: it's opened once or twice a month.
     cookie_max_age_seconds: int = 60 * 60 * 24 * 30
 
+    # Where people open the app, for Google sign-in. Empty hides its button, and anything
+    # but an origin counts as empty rather than stopping the passcode too.
+    public_url: str = ""
+
     # --- the reminder digest --------------------------------------------------
 
     # Must be on the verified finances.jaywithers.uk exactly: the root isn't verified.
@@ -63,6 +68,12 @@ class Settings(BaseSettings):
     backup_r2_endpoint: str = ""
     backup_age_recipient: str = ""
     log_level: str = Field(default="INFO")
+
+    @field_validator("public_url")
+    @classmethod
+    def _origin(cls, value: str) -> str:
+        found = re.fullmatch(r"(https?://[\w.-]+(?::\d+)?)/?", value.strip())
+        return found.group(1) if found else ""
 
 
 def on_cloud_run() -> bool:
