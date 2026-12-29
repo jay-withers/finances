@@ -252,7 +252,7 @@ def test_an_empty_or_wild_list_lets_nobody_in(google, new_browser, monkeypatch, 
     client = new_browser()
     response = client.get("/login/google")
     assert response.status_code < 500
-    if "accounts.google.com" in response.headers.get("location", ""):
+    if urlsplit(response.headers.get("location", "")).hostname == "accounts.google.com":
         client.get(fake_google.approve(response.headers["location"]))
     assert not signed_in(client)
 
