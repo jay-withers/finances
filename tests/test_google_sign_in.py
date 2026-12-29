@@ -18,7 +18,7 @@ from fake_google import PERSON, PUBLIC_URL, config, set_up, start
 from fastapi.testclient import TestClient
 from starlette.routing import Route
 
-from finances.api import routes
+from finances.api import deps, routes
 from finances.api.main import create_app
 
 BUTTON = f'href="{PUBLIC_URL}/login/google"'
@@ -145,7 +145,17 @@ def test_a_secret_startup_cannot_read_leaves_the_passcode(monkeypatch):
 def test_a_secret_that_is_slow_to_read_does_not_hold_up_startup(monkeypatch):
     """Cloud Run kills an instance that isn't up within a minute, passcode and all."""
     answered = threading.Event()
+    finished = threading.Event()
+    available = deps.google.available
+
+    def look_up() -> bool:
+        try:
+            return available()
+        finally:
+            finished.set()
+
     names = looked_up_at_startup(monkeypatch, lambda: str(answered.wait(10)))
+    monkeypatch.setattr(deps.google, "available", look_up)
     monkeypatch.setattr("finances.api.main.GOOGLE_WAIT_SECONDS", 0.01)
     with TestClient(create_app(), base_url=PUBLIC_URL) as client:
         try:
@@ -154,6 +164,8 @@ def test_a_secret_that_is_slow_to_read_does_not_hold_up_startup(monkeypatch):
             assert not answered.is_set()
         finally:
             answered.set()
+            # Or its answer is cached during a later test.
+            assert finished.wait(10)
 
 
 # --- getting in --------------------------------------------------------------
