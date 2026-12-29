@@ -330,7 +330,7 @@ document in a way the previous version can't read.**
 - `.terraform.lock.hcl` needs hashes for linux_amd64, linux_arm64 and
   darwin_arm64, or CI's `init` rewrites it and pre-commit fails.
 - **The alert address stays out of the repo** (`alert_email_address`, sensitive):
-  CI reads `TF_VAR_ALERT_EMAIL_ADDRESS`, which github-repos sets on the `dev`
+  CI reads the `TF_VAR_ALERT_EMAIL_ADDRESS` secret github-repos sets on the `dev`
   environment, and a local plan needs it exported.
 - **The domain mapping is a hand step**, since only an owner of the domain can
   create one (see the README's First-time setup). Its DNS record lives in

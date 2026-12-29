@@ -30,6 +30,7 @@ jobs:
     with:
       environment: dev
       cloud: gcp
+    secrets: inherit
 
   # Required check for the plan, which the shared workflow's gate doesn't cover.
   # Skipped counts as success.

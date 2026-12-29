@@ -26,7 +26,7 @@ in state, so they are set once by hand: `make secrets` prints the commands
 Claude" and "Signing in" sections).
 
 The alert address is a required, sensitive variable that stays out of the
-repository: CI reads it from the `TF_VAR_ALERT_EMAIL_ADDRESS` variable on the
+repository: CI reads it from the `TF_VAR_ALERT_EMAIL_ADDRESS` secret on the
 `dev` environment, and a local plan needs `TF_VAR_alert_email_address`
 exported.
 
@@ -106,7 +106,7 @@ No modules.
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_administrators"></a> [administrators](#input\_administrators) | IAM members (e.g. `user:someone@example.com`) granted read and write on the state bucket's objects, for `make import`, `make show` and the migration. | `set(string)` | `[]` | no |
-| <a name="input_alert_email_address"></a> [alert\_email\_address](#input\_alert\_email\_address) | Where monitoring alerts are emailed. Not committed: CI reads it from the TF\_VAR\_ALERT\_EMAIL\_ADDRESS variable on the `dev` environment; a local plan needs TF\_VAR\_alert\_email\_address exported. | `string` | n/a | yes |
+| <a name="input_alert_email_address"></a> [alert\_email\_address](#input\_alert\_email\_address) | Where monitoring alerts are emailed. Not committed: CI reads it from the TF\_VAR\_ALERT\_EMAIL\_ADDRESS secret on the `dev` environment; a local plan needs TF\_VAR\_alert\_email\_address exported. | `string` | n/a | yes |
 | <a name="input_backup_age_recipient"></a> [backup\_age\_recipient](#input\_backup\_age\_recipient) | The owner's age public key (`age1...`). Every backup is encrypted to it, and its private half stays offline. Empty leaves the backup job failing until it is set. | `string` | `""` | no |
 | <a name="input_backup_bucket"></a> [backup\_bucket](#input\_backup\_bucket) | The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured. | `string` | `""` | no |
 | <a name="input_backup_r2_endpoint"></a> [backup\_r2\_endpoint](#input\_backup\_r2\_endpoint) | The bucket's S3 endpoint, `https://<account id>.eu.r2.cloudflarestorage.com` (the cloudflare repo's `backup_bucket` output). Empty leaves the backup job failing until it is set. | `string` | `""` | no |

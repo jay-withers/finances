@@ -21,3 +21,4 @@ jobs:
       environment: dev
       cloud: gcp
       drift: true
+    secrets: inherit
