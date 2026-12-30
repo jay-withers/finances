@@ -153,3 +153,66 @@ def test_nothing_is_stored_by_looking(ahead):
     for path in ("/", "/pots", "/pots/months", "/insights/balance", "/debt"):
         open_page(ahead, path)
     assert reload() == before
+
+
+def to_move(client) -> str:
+    text = open_page(client, f"/pots/{pot_id('Holidays')}").text
+    return text[text.index("Move money") :][:30]
+
+
+def test_a_transfer_today_cant_use_money_booked_to_leave(client):
+    coming(-500_00)
+    assert "£775 to move" in to_move(client)
+    refused = transfer(client, "800", TODAY)
+    assert refused.refused
+    assert (
+        "Holidays holds £1,275, but £500 is booked to leave on 25 Sep 2026."
+        " £775 is free to move." in refused.text
+    )
+    assert not transfer(client, "775", TODAY).refused
+    assert "nothing to move" in to_move(client)
+
+
+def test_the_lowest_day_ahead_is_what_is_free_not_the_last(client):
+    coming(-500_00)
+    coming(2_000_00, on=date(2026, 10, 1))
+    coming(-100_00, on=date(2026, 9, 28))
+    assert "£675 to move" in to_move(client)
+    refused = transfer(client, "700", TODAY)
+    assert "£100 is booked to leave on 28 Sep 2026. £675 is free to move." in refused.text
+
+
+def test_a_transfer_dated_ahead_leaves_what_is_booked_after_it(client):
+    coming(-500_00, on=date(2026, 10, 5))
+    refused = transfer(client, "800", LATER)
+    assert (
+        "Holidays will hold £1,275 on 25 Sep 2026, but £500 is booked to leave on 5 Oct 2026."
+        in refused.text
+    )
+
+
+def test_a_booked_spend_is_named_by_its_note(client):
+    coming(-500_00)
+    save(lambda d: setattr(d.pot_entries[-1], "note", "Flights"))
+    refused = transfer(client, "800", TODAY)
+    assert "but £500 (Flights) is booked to leave on 25 Sep 2026." in refused.text
+
+
+def test_a_pot_already_short_can_still_be_given_money(client):
+    coming(-1_300_00)
+    assert "nothing to move" in to_move(client)
+    refused = transfer(client, "10", TODAY)
+    assert refused.refused and "Nothing is free to move." in refused.text
+    path = f"/pots/{pot_id('Savings')}/transfer"
+    given = open_page(client, path).press(
+        path, amount="25", to=pot_id("Holidays"), on=TODAY.isoformat()
+    )
+    assert not given.refused, given.text
+
+
+def test_a_transfer_dated_back_cant_use_money_that_came_later(client):
+    """Or the ledger would show the pot overdrawn in between."""
+    coming(600_00, on=date(2026, 9, 15))
+    refused = transfer(client, "1500", date(2026, 9, 10))
+    assert "Holidays held £1,275 on 10 Sep 2026, less than that." in refused.text
+    assert not transfer(client, "1500", TODAY).refused

@@ -30,8 +30,9 @@ Container Apps in December 2026. Shaped like
 - **An entry counts from its own day** (`calc.counts`, the only place that says
   so). Until then every balance leaves it out and shows it beside, from
   `calc.still_to_come`: so a balance needs `today`, a ledger lists it apart, and
-  a pot with one can't be archived. A transfer dated ahead may move what the
-  pot will hold that day.
+  a pot with one can't be archived. A transfer may move only the pot's
+  lowest balance from its date on (`calc.movable`), so it never shorts an entry
+  booked after it.
 - **Ids are short random strings** (`new_id()`), not sequential, so two tabs
   can't mint the same id.
 - **A money-out line's category is `Line.group`, not `Line.category`.**

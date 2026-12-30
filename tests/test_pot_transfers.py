@@ -180,7 +180,7 @@ def test_the_delete_step_says_both_sides_go(client, stored):
         ({"amount": ""}, "Type an amount"),
         ({"amount": "lots"}, "isn't a number"),
         ({"amount": "-5"}, "can't be negative"),
-        ({"amount": "1275.01"}, "Holidays holds £1,275"),
+        ({"amount": "1275.01"}, "Holidays held £1,275 on 10 Sep 2026"),
         ({"to": ""}, "Pick a pot"),
         ({"to": "ffffffff"}, "no longer exists"),
         ({"on": "0026-01-01"}, "Check the year"),

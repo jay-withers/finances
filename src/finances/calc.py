@@ -48,6 +48,35 @@ def pot_balance(doc: Document, pot_id: str, today: date) -> int:
     return sum(e.amount_pence for e in doc.pot_entries if e.pot_id == pot_id and counts(e, today))
 
 
+@dataclass(frozen=True)
+class Movable:
+    """What can leave a pot on a day without shorting an entry from then on."""
+
+    held: int  # at the end of that day
+    free: int  # the lowest balance from then on, never below 0
+    days: list[tuple[int, PotEntry]]  # each later day money leaves: its balance, largest entry out
+
+    def shorted(self, pence: int) -> PotEntry | None:
+        """The first entry out there wouldn't be enough left for if `pence` went."""
+        return next((entry for balance, entry in self.days if balance < pence), None)
+
+
+def movable(doc: Document, pot_id: str, on: date) -> Movable:
+    held = balance = lowest = pot_balance(doc, pot_id, on)
+    later: dict[date, list[PotEntry]] = {}
+    for entry in doc.pot_entries:
+        if entry.pot_id == pot_id and entry.on > on:
+            later.setdefault(entry.on, []).append(entry)
+    days = []
+    for day in sorted(later):
+        balance += sum(e.amount_pence for e in later[day])
+        lowest = min(lowest, balance)
+        largest = min(later[day], key=lambda e: e.amount_pence)
+        if largest.amount_pence < 0:
+            days.append((balance, largest))
+    return Movable(held, max(0, lowest), days)
+
+
 def still_to_come(doc: Document, today: date) -> dict[str, int]:
     """What the entries dated ahead add up to, for each pot that has any."""
     known = {p.id for p in doc.pots}

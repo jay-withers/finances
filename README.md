@@ -25,6 +25,7 @@ It exists to make the recurring jobs quicker and harder to forget:
   page. Each ledger names the other pot, deleting either side removes both, and
   it counts as neither spending nor saving. An entry dated ahead is in no
   balance until its day: it is shown beside it, as "£500 still to come".
+  A transfer can't use money already booked to leave later.
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a

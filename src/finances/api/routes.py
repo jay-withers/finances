@@ -1342,6 +1342,24 @@ def _destinations(doc: Document, pot: Pot) -> list[Pot]:
     return [p for p in doc.pots if p.id != pot.id and not p.archived]
 
 
+def _not_free(pot: Pot, movable: calc.Movable, value: int, when: date) -> str:
+    """Why a transfer is more than the pot can spare."""
+    today = _today()
+    holds = "holds" if when == today else "will hold" if when > today else "held"
+    by = "" if when == today else f" on {when:%-d %b %Y}"
+    start = f"{pot.name} {holds} {format_money(movable.held)}{by}"
+    entry = movable.shorted(value)
+    if entry is None or movable.held <= movable.free:
+        return f"{start}, less than that."
+    note = f" ({entry.note})" if entry.note else ""
+    leaves = "is booked to leave" if entry.on > today else "left"
+    free = f"{format_money(movable.free)} is" if movable.free else "Nothing is"
+    return (
+        f"{start}, but {format_money(-entry.amount_pence)}{note} {leaves} on"
+        f" {entry.on:%-d %b %Y}. {free} free to move."
+    )
+
+
 def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
     base = f"/pots/{pot.id}"
     balance = calc.pot_balance(doc, pot.id, today)
@@ -1363,7 +1381,8 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
             state = f"{format_money(this.paid_in)} added in {today:%B}"
         tiles.append(Tile("Record", f"{base}/entry{query}", "Spend or add", state))
     if _destinations(doc, pot) and (not pot.archived or balance > 0):
-        state = f"{format_money(balance)} to move" if balance > 0 else "nothing to move"
+        free = calc.movable(doc, pot.id, today).free
+        state = f"{format_money(free)} to move" if free else "nothing to move"
         tiles.append(Tile("Transfer", f"{base}/transfer{query}", "Move money", state))
     value, detail = "Nothing yet", ""
     if entries:
@@ -1654,14 +1673,9 @@ def pot_transfer(
         if target.archived:
             raise InvalidInput(f"{target.name} is archived.")
         # Dated ahead, it can move what will be there by then.
-        ahead = when > _today()
-        balance = calc.pot_balance(doc, pot_id, when if ahead else _today())
-        if value > balance:
-            holds = "will hold" if ahead else "holds"
-            by = f" on {when:%-d %b %Y}" if ahead else ""
-            raise InvalidInput(
-                f"{source.name} {holds} {format_money(balance)}{by}, less than that."
-            )
+        movable = calc.movable(doc, pot_id, when)
+        if value > movable.free:
+            raise InvalidInput(_not_free(source, movable, value, when))
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
