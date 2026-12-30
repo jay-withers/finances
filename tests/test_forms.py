@@ -425,7 +425,8 @@ def test_an_add_submitted_again_by_a_reload_adds_one_transfer(client, stored):
         submit(client, page, "/payday/transfers/add", **typed)
     assert [t.label for t in reload().transfers].count("Joint") == 1
     # The page brought back with the browser's Back button is a new transfer.
-    submit(client, page, "/payday/transfers/add", **{**typed, "label": "Other"})
+    for _ in range(2):
+        submit(client, page, "/payday/transfers/add", **{**typed, "label": "Other"})
     assert [t.label for t in reload().transfers].count("Other") == 1
 
 

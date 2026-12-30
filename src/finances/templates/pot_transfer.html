@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem %}
+{% from "_form.html" import once, problem %}
 {% block title %}Transfer &middot; {{ pot.name or 'Unnamed pot' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ pot.name or 'Unnamed pot' }} &middot; Transfer{% endblock %}
 {% block body %}
 {% set form = form_at(request, '/pots/' ~ pot.id ~ '/transfer') %}
 <form method="post" action="/pots/{{ pot.id }}/transfer{{ query }}" class="card">
   {{ problem(form.error) }}
-  <input type="hidden" name="new_transfer" value="{{ new_transfer }}">
+  {{ once(request) }}
   <div class="row">
     <div class="field">
       <label for="transfer_amount">Amount to move</label>

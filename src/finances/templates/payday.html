@@ -205,7 +205,7 @@
     <summary>Add a transfer</summary>
     <div class="card">
       {{ problem(refusal.message if refusal and refusal.part == 'add') }}
-      <input type="hidden" name="new_transfer" value="{{ new_transfer }}">
+      <input type="hidden" name="new_transfer" value="{{ new_id() }}">
       <div class="row">
         <div class="field">
           {# Not `required`: this is every button's form. #}

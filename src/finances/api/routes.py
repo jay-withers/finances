@@ -258,20 +258,24 @@ def _apply(change: Any) -> None:
         raise ConflictResponse(str(exc)) from exc
 
 
-def _add_once[T: (Pot, PotEntry, Line, Renewal, WealthAccount, WealthSnapshot)](
+def _sent_id(page: str, typed: str) -> str:
+    """The id to store what was `typed` under, made from it and the id its `page` was given.
+
+    Sending it again gives the same id, while a change, as after the browser's Back,
+    gives another. A page without an id gets a new one every time.
+    """
+    if not _ID.fullmatch(page):
+        return new_id()
+    return hashlib.sha256((page + typed).encode()).hexdigest()[:8]
+
+
+def _add_once[T: (Pot, PotEntry, Line, Transfer, Renewal, WealthAccount, WealthSnapshot)](
     things: list[T], thing: T, page: str
 ) -> bool:
-    """Append `thing` unless the `page` it was typed on already added the same; whether it did.
-
-    `page` is the id its form was given. The stored id is made from that and what was
-    typed, so sending it again matches while a change, as after the browser's Back,
-    doesn't. Without one it is always added.
-    """
-    if _ID.fullmatch(page):
-        typed = page + thing.model_dump_json(exclude={"id"})
-        thing.id = hashlib.sha256(typed.encode()).hexdigest()[:8]
-        if any(t.id == thing.id for t in things):
-            return False
+    """Append `thing` unless its page already added the same; whether it did."""
+    thing.id = _sent_id(page, thing.model_dump_json(exclude={"id"}))
+    if any(t.id == thing.id for t in things):
+        return False
     things.append(thing)
     return True
 
@@ -812,7 +816,6 @@ def payday_form(request: Request, on: str = "") -> Any:
             "income": [(line, line.funds_payday) for line in planned.income if line.active],
             "payday_income": calc.payday_income(planned),
             "transfers": transfers,
-            "new_transfer": new_id(),
             "remainder": remainder,
             # Only the last remainder step, or it would be claimed twice.
             "remainder_id": next(
@@ -864,15 +867,7 @@ def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
         amount_pence=_transfer_amount(posted.get("amount", ""), label),
         note=_text(posted.get("note", ""), "note", TRANSFER_NOTE_MAX),
     )
-    # The page chose the id, so a reload that submits it again adds nothing.
-    key = posted.get("new_transfer", "")
-    if _ID.fullmatch(key):
-        twin = next((t for t in doc.transfers if t.id == key), None)
-        if twin == added.model_copy(update={"id": key}):
-            return
-        if twin is None:
-            added.id = key
-    doc.transfers.append(added)
+    _add_once(doc.transfers, added, posted.get("new_transfer", ""))
 
 
 def _settings_saved(request: Request, post: PaydayPost, code: str = "saved") -> Any:
@@ -1282,9 +1277,7 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
         return _back("/pots")
     if not destinations:
         return _done(request, f"/pots/{pot.id}{_from(request)}", "nowhere")
-    return _pot_view(
-        request, pot_id, "pot_transfer.html", destinations=destinations, new_transfer=new_id()
-    )
+    return _pot_view(request, pot_id, "pot_transfer.html", destinations=destinations)
 
 
 @router.get("/pots/{pot_id}/ledger", response_class=HTMLResponse, include_in_schema=False)
@@ -1439,7 +1432,7 @@ def pot_transfer(
     amount: str = Form(default=""),
     on: str = Form(default=""),
     note: str = Form(default=""),
-    new_transfer: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     """Move money between two pots, as one entry in each."""
     value = forms.amount_out(amount, "A transfer")
@@ -1451,19 +1444,14 @@ def pot_transfer(
     if to == pot_id:
         raise InvalidInput("Pick a different pot to move it to.")
     note = note.strip()
-    # The page chose the id, so submitting it again moves nothing.
-    key = new_transfer if _ID.fullmatch(new_transfer) else ""
     stored = used = ""
 
     def change(doc: Document) -> Document:
         nonlocal stored, used
-        sides = [e for e in doc.pot_entries if key and e.transfer_id == key]
-        if {(e.pot_id, e.amount_pence, e.on, e.note) for e in sides} == {
-            (pot_id, -value, when, note),
-            (to, value, when, note),
-        }:
-            stored = next(e.pot_id for e in sides if e.amount_pence < 0)
-            used = key
+        used = _sent_id(once, json.dumps([pot_id, to, value, when.isoformat(), note]))
+        sent = [e for e in doc.pot_entries if e.transfer_id == used and e.amount_pence < 0]
+        if sent:
+            stored = sent[0].pot_id
             return doc
         source, target = doc.pot(pot_id), doc.pot(to)
         if source is None:
@@ -1475,7 +1463,6 @@ def pot_transfer(
         balance = calc.pot_balance(doc, pot_id)
         if value > balance:
             raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
-        transfer_id = key if key and not sides else new_id()
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
@@ -1483,11 +1470,11 @@ def pot_transfer(
                 amount_pence=signed,
                 kind="adjustment",
                 note=note,
-                transfer_id=transfer_id,
+                transfer_id=used,
             )
             for pot, signed in ((source, -value), (target, value))
         ]
-        stored, used = source.id, transfer_id
+        stored = source.id
         return doc
 
     _apply(change)
