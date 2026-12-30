@@ -425,8 +425,10 @@ def pensions(
 
     A pot's value is current_pence and a defined-benefit scheme's yearly_projection_pence.
     change runs from the first valuation to the last. estimated_at_retirement_pence is the
-    app's rough lump sum at target_retirement_year. year_growth and assumed_growth_rate are
-    ratios (0.05 is 5%). out_of_date means the last valuation is over stale_after_days old.
+    app's rough lump sum at target_retirement_year. year_growth is worked out against the
+    valuation closest to a year before; a first one has only what was typed. It and
+    assumed_growth_rate are ratios (0.05 is 5%). out_of_date means the last valuation is over
+    stale_after_days old.
     archived is true for an account no longer kept up, and null otherwise: archived ones come
     last, are never out_of_date and are left out of the totals.
     """
@@ -434,8 +436,13 @@ def pensions(
     today = _today()
     accounts = [_account(doc, account, today) for account in calc.accounts_in_order(doc)]
     companies = {account.id: account.company for account in doc.wealth_accounts}
+    histories = {s.account_id: doc.snapshots_for(s.account_id) for s in doc.wealth_snapshots}
     snapshots = [
-        {**record(snapshot, SENT), "company": companies.get(snapshot.account_id)}
+        {
+            **record(snapshot, SENT),
+            "company": companies.get(snapshot.account_id),
+            "year_growth": calc.year_growth(histories[snapshot.account_id], snapshot),
+        }
         for snapshot in sorted(doc.wealth_snapshots[::-1], key=lambda s: s.as_of, reverse=True)
         if _within(snapshot.as_of, since, until)
     ]
@@ -535,7 +542,7 @@ def _account(doc: Document, account: WealthAccount, today: date) -> dict[str, An
             "fraction": change.fraction,
             "since": change.since,
         },
-        "estimated_at_retirement_pence": calc.projected_retirement_value(account, valued, today),
+        "estimated_at_retirement_pence": calc.projected_retirement_value(account, history, today),
         "last_updated": history[0].as_of if history else None,
         "out_of_date": calc.is_stale(account, history[0] if history else None, today),
     }

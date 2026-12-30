@@ -1304,9 +1304,10 @@ def test_recording_a_valuation_appends_rather_than_replaces(client, stored):
     latest = _latest(document, pension.id)
     assert latest.as_of == date(2026, 9, 20)
     assert latest.current_pence == 2_500_000
-    # Worked out from the account's history rather than typed in.
+    # Worked out from the account's history when shown, and never stored.
     expected = calc.annualised_growth(history, 2_500_000, date(2026, 9, 20))
-    assert latest.year_growth == pytest.approx(expected)
+    assert latest.year_growth is None
+    assert calc.year_growth(document.snapshots_for(pension.id), latest) == expected
 
 
 @pytest.mark.parametrize(
@@ -1337,7 +1338,7 @@ def test_a_valuation_whose_growth_means_nothing_still_saves(client, current, pen
     assert response.status_code == 200
     latest = _latest(reload(), account.id)
     assert latest.current_pence == pence
-    assert latest.year_growth is None
+    assert calc.year_growth(reload().snapshots_for(account.id), latest) is None
 
 
 def test_a_mistyped_valuation_can_be_deleted(client, stored):
@@ -1582,7 +1583,9 @@ def test_a_first_valuation_has_no_previous_figure_to_grow_from(client):
         f"/wealth/{account.id}/snapshot", data={"as_of": "2026-09-20", "current": "100"}
     )
     assert response.status_code == 200
-    assert _latest(reload(), account.id).year_growth is None
+    assert (
+        calc.year_growth(reload().snapshots_for(account.id), _latest(reload(), account.id)) is None
+    )
 
 
 # --- general ------------------------------------------------------------------

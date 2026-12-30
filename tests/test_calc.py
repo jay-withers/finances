@@ -419,7 +419,7 @@ def test_retirement_estimate_total_is_the_lump_sum_counterpart(doc: Document, to
             account_id=pension.id, as_of=today, current_pence=3_000_000, year_growth=0.05
         )
     )
-    expected = calc.projected_retirement_value(pension, doc.latest_snapshot(pension.id), today)
+    expected = calc.projected_retirement_value(pension, doc.snapshots_for(pension.id), today)
     assert calc.retirement_estimate_total(doc, today) == expected
     assert expected > 0
 
@@ -440,7 +440,7 @@ def test_projection_total_never_counts_an_estimated_pot_value(today: date):
 
     # The estimated account's own retirement value is computable...
     assert (
-        calc.projected_retirement_value(estimated, document.latest_snapshot(estimated.id), today)
+        calc.projected_retirement_value(estimated, document.snapshots_for(estimated.id), today)
         is not None
     )
     # ...but must not show up in the total of known figures.
@@ -530,7 +530,7 @@ def test_projected_retirement_value_compounds_the_observed_growth_rate(today: da
         account_id=account.id, as_of=today, current_pence=1_000_00, year_growth=0.05
     )
 
-    projected = calc.projected_retirement_value(account, latest, today)
+    projected = calc.projected_retirement_value(account, [latest], today)
 
     assert projected == round(1_000_00 * 1.05**10)
 
@@ -544,7 +544,7 @@ def test_projected_retirement_value_clamps_an_extreme_growth_rate(today: date, o
         account_id=account.id, as_of=today, current_pence=1_000_00, year_growth=observed_growth
     )
 
-    projected = calc.projected_retirement_value(account, latest, today)
+    projected = calc.projected_retirement_value(account, [latest], today)
 
     cap = settings().retirement_growth_cap
     capped_rate = cap if observed_growth > 0 else -cap
@@ -561,7 +561,7 @@ def test_projected_retirement_value_prefers_an_assumed_rate_over_the_observed_on
         account_id=account.id, as_of=today, current_pence=1_000_00, year_growth=0.09
     )
 
-    projected = calc.projected_retirement_value(account, latest, today)
+    projected = calc.projected_retirement_value(account, [latest], today)
 
     assert projected == round(1_000_00 * 1.04**10)
 
@@ -576,7 +576,7 @@ def test_projected_retirement_value_uses_the_assumed_rate_without_any_observed_g
     )
     latest = WealthSnapshot(account_id=account.id, as_of=today, current_pence=1_000_00)
 
-    projected = calc.projected_retirement_value(account, latest, today)
+    projected = calc.projected_retirement_value(account, [latest], today)
 
     assert projected == round(1_000_00 * 1.04**10)
 
@@ -589,7 +589,7 @@ def test_projected_retirement_value_clamps_an_extreme_assumed_rate(today: date):
     )
     latest = WealthSnapshot(account_id=account.id, as_of=today, current_pence=1_000_00)
 
-    projected = calc.projected_retirement_value(account, latest, today)
+    projected = calc.projected_retirement_value(account, [latest], today)
 
     cap = settings().retirement_growth_cap
     assert projected == round(1_000_00 * (1 + cap) ** 20)
@@ -616,12 +616,12 @@ def test_projected_retirement_value_is_none_without_enough_to_go_on(
     latest = WealthSnapshot(
         account_id=account.id, as_of=today, current_pence=current_pence, year_growth=year_growth
     )
-    assert calc.projected_retirement_value(account, latest, today) is None
+    assert calc.projected_retirement_value(account, [latest], today) is None
 
 
 def test_projected_retirement_value_is_none_with_no_snapshot_at_all(today: date):
     account = WealthAccount(company="A Fund", target_retirement_year=today.year + 10)
-    assert calc.projected_retirement_value(account, None, today) is None
+    assert calc.projected_retirement_value(account, [], today) is None
 
 
 def test_attention_flags_payday_renewal_and_stale_wealth(doc: Document):
@@ -974,7 +974,7 @@ def test_a_retirement_estimate_never_compounds_past_the_cap(
         company="x", target_retirement_year=today.year + years_ahead, assumed_growth_rate=rate
     )
     latest = WealthSnapshot(account_id=account.id, as_of=today, current_pence=current)
-    estimate = calc.projected_retirement_value(account, latest, today)
+    estimate = calc.projected_retirement_value(account, [latest], today)
 
     cap = settings().retirement_growth_cap
     assert estimate is not None

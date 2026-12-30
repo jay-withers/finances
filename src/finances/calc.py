@@ -840,8 +840,19 @@ def annualised_growth(
         return None
 
 
+def year_growth(history: list[WealthSnapshot], snapshot: WealthSnapshot) -> float | None:
+    """A valuation's growth, worked out from the ones before it.
+
+    With nothing before it, the figure stored with it: the spreadsheet's, typed by hand.
+    """
+    worked_out = None
+    if snapshot.current_pence is not None:
+        worked_out = annualised_growth(history, snapshot.current_pence, snapshot.as_of)
+    return snapshot.year_growth if worked_out is None else worked_out
+
+
 def projected_retirement_value(
-    account: WealthAccount, latest: WealthSnapshot | None, today: date
+    account: WealthAccount, history: list[WealthSnapshot], today: date
 ) -> int | None:
     """A rough pot value at retirement for a defined-contribution pension.
 
@@ -852,12 +863,13 @@ def projected_retirement_value(
     """
     if account.target_retirement_year is None:
         return None
+    latest = last_valued(history)
     if latest is None or latest.current_pence is None:
         return None
     rate = (
         account.assumed_growth_rate
         if account.assumed_growth_rate is not None
-        else latest.year_growth
+        else year_growth(history, latest)
     )
     if rate is None:
         return None
@@ -873,8 +885,7 @@ def retirement_estimate_total(doc: Document, today: date) -> int:
     """Combined `projected_retirement_value`, kept apart from `projection_total`."""
     total = 0
     for account in live_accounts(doc):
-        valued = last_valued(doc.snapshots_for(account.id))
-        estimate = projected_retirement_value(account, valued, today)
+        estimate = projected_retirement_value(account, doc.snapshots_for(account.id), today)
         if estimate is not None:
             total += estimate
     return total

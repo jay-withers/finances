@@ -306,7 +306,8 @@ class WealthSnapshot(BaseModel):
     as_of: date
     current_pence: int | None = None
     yearly_projection_pence: int | None = None
-    # A ratio, not a percentage: 0.2903 is 29.03%. See `calc.annualised_growth`.
+    # A ratio, not a percentage: 0.2903 is 29.03%. From the spreadsheet or an older
+    # release, and no longer written: read `calc.year_growth`.
     year_growth: float | None = None
 
 

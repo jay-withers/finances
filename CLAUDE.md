@@ -130,6 +130,10 @@ Container Apps in December 2026. Shaped like
 - **Moving a debt line to Money in asks first**, naming the details it deletes.
   The button posts the question back (`drop`), so a detail added since is asked
   about too.
+- **A pension's year growth is worked out when shown** (`calc.year_growth`), so
+  correcting a valuation corrects the forecast. `WealthSnapshot.year_growth` is
+  no longer written. Old documents hold it, and it is read only for a valuation
+  with none before it, which is where the spreadsheet's typed figure is.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

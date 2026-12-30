@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from test_forms import submit, visible
 
-from finances import store
+from finances import calc, store
 from finances.model import Document
 
 ADDS = {
@@ -147,12 +147,14 @@ def test_a_debt_sent_twice_opens_its_page_both_times(client):
 
 
 def test_a_valuation_sent_twice_keeps_the_growth_worked_out_first(client, stored):
-    path = f"/wealth/{stored.wealth_accounts[0].id}/snapshot"
+    account = stored.wealth_accounts[0].id
+    path = f"/wealth/{account}/snapshot"
     page = client.get(path).text
     growth = []
     for _ in range(2):
         submit(client, page, path, current="30000", as_of="2026-09-19")
-        growth.append(store.load()[0].wealth_snapshots[-1].year_growth)
+        history = store.load()[0].snapshots_for(account)
+        growth.append(calc.year_growth(history, history[0]))
     assert growth[0] is not None and growth[0] == growth[1]
 
 

@@ -576,7 +576,7 @@ def test_pensions_give_each_accounts_latest_figures(server, doc):
         "fraction": 132_100 / 2_367_900,
         "since": "2026-04-29",
     }
-    expected = calc.projected_retirement_value(pension, later, TODAY)
+    expected = calc.projected_retirement_value(pension, doc.snapshots_for(pension.id), TODAY)
     assert mine["estimated_at_retirement_pence"] == expected
     assert mine["out_of_date"] is False
     army = accounts["Army"]

@@ -2468,7 +2468,8 @@ def _account_row(doc: Document, account: WealthAccount, today: date) -> dict[str
         "stale": calc.is_stale(account, latest, today),
         "history": history,
         "sparkline": _sparkline(history),
-        "estimate": calc.projected_retirement_value(account, valued, today),
+        "estimate": calc.projected_retirement_value(account, history, today),
+        "growth": calc.year_growth(history, valued) if valued else None,
         "change": calc.valuation_change(history),
     }
 
@@ -2718,8 +2719,7 @@ def wealth_snapshot_add(
 ) -> Any:
     """Record this quarter's valuation, appended, never overwritten.
 
-    Year growth is worked out inside `change`, so a retry compares against the
-    same history. Every figure the account has must be given, or the totals
+    Every figure the account has must be given, or the totals
     would pass an old one off as today's.
     """
     # A day's leeway: the clock is UTC, an hour behind the household in summer.
@@ -2755,9 +2755,7 @@ def wealth_snapshot_add(
             current_pence=current_pence,
             yearly_projection_pence=projection_pence,
         )
-        # The growth is set after, as sent twice it would be worked out against itself.
-        if _add_once(doc.wealth_snapshots, snapshot, once) and current_pence is not None:
-            snapshot.year_growth = calc.annualised_growth(history, current_pence, when)
+        _add_once(doc.wealth_snapshots, snapshot, once)
         return doc
 
     _apply(change)
@@ -2768,7 +2766,8 @@ def wealth_snapshot_add(
 def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) -> Any:
     """Correct a mistyped valuation, matched on both ids so a stale form can't hit another.
 
-    Later snapshots' `year_growth` isn't recomputed.
+    Growth an older release worked out and stored goes too: with the valuation it came
+    from gone, `calc.year_growth` would take it for one typed in the spreadsheet.
     """
 
     stored = ""
@@ -2777,6 +2776,13 @@ def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) 
         nonlocal stored
         account = doc.account(account_id)
         stored = account.id if account else ""
+        history = doc.snapshots_for(account_id)
+        for s in history:
+            pence = s.current_pence
+            if pence is not None and s.year_growth == calc.annualised_growth(
+                history, pence, s.as_of
+            ):
+                s.year_growth = None
         doc.wealth_snapshots = [
             s
             for s in doc.wealth_snapshots

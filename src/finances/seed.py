@@ -189,7 +189,6 @@ def sample_document(today: date | None = None) -> Document:
             account_id=pension.id,
             as_of=today - timedelta(days=40),
             current_pence=4_210_000,
-            year_growth=0.081,
         ),
         # Older than the 90-day threshold, so the quarterly nudge shows.
         WealthSnapshot(

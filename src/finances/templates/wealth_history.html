@@ -5,11 +5,15 @@
 {% block body %}
 <table><tbody>
 {% for snapshot in row.history %}
+  {% set figures = [] %}
+  {% if snapshot.current_pence is not none %}{{ figures.append(snapshot.current_pence | money) or '' }}{% endif %}
+  {% if snapshot.yearly_projection_pence is not none %}{{ figures.append((snapshot.yearly_projection_pence | money) ~ ' a year') or '' }}{% endif %}
+  {% set shown = figures | join(' and ') or 'No figure' %}
   <tr>
     <td class="shrink muted">{{ snapshot.as_of.strftime('%-d %b %y') }}</td>
-    <td class="num">{{ snapshot.current_pence | money if snapshot.current_pence is not none else '—' }}</td>
+    <td class="num">{{ shown }}</td>
     <td class="shrink">
-      {{ delete_step(snapshot.as_of.strftime('%-d %b %y'), action='/wealth/' ~ account.id ~ '/snapshot/' ~ snapshot.id ~ '/delete' ~ query) }}
+      {{ delete_step(shown ~ ' from ' ~ snapshot.as_of.strftime('%-d %b %y'), action='/wealth/' ~ account.id ~ '/snapshot/' ~ snapshot.id ~ '/delete' ~ query) }}
     </td>
   </tr>
 {% else %}
