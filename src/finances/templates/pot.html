@@ -13,7 +13,7 @@
   <div class="figure">
     <div class="label">Monthly</div>
     <div class="value">
-      {% if pot.counts_toward_payday %}{{ pot.monthly_pence | money }}{% else %}&mdash;{% endif %}
+      {% if topped_up %}{{ pot.monthly_pence | money }}{% else %}&mdash;{% endif %}
     </div>
   </div>
 </div>

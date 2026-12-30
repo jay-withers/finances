@@ -196,6 +196,11 @@ class Line(BaseModel):
     def spent_on(self) -> Category:
         return self.group if self.group is not None else self.guessed_category
 
+    @property
+    def counted(self) -> bool:
+        """Whether money out counts it: not while switched off, nor a debt once paid off."""
+        return self.active and not (self.paid_off and self.spent_on == "debt")
+
 
 class Transfer(BaseModel):
     """One step of the payday transfer routine; `amount_pence = None` is the remainder."""

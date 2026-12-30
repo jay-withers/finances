@@ -349,7 +349,7 @@ def _saving(ends_on: date | None, saved: int = 30_000, owed: int | None = 90_000
         (60, "£600 left to pay — due in 60 days", False),
         (14, "£600 left to pay — due in 14 days", True),
         (0, "£600 left to pay — due today", True),
-        (-3, "£600 left to pay — was due 3 days ago", True),
+        (-3, "£600 left to pay — was due 3 days ago. Tick Paid off if it is", True),
     ],
 )
 def test_a_debt_pot_short_of_its_total_near_the_end_date_warns(days, detail, urgent):

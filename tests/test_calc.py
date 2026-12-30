@@ -1165,14 +1165,14 @@ def test_money_out_groups_by_category_biggest_first_and_other_last():
     assert [x.name for x in groups[2].lines] == ["Lloyds Fees", "Rent"]
 
 
-def test_active_only_leaves_out_inactive_lines_and_their_empty_heading():
+def test_counted_only_leaves_out_inactive_lines_and_their_empty_heading():
     doc = Document(
         outgoings=[
             Line(name="Mortgage", amount_pence=93_300),
             Line(name="Old gym", amount_pence=2_499, active=False),
         ]
     )
-    groups = calc.outgoings_by_category(doc, active_only=True)
+    groups = calc.outgoings_by_category(doc, counted_only=True)
     assert [g.category for g in groups] == ["housing"]
 
 

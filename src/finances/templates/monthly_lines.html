@@ -7,9 +7,10 @@
    edit mode. #}
 {% macro rows(lines) %}
   {% for line in lines %}
-    <tr class="{{ '' if line.active else 'dim' }}">
+    <tr class="{{ '' if (line.counted if side == 'outgoing' else line.active) else 'dim' }}">
       <td class="tap"><a href="/monthly/{{ line.id }}">{{ line.name or 'Unnamed line' }}</a>
-        {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}</td>
+        {% if not line.active %}<span class="muted">&middot; inactive</span>
+        {% elif side == 'outgoing' and not line.counted %}<span class="muted">&middot; paid off</span>{% endif %}</td>
       <td class="num">{{ line.amount_pence | money }}</td>
     </tr>
   {% else %}

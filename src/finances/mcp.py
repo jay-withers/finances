@@ -146,14 +146,20 @@ def money_in_and_out(limit: Limit = 100, offset: Offset = 0) -> str:
 
     Money out comes by category as In / Out lists it, with by_category each one's monthly
     total; category_guessed means the line's name chose it. funds_payday says whether a line
-    of money in pays for the payday transfers. A debt line can carry what is owed, its end
+    of money in pays for the payday transfers. counted says whether a line is in the totals: not
+    an inactive one, nor a debt marked paid_off. A debt line can carry what is owed, its end
     date, the pot saving to clear it and a typed "left now" (left_pence, as of left_on).
     """
     doc = _doc()
     groups = calc.outgoings_by_category(doc)
     income = [{**record(line, SENT), "funds_payday": line.funds_payday} for line in doc.income]
     outgoings = [
-        {**record(line, SENT), "category": group.label, "category_guessed": line.group is None}
+        {
+            **record(line, SENT),
+            "category": group.label,
+            "category_guessed": line.group is None,
+            "counted": line.counted,
+        }
         for group in groups
         for line in group.lines
     ]
@@ -246,7 +252,8 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
     """Every savings pot with its balance, fullest first and archived ones last.
 
     purpose is bills, savings, spends or debt; a debt pot can carry what it must clear and by
-    when. A pot topped up at payday (counts_toward_payday) gets monthly_pence. trend is a live
+    when. topped_up says whether payday puts monthly_pence in it: counts_toward_payday,
+    unless it is archived or its debt is paid off. trend is a live
     pot's average month over the last twelve full months (fewer for a newer pot), with how
     many months it lasts at that rate if shrinking and a verdict: overdrawn, empty, running
     down, new, growing or steady. An entry dated ahead is left out of balance_pence until its
@@ -255,6 +262,7 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
     doc = _doc()
     today = _today()
     coming = calc.still_to_come(doc, today)
+    topped_up = calc.payday_pots(doc)
     balances = calc.pot_balances(doc, today)
     trends = {health.pot.id: health for health in calc.pot_health(doc, today)}
     pots = sorted(doc.pots, key=lambda p: (p.archived, -balances[p.id], p.name))
@@ -262,6 +270,7 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
         {
             **record(pot, SENT),
             "purpose": pot.purpose,
+            "topped_up": pot in topped_up,
             "balance_pence": balances[pot.id],
             "still_to_come_pence": coming.get(pot.id, 0),
             "trend": _trend(trends.get(pot.id)),

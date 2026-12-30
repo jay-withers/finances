@@ -108,8 +108,17 @@ def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
 
 
 def payday_pots(doc: Document) -> list[Pot]:
-    """The pots a payday run tops up, in display order; not the general savings pot."""
-    return [p for p in doc.pots if p.counts_toward_payday and not p.archived]
+    """The pots a payday run tops up, in display order; not the general savings pot, nor
+    one whose debt is paid off."""
+    live = [p for p in doc.pots if not p.archived]
+    links = _links(doc, [p for p in live if pot_part(p) == "debt"])
+    cleared = {pot.id: bool(line.paid_off) for line, pot in links}
+    return [
+        p
+        for p in live
+        if p.counts_toward_payday
+        and not cleared.get(p.id, bool(p.paid_off) and pot_part(p) == "debt")
+    ]
 
 
 def pots_monthly_total(doc: Document) -> int:
@@ -335,7 +344,7 @@ def payday_remainder(doc: Document, top_ups: int | None = None) -> int:
 def summary(doc: Document) -> Summary:
     """Money in, money out, what is committed, and what is left, from every active income line."""
     income = sum(line.amount_pence for line in doc.income if line.active)
-    active_out = [line for line in doc.outgoings if line.active]
+    active_out = [line for line in doc.outgoings if line.counted]
     outgoings = sum(line.amount_pence for line in active_out)
     parts: dict[Part, int] = dict.fromkeys(PLAN_PARTS, 0)
     for line in active_out:
@@ -384,7 +393,7 @@ def plan_breakdown(doc: Document, part: str) -> list[PlanItem]:
     items = [
         PlanItem(x.name, x.amount_pence, f"/monthly/{x.id}")
         for x in doc.outgoings
-        if x.active and x.spent_on == part
+        if x.counted and x.spent_on == part
     ]
     items += [
         PlanItem(p.name, p.monthly_pence * tracking, f"/pots/{p.id}")
@@ -474,19 +483,19 @@ class CategoryGroup:
     lines: list[Line]
 
 
-def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[CategoryGroup]:
+def outgoings_by_category(doc: Document, *, counted_only: bool = False) -> list[CategoryGroup]:
     """Money out grouped by category, biggest first, "Other" then all-inactive ones last.
     Sums to `summary(doc).outgoings`."""
     groups: dict[Category, list[Line]] = {c: [] for c in CATEGORIES}
     for line in doc.outgoings:
-        if line.active or not active_only:
+        if line.counted or not counted_only:
             groups[line.spent_on].append(line)
     result = [
         CategoryGroup(
             category,
             CATEGORY_LABELS[category],
-            sum(x.amount_pence for x in lines if x.active),
-            sorted(lines, key=lambda x: (not x.active, -x.amount_pence, x.name)),
+            sum(x.amount_pence for x in lines if x.counted),
+            sorted(lines, key=lambda x: (not x.counted, -x.amount_pence, x.name)),
         )
         for category, lines in groups.items()
         if lines
@@ -494,7 +503,7 @@ def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[C
     return sorted(
         result,
         key=lambda g: (
-            not any(x.active for x in g.lines),
+            not any(x.counted for x in g.lines),
             g.category == "other",
             -g.amount_pence,
             CATEGORIES.index(g.category),
@@ -515,18 +524,23 @@ def holds_pot(line: Line) -> bool:
     return line.active and line.spent_on == "debt"
 
 
+def _links(doc: Document, pots: list[Pot]) -> list[tuple[Line, Pot]]:
+    """Each debt line with the pot of `pots` it is linked to; a pot goes to its first line."""
+    free = {p.id: p for p in pots}
+    return [
+        (line, free.pop(line.pot_id))
+        for line in doc.outgoings
+        if holds_pot(line) and line.pot_id in free
+    ]
+
+
 def linked_pots(doc: Document, today: date) -> dict[str, Pot]:
     """The pot saving to clear each linked debt line, by line id.
 
     A link from an inactive or non-debt line, or to a pot not listed as debt,
     is ignored.
     """
-    free = {p.id: p for p in debt_pots(doc, today)}
-    links = {}
-    for line in doc.outgoings:
-        if holds_pot(line) and line.pot_id in free:
-            links[line.id] = free.pop(line.pot_id)
-    return links
+    return {line.id: pot for line, pot in _links(doc, debt_pots(doc, today))}
 
 
 def payments_between(day: int, after: date, until: date) -> int:
@@ -977,22 +991,41 @@ class Attention:
 
 
 def _debt_warnings(doc: Document, today: date) -> list[Item]:
-    """Debts being saved for that are short and due, soonest first."""
+    """Debts being saved for that are short and due, and any past its end date that isn't
+    marked paid off, soonest first."""
+    monthly = {item.href: item.amount_pence for item in plan_breakdown(doc, "debt")}
     due = []
+    ended: list[tuple[int, Item]] = []
     for debt in debts(doc, today):
-        # A debt only paid monthly clears itself.
-        if debt.pot is None or debt.ends_on is None or not debt.left:
+        terms = debt.line or debt.pot
+        if terms is None or debt.ends_on is None or debt.paid_off:
             continue
         days = (debt.ends_on - today).days
-        if days <= settings().default_notice_days:
-            wanted = "left to pay" if debt.left_now is None else "still to find"
-            name = debt.line.name if debt.line else debt.pot.name
-            href = f"/monthly/{debt.line.id}" if debt.line else f"/pots/{debt.pot.id}"
-            due.append((days, name, debt.left, wanted, href))
+        # The page with the Paid off tick.
+        tick = f"/monthly/{debt.line.id}" if debt.line else f"/pots/{terms.id}/edit"
+        # A debt only paid monthly clears itself.
+        if debt.pot is not None and debt.left:
+            if days <= settings().default_notice_days:
+                wanted = "left to pay" if debt.left_now is None else "still to find"
+                href = tick if days < 0 or debt.line else f"/pots/{terms.id}"
+                due.append((days, terms.name, debt.left, wanted, href))
+        elif days < 0 and (debt.line is None or debt.line.active):
+            counting = sum(
+                monthly.get(href, 0)
+                for href in (
+                    f"/monthly/{debt.line.id}" if debt.line else "",
+                    f"/pots/{debt.pot.id}" if debt.pot else "",
+                )
+            )
+            detail = f"ended {debt.ends_on:%-d %b %Y}"
+            if counting:
+                detail += f", {format_money(counting)} a month still counted"
+            title = f"Is {terms.name} paid off?"
+            ended.append((days, Item(title=title, detail=detail, href=tick, debt=True)))
     items = []
     for days, name, left, wanted, href in sorted(due):
         if days < 0:
-            when = f"was due {plural(-days, 'day')} ago"
+            when = f"was due {plural(-days, 'day')} ago. Tick Paid off if it is"
         elif days == 0:
             when = "due today"
         else:
@@ -1006,7 +1039,7 @@ def _debt_warnings(doc: Document, today: date) -> list[Item]:
                 debt=True,
             )
         )
-    return items
+    return items + [item for _, item in sorted(ended, key=lambda pair: pair[0])]
 
 
 def attention(doc: Document, today: date) -> Attention:

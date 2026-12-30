@@ -1217,12 +1217,8 @@ def _pot_name(pot: Pot) -> str:
     return pot.name or "Unnamed pot"
 
 
-def _savings_tile(pot: Pot, balance: int, coming: int) -> Tile:
-    details = [
-        f"{format_money(pot.monthly_pence)} a month"
-        if pot.counts_toward_payday and not pot.archived
-        else "not topped up"
-    ]
+def _savings_tile(pot: Pot, balance: int, coming: int, topped_up: bool) -> Tile:
+    details = [f"{format_money(pot.monthly_pence)} a month" if topped_up else "not topped up"]
     if coming:
         details.insert(0, calc.coming_text(coming))
     if balance < 0:
@@ -1246,8 +1242,9 @@ def pots_page(request: Request) -> Any:
     today = _today()
     coming = calc.still_to_come(doc, today)
     balances = calc.pot_balances(doc, today)
+    topped_up = calc.payday_pots(doc)
     held = sorted(calc.held_pots(doc, today), key=lambda p: balances[p.id], reverse=True)
-    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id, 0)) for p in held]
+    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id, 0), p in topped_up) for p in held]
     if months := [m for m in calc.pots_ledger_months(doc, today) if not m.to_come]:
         newest = months[0]
         tiles.append(
@@ -1383,7 +1380,7 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
             " \u00b7 ".join(
                 [
                     f"{format_money(pot.monthly_pence)} a month"
-                    if pot.counts_toward_payday and not pot.archived
+                    if pot in calc.payday_pots(doc)
                     else "not topped up",
                     "archived" if pot.archived else pot.purpose,
                 ]
@@ -1414,6 +1411,7 @@ def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> A
             "balance": calc.pot_balance(doc, pot.id, today),
             "coming": calc.still_to_come(doc, today).get(pot.id, 0),
             "is_debt": calc.pot_part(pot) == "debt",
+            "topped_up": pot in calc.payday_pots(doc),
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
             "tiles": _pot_tiles(doc, pot, today, query),
             **context,

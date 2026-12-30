@@ -82,7 +82,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     totals = calc.summary(doc)
     recent = calc.recent_movements(doc, today)
     income = _income_parts(doc, totals)
-    groups = calc.outgoings_by_category(doc, active_only=True)
+    groups = calc.outgoings_by_category(doc, counted_only=True)
 
     if state.items:
         subject = f"Finances — {len(state.items)} thing(s) need attention"

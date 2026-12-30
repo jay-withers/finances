@@ -66,7 +66,10 @@ Container Apps in December 2026. Shaped like
   Debt pots have no override: their ledger is the truth. A link from an inactive or non-debt line, or to a pot that isn't
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
   from another. Paying off can't be worked out (a pot spent on the debt looks
-  unsaved), so `paid_off` is ticked, stored as None when not.
+  unsaved), so `paid_off` is ticked, stored as None when not. Ticked, the line
+  leaves every total (`Line.counted`) and its pot, or a debt pot ticked itself,
+  leaves payday (`calc.payday_pots`). Past the end date a debt keeps counting,
+  and Today asks, until someone ticks it.
 - **A typed figure with no end date may move its payment day.** The day comes
   from `left_on`, so re-basing after an edit (a month-end date, or a line
   switched back on) can shift it. Only a figure and a date are stored.

@@ -52,7 +52,7 @@
   <tbody>
   {% for debt in line_debts %}
     {% set line, pot = debt.line, debt.pot %}
-    <tr{% if not line.active %} class="dim"{% endif %}>
+    <tr{% if not line.counted %} class="dim"{% endif %}>
       <td class="{{ 'name' if pot else 'tap' }}">
         <a href="/monthly/{{ line.id }}?from=debt"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}

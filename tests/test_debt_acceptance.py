@@ -306,7 +306,7 @@ def test_a_short_pot_warns_inside_the_notice_window(client, offset, due):
 
 @pytest.mark.parametrize(
     ("saved", "owed", "ends_on"),
-    [(100_000, "1000", 1), (200_000, "1000", -1), (0, "", 1), (0, "1000", None)],
+    [(100_000, "1000", 1), (0, "", 1), (0, "1000", None)],
 )
 def test_no_warning_when_covered_or_not_known(client, saved, owed, ends_on):
     pot_id = add_pot(saved=saved)
@@ -322,8 +322,8 @@ def test_a_pot_no_longer_debt_stops_warning(client, change):
     assert warnings(client, "Kitchen pot") == (False, False)
 
 
-@pytest.mark.parametrize("days", [-1, 0, 1])
-def test_a_monthly_debt_never_warns(client, days):
+@pytest.mark.parametrize("days", [0, 1])
+def test_a_monthly_debt_never_warns_before_its_end_date_has_passed(client, days):
     line_id = add_line()
     save_line(client, line_id, owed="1000", ends_on=_ends_in(days))
     assert warnings(client, "IKEA kitchen") == (False, False)
