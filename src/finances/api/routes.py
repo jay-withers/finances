@@ -6,6 +6,7 @@ id or reading the clock must do so inside it.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
@@ -57,6 +58,7 @@ templates.env.globals["csrf_token"] = csrf.token
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
 templates.env.globals["category_labels"] = CATEGORY_LABELS
 templates.env.globals["form_at"] = forms.form_at
+templates.env.globals["new_id"] = new_id
 
 
 def _unbroken(text: str) -> str:
@@ -253,6 +255,24 @@ def _apply(change: Any) -> None:
         store.update(change)
     except store.ConflictError as exc:
         raise ConflictResponse(str(exc)) from exc
+
+
+def _add_once[T: (Pot, PotEntry, Line, Renewal, WealthAccount, WealthSnapshot)](
+    things: list[T], thing: T, page: str
+) -> bool:
+    """Append `thing` unless the `page` it was typed on already added the same; whether it did.
+
+    `page` is the id its form was given. The stored id is made from that and what was
+    typed, so sending it again matches while a change, as after the browser's Back,
+    doesn't. Without one it is always added.
+    """
+    if _ID.fullmatch(page):
+        typed = page + thing.model_dump_json(exclude={"id"})
+        thing.id = hashlib.sha256(typed.encode()).hexdigest()[:8]
+        if any(t.id == thing.id for t in things):
+            return False
+    things.append(thing)
+    return True
 
 
 @dataclass(frozen=True)
@@ -1249,6 +1269,7 @@ def pot_add(
     name: str = Form(default=""),
     monthly: str = Form(default=""),
     purpose: str = Form(default="savings"),
+    once: str = Form(default=""),
 ) -> Any:
     chosen = _purpose(purpose)
     title = forms.name(name, "A pot")
@@ -1257,7 +1278,7 @@ def pot_add(
     def change(doc: Document) -> Document:
         pot = Pot(name=title, monthly_pence=pence)
         pot.set_purpose(chosen)
-        doc.pots.append(pot)
+        _add_once(doc.pots, pot, once)
         return doc
 
     _apply(change)
@@ -1335,6 +1356,7 @@ def pot_entry(
     kind: str = Form(default="deposit"),
     on: str = Form(default=""),
     note: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     """Record a deposit or a spend. A spend is stored negative whatever sign was typed."""
     value = abs(forms.amount(amount))
@@ -1350,15 +1372,14 @@ def pot_entry(
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
         stored = pot.id
-        doc.pot_entries.append(
-            PotEntry(
-                pot_id=pot.id,
-                on=when,
-                amount_pence=signed,
-                kind="spend" if kind == "spend" else "deposit",
-                note=note.strip(),
-            )
+        entry = PotEntry(
+            pot_id=pot.id,
+            on=when,
+            amount_pence=signed,
+            kind="spend" if kind == "spend" else "deposit",
+            note=note.strip(),
         )
+        _add_once(doc.pot_entries, entry, once)
         return doc
 
     _apply(change)
@@ -1840,6 +1861,7 @@ def monthly_add(
     category: str = Form(default=""),
     purpose: str = Form(default=""),
     debt: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     if kind == "income":
         group = None
@@ -1852,20 +1874,25 @@ def monthly_add(
     pence = forms.amount(amount) if kind == "income" else forms.amount_out(amount, "Money out")
 
     opens = _SIDES["income" if kind == "income" else "outgoing"][0]
+    added = ""
 
     def change(doc: Document) -> Document:
-        nonlocal opens
+        nonlocal added
         line = Line(name=title, amount_pence=pence)
         if kind == "income":
-            doc.income.append(line)
+            _add_once(doc.income, line, once)
         else:
             line.set_group(group)
-            doc.outgoings.append(line)
-            if line.spent_on == "debt":
-                opens = f"/monthly/{line.id}"
+            _add_once(doc.outgoings, line, once)
+        added = line.id
         return doc
 
     _apply(change)
+    # A debt has more to fill in. The address is read back from the document, never what came in.
+    held, _generation = store.load()
+    line = next((x for x in held.outgoings if x.id == added), None)
+    if line is not None and line.spent_on == "debt":
+        opens = f"/monthly/{line.id}"
     return _done(request, opens, "added")
 
 
@@ -1981,22 +2008,22 @@ def renewal_add(
     expires_on: str = Form(default=""),
     rolling: str = Form(default=""),
     comment: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     # Its name is the only way into its page.
     title = forms.name(kind, "A renewal")
     expires = _expiry(expires_on, rolling)
 
     def change(doc: Document) -> Document:
-        doc.renewals.append(
-            Renewal(
-                kind=title,
-                company=company.strip(),
-                expires_on=expires,
-                rolling=bool(rolling),
-                comment=comment.strip(),
-                line_id=_renewal_link(doc, posted.get("line_id", "")),
-            )
+        renewal = Renewal(
+            kind=title,
+            company=company.strip(),
+            expires_on=expires,
+            rolling=bool(rolling),
+            comment=comment.strip(),
+            line_id=_renewal_link(doc, posted.get("line_id", "")),
         )
+        _add_once(doc.renewals, renewal, once)
         return doc
 
     _apply(change)
@@ -2333,17 +2360,17 @@ def wealth_account_add(
     company: str = Form(default=""),
     notes: str = Form(default=""),
     still_contributing: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     title = forms.name(company, "An account")
 
     def change(doc: Document) -> Document:
-        doc.wealth_accounts.append(
-            WealthAccount(
-                company=title,
-                notes=notes.strip(),
-                still_contributing=bool(still_contributing),
-            )
+        account = WealthAccount(
+            company=title,
+            notes=notes.strip(),
+            still_contributing=bool(still_contributing),
         )
+        _add_once(doc.wealth_accounts, account, once)
         return doc
 
     _apply(change)
@@ -2399,6 +2426,7 @@ def wealth_snapshot_add(
     as_of: str = Form(default=""),
     current: str = Form(default=""),
     projection: str = Form(default=""),
+    once: str = Form(default=""),
 ) -> Any:
     """Record this quarter's valuation, appended, never overwritten.
 
@@ -2433,19 +2461,15 @@ def wealth_snapshot_add(
         ):
             if newest and figure is None and before is not None:
                 raise InvalidInput(f"The last valuation had a {what}. Type one, or 0.")
-        doc.wealth_snapshots.append(
-            WealthSnapshot(
-                account_id=account_id,
-                as_of=when,
-                current_pence=current_pence,
-                yearly_projection_pence=projection_pence,
-                year_growth=(
-                    calc.annualised_growth(history, current_pence, when)
-                    if current_pence is not None
-                    else None
-                ),
-            )
+        snapshot = WealthSnapshot(
+            account_id=account_id,
+            as_of=when,
+            current_pence=current_pence,
+            yearly_projection_pence=projection_pence,
         )
+        # The growth is set after, as sent twice it would be worked out against itself.
+        if _add_once(doc.wealth_snapshots, snapshot, once) and current_pence is not None:
+            snapshot.year_growth = calc.annualised_growth(history, current_pence, when)
         return doc
 
     _apply(change)

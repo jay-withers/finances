@@ -228,7 +228,12 @@
 {% set up = way_back or ('/', 'Home') %}
 {% block back %}<a class="back" href="{{ up[0] }}"><span class="arrow">&larr;</span> {{ up[1] }}</a>{% endblock %}
 {% set said = notice(request, doc) %}
-{% if said %}<p class="problem saved" role="status">{{ said }}</p>{% endif %}
+{% if said %}
+<p class="problem saved" role="status">{{ said }}</p>
+<script nonce="{{ request.state.csp_nonce }}">
+  sessionStorage.setItem("confirmed", sessionStorage.getItem("sent") || "");
+</script>
+{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>
