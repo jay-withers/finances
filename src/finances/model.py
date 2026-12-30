@@ -198,8 +198,9 @@ class Line(BaseModel):
 
     @property
     def counted(self) -> bool:
-        """Whether money out counts it: not while switched off, nor a debt once paid off."""
-        return self.active and not (self.paid_off and self.spent_on == "debt")
+        """Whether money out counts it: not while switched off, nor once paid off, whatever
+        its category is by then."""
+        return self.active and not self.paid_off
 
 
 class Transfer(BaseModel):

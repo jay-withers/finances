@@ -65,9 +65,10 @@ Container Apps in December 2026. Shaped like
   off, pot) re-bases the two (`calc.standing_left`), so past payments stand.
   Debt pots have no override: their ledger is the truth. A link from an inactive or non-debt line, or to a pot that isn't
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
-  from another. Paying off can't be worked out (a pot spent on the debt looks
+  from another. A paid-off line's link still counts then, until another debt
+  takes the pot, or its top-up would start again. Paying off can't be worked out (a pot spent on the debt looks
   unsaved), so `paid_off` is ticked, stored as None when not. Ticked, the line
-  leaves every total (`Line.counted`) and its pot, or a debt pot ticked itself,
+  leaves every total (`Line.counted`), whatever its category becomes, and its pot, or a debt pot ticked itself,
   leaves payday (`calc.payday_pots`). Past the end date a debt keeps counting,
   and Today asks, until someone ticks it.
 - **A typed figure with no end date may move its payment day.** The day comes

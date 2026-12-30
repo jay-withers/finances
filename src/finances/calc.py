@@ -525,20 +525,21 @@ def holds_pot(line: Line) -> bool:
 
 
 def _links(doc: Document, pots: list[Pot]) -> list[tuple[Line, Pot]]:
-    """Each debt line with the pot of `pots` it is linked to; a pot goes to its first line."""
+    """Each debt line with the pot of `pots` it is linked to; a pot goes to its first line.
+
+    One no line holds stays with a paid-off line that did, or its top-up would start again.
+    """
     free = {p.id: p for p in pots}
-    return [
-        (line, free.pop(line.pot_id))
-        for line in doc.outgoings
-        if holds_pot(line) and line.pot_id in free
-    ]
+    lines = [x for x in doc.outgoings if holds_pot(x)]
+    lines += [x for x in doc.outgoings if x.paid_off and not holds_pot(x)]
+    return [(line, free.pop(line.pot_id)) for line in lines if line.pot_id in free]
 
 
 def linked_pots(doc: Document, today: date) -> dict[str, Pot]:
     """The pot saving to clear each linked debt line, by line id.
 
-    A link from an inactive or non-debt line, or to a pot not listed as debt,
-    is ignored.
+    A link from an inactive or non-debt line that isn't paid off, or to a pot not
+    listed as debt, is ignored.
     """
     return {line.id: pot for line, pot in _links(doc, debt_pots(doc, today))}
 
@@ -693,10 +694,12 @@ def line_debt(doc: Document, line: Line, today: date) -> Debt:
 
 
 def debts(doc: Document, today: date) -> list[Debt]:
-    """Every debt once: lines (inactive too) in In / Out's order, then unlinked pots."""
+    """Every debt once: lines (inactive too) in In / Out's order, any paid off from another
+    category whose pot is still linked, then unlinked pots."""
     balances = pot_balances(doc, today)
     links = linked_pots(doc, today)
     lines = next((g.lines for g in outgoings_by_category(doc) if g.category == "debt"), [])
+    lines = lines + [x for x in doc.outgoings if x.id in links and x.spent_on != "debt"]
     found = []
     for line in lines:
         pot = links.get(line.id)
@@ -1072,8 +1075,8 @@ def attention(doc: Document, today: date) -> Attention:
             detail = f"{renewal.company} — {detail}"
         if line := renewal_line(doc, renewal):
             detail = f"{detail} \u00b7 {format_money(line.amount_pence)} a month"
-            if not line.active:
-                detail = f"{detail}, inactive"
+            if line.paid_off or not line.active:
+                detail += ", paid off" if line.paid_off else ", inactive"
         href = f"/renewals/{renewal.id}"
         items.append(Item(title=renewal.kind, detail=detail, href=href, urgent=days <= 14))
 

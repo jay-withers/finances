@@ -57,7 +57,7 @@
         <a href="/monthly/{{ line.id }}?from=debt"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}
         <div class="terms">
-          {% if debt.paid_off and line.active %}
+          {% if debt.paid_off and (line.active or pot) %}
             {{ paid_off(debt) }}
           {% elif pot %}
             {% set typed = debt.left_now is not none %}

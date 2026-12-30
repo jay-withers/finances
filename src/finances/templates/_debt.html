@@ -12,6 +12,10 @@
              value="{{ form.value('ends_on', boxes.ends_on) }}">
     </div>
   </div>
+  {{ paid_off_tick(form, boxes) }}
+{% endmacro %}
+
+{% macro paid_off_tick(form, boxes) %}
   <input type="hidden" name="has_paid_off" value="1">
   <div class="field">
     <label class="tick"><input type="checkbox" name="paid_off" value="1"

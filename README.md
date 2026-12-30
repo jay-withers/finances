@@ -38,7 +38,7 @@ It exists to make the recurring jobs quicker and harder to forget:
   as one, and Today warns as the end nears if the pot is short; with Left now,
   the pot's target is what will still be owed on the end date. Tick a debt
   Paid off once it is cleared: its monthly payment, and its pot's top-up, stop
-  counting until it is unticked. Today asks about one past its end date.
+  counting until it is unticked, whatever else changes on the line. Today asks about one past its end date.
 - **Renewals** — see what is coming up for renewal without opening anything.
   Debts and their end dates are tracked under Debt, not here. A renewal can be
   linked to the money-out line that pays for it: each then shows the other, and

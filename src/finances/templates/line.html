@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
 {% from "_form.html" import delete_step, opened_with, problem %}
-{% from "_debt.html" import debt_terms %}
+{% from "_debt.html" import debt_terms, paid_off_tick %}
 {% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
 {% block body %}
@@ -77,6 +77,8 @@
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the
         Debt purpose on <a href="/pots">Savings</a>.</p>
     {% endif %}
+  {% elif boxes.paid_off %}
+    {{ paid_off_tick(form, boxes) }}
   {% endif %}
   <button type="submit">Save</button>
   {% if form.part == 'drop' %}

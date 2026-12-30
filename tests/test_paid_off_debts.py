@@ -13,6 +13,7 @@ from finances import calc, digest, mcp
 from finances.model import Line, Pot
 
 TODAY = date(2026, 9, 20)
+LOAN = "/monthly/aaaaaaaa"
 
 
 @pytest.fixture(autouse=True)
@@ -68,9 +69,19 @@ def test_paid_off_stops_the_payment_counting_everywhere_and_unticking_brings_it_
     assert set(shown().values()) == {True}, shown()
 
 
-def test_paid_off_means_nothing_on_a_line_that_is_no_longer_a_debt(loan):
-    save(lambda d: d.outgoings[-1].__dict__.update(paid_off=True, group="housing"))
+def box_shown(client) -> bool:
+    return any(n == "paid_off" for f in open_page(client, LOAN).forms for n, _, _ in f.fields)
+
+
+@pytest.mark.parametrize("change", [{"category": "housing"}, {"category": "guess", "name": "Red"}])
+def test_a_paid_off_line_stays_out_whatever_its_category_until_unticked(loan, change):
+    tick(loan)
+    press(loan, LOAN, f"{LOAN}/edit", **change)
+    assert calc.summary(reload()).outgoings == 1_000_00
+    assert box_shown(loan)
+    tick(loan, on=False)
     assert calc.summary(reload()).outgoings == 1_200_00
+    assert not box_shown(loan)
 
 
 def clearing(document) -> None:
@@ -99,6 +110,42 @@ def test_a_paid_off_lines_pot_stops_too(loan):
     tick(loan)
     assert "Monthly £0" in open_page(loan, "/debt").text
     assert "Clearing" not in open_page(loan, "/payday").text
+
+
+@pytest.mark.parametrize("change", [{"untick": ("active",)}, {"category": "housing"}])
+def test_a_paid_off_lines_pot_stays_stopped_when_the_line_changes(loan, change):
+    save(clearing)
+    save(lambda d: d.outgoings[-1].__dict__.update(pot_id="bbbbbbbb"))
+    save(lambda d: d.pots[-1].__dict__.update(ends_on=date(2026, 9, 5), owed_pence=500_00))
+    tick(loan)
+    press(loan, LOAN, f"{LOAN}/edit", **change)
+    assert "Clearing" not in open_page(loan, "/payday").text
+    debt = open_page(loan, "/debt").text
+    assert "Monthly £0" in debt and "Pot: Clearing" in debt and "Paid off" in debt
+    assert "Still to find" not in debt
+    assert "Linked to Car loan" in open_page(loan, "/pots/bbbbbbbb").text
+    assert ask(reload()) == []
+
+
+def test_a_pot_given_to_another_debt_is_topped_up_again(loan):
+    save(clearing)
+    save(lambda d: d.outgoings[-1].__dict__.update(pot_id="bbbbbbbb", paid_off=True, active=False))
+    save(lambda d: d.outgoings.append(Line(id="cccccccc", name="Card", group="debt")))
+    press(loan, "/monthly/cccccccc", "/monthly/cccccccc/edit", pot_id="bbbbbbbb")
+    assert "Clearing" in open_page(loan, "/payday").text
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_a_renewal_linked_to_a_paid_off_debt_says_so(loan, active):
+    def link(document) -> None:
+        document.outgoings[-1].__dict__.update(paid_off=True, active=active)
+        document.renewals[0].line_id = "aaaaaaaa"
+        document.renewals[0].expires_on = date(2026, 9, 25)
+
+    save(link)
+    assert "£200 a month, paid off" in open_page(loan, "/today").text
+    renewal = reload().renewals[0].id
+    assert "£200 a month · paid off" in open_page(loan, f"/renewals/{renewal}").text
 
 
 def ask(document, today: date = TODAY) -> list[tuple[str, str, str]]:

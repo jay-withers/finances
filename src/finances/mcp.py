@@ -147,7 +147,7 @@ def money_in_and_out(limit: Limit = 100, offset: Offset = 0) -> str:
     Money out comes by category as In / Out lists it, with by_category each one's monthly
     total; category_guessed means the line's name chose it. funds_payday says whether a line
     of money in pays for the payday transfers. counted says whether a line is in the totals: not
-    an inactive one, nor a debt marked paid_off. A debt line can carry what is owed, its end
+    an inactive one, nor one marked paid_off. A debt line can carry what is owed, its end
     date, the pot saving to clear it and a typed "left now" (left_pence, as of left_on).
     """
     doc = _doc()
