@@ -27,6 +27,13 @@ Container Apps in December 2026. Shaped like
   it kept pot contributions in two places. Never add a stored total.
 - **Pots own a ledger; a balance is the sum of its entries.** The spreadsheet's
   month-end balances were imported as one `opening` entry per pot.
+- **An entry counts from its own day** (`calc.counts`, the only place that says
+  so). Until then every balance leaves it out and shows it beside, from
+  `calc.still_to_come`, in and out apart (`all_still_to_come` for every pot
+  together, without transfers): so a balance needs `today`, a ledger lists it apart, and
+  a pot with one can't be archived. A transfer may move only the pot's
+  lowest balance from its date on (`calc.movable`), so it never shorts an entry
+  booked after it.
 - **Ids are short random strings** (`new_id()`), not sequential, so two tabs
   can't mint the same id.
 - **A money-out line's category is `Line.group`, not `Line.category`.**
@@ -60,8 +67,13 @@ Container Apps in December 2026. Shaped like
   off, pot) re-bases the two (`calc.standing_left`), so past payments stand.
   Debt pots have no override: their ledger is the truth. A link from an inactive or non-debt line, or to a pot that isn't
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
-  from another. Paying off can't be worked out (a pot spent on the debt looks
-  unsaved), so `paid_off` is ticked, stored as None when not.
+  from another. A paid-off line's link still counts then, until another debt
+  takes the pot or it is unlinked, or its top-up would start again. Deleting the
+  line does start it, and its confirm step says so. Paying off can't be worked out (a pot spent on the debt looks
+  unsaved), so `paid_off` is ticked, stored as None when not. Ticked, the line
+  leaves every total (`Line.counted`), whatever its category becomes, and its pot, or a debt pot ticked itself,
+  leaves payday (`calc.payday_pots`). Past the end date a debt keeps counting,
+  and Today asks, until someone ticks it.
 - **A typed figure with no end date may move its payment day.** The day comes
   from `left_on`, so re-basing after an edit (a month-end date, or a line
   switched back on) can shift it. Only a figure and a date are stored.
@@ -122,6 +134,23 @@ Container Apps in December 2026. Shaped like
   stored is answered "nothing added", unless the page's script says it was a
   second tap (`again`). A new add form needs the macro, `AddedOnce` in its
   route, and `once` passed to `_done`.
+- **An edit page saves only the boxes changed on it.** It posts what it was opened
+  with (`loaded`, from the route's `_…_boxes`), and `forms.merged` keeps what is
+  stored now for the rest. A box two people changed differently is refused
+  once, saying what it is now; saving again uses what was typed. One the save
+  would drop or hide (a debt box on a line or pot no longer a debt, a date on a
+  Rolling renewal) is refused until it is put back or has a place (`unusable`). A new edit
+  form needs its boxes there and a label in `forms._LABELS`.
+- **Moving a debt line to Money in asks first**, naming the details it deletes
+  (or the category, if chosen in the same press).
+  The button posts the question back (`drop`), so a detail added since is asked
+  about too.
+- **A pension's year growth is worked out when shown** (`calc.year_growth`), so
+  correcting a valuation corrects the forecast. `WealthSnapshot.year_growth` is
+  no longer written. Old documents hold it, and it is read only for a valuation
+  with none before it, which is where the spreadsheet's typed figure is.
+  Deleting a valuation clears it from all the others with one before them, typed
+  or not: no growth is better than one left from an old mistake.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

@@ -196,6 +196,12 @@ class Line(BaseModel):
     def spent_on(self) -> Category:
         return self.group if self.group is not None else self.guessed_category
 
+    @property
+    def counted(self) -> bool:
+        """Whether money out counts it: not while switched off, nor once paid off, whatever
+        its category is by then."""
+        return self.active and not self.paid_off
+
 
 class Transfer(BaseModel):
     """One step of the payday transfer routine; `amount_pence = None` is the remainder."""
@@ -306,7 +312,8 @@ class WealthSnapshot(BaseModel):
     as_of: date
     current_pence: int | None = None
     yearly_projection_pence: int | None = None
-    # A ratio, not a percentage: 0.2903 is 29.03%. See `calc.annualised_growth`.
+    # A ratio, not a percentage: 0.2903 is 29.03%. From the spreadsheet or an older
+    # release, and no longer written: read `calc.year_growth`.
     year_growth: float | None = None
 
 

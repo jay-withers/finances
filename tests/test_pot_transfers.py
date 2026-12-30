@@ -33,7 +33,7 @@ def _pot(document: Document, name: str) -> Pot:
 
 def _balance(name: str) -> int:
     document = store.load()[0]
-    return calc.pot_balance(document, _pot(document, name).id)
+    return calc.pot_balance(document, _pot(document, name).id, date.max)
 
 
 def _transfer(client, stored: Document, source: str, dest: str, **fields: str):
@@ -61,12 +61,12 @@ def test_a_pot_offers_a_transfer_to_the_other_pots_dated_today(client, stored):
 
 
 def test_a_transfer_moves_the_amount_and_leaves_the_total_alone(client, stored):
-    total = calc.pots_total(stored)
+    total = calc.pots_total(stored, date.max)
     response = _transfer(client, stored, "Holidays", "Car", amount="100.50", note=" tyres ")
     assert response.status_code == 200
     assert _balance("Holidays") == 127_500 - 10_050
     assert _balance("Car") == -10_000 + 10_050
-    assert calc.pots_total(store.load()[0]) == total
+    assert calc.pots_total(store.load()[0], date.max) == total
     assert [(e.on, e.note) for e in _sides()] == [(date(2026, 9, 10), "tyres")] * 2
 
 
@@ -143,7 +143,7 @@ def test_each_pots_ledger_names_the_other_pot(client, stored):
 def test_a_months_totals_call_a_transfer_neither_in_out_nor_corrected(client, stored):
     _transfer(client, stored, "Holidays", "Car")
     document = store.load()[0]
-    month = calc.ledger_months(document.entries_for(_pot(document, "Holidays").id))[0]
+    month = calc.ledger_months(document.entries_for(_pot(document, "Holidays").id), date.max)[0]
     assert (month.paid_in, month.paid_out, month.adjusted) == (0, 0, 0)
     assert month.transferred == -10_000
     assert month.closing == 117_500
@@ -180,7 +180,7 @@ def test_the_delete_step_says_both_sides_go(client, stored):
         ({"amount": ""}, "Type an amount"),
         ({"amount": "lots"}, "isn't a number"),
         ({"amount": "-5"}, "can't be negative"),
-        ({"amount": "1275.01"}, "Holidays holds £1,275"),
+        ({"amount": "1275.01"}, "Holidays held £1,275 on 10 Sep 2026"),
         ({"to": ""}, "Pick a pot"),
         ({"to": "ffffffff"}, "no longer exists"),
         ({"on": "0026-01-01"}, "Check the year"),

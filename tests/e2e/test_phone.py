@@ -322,3 +322,82 @@ def test_two_column_form_labels_and_boxes_line_up_at_390(signed_in: Page) -> Non
             })"""
         )
         assert crooked == [], path
+
+
+def test_no_box_sticks_out_of_its_field_at_390(
+    page: Page, doc: Document, client: TestClient
+) -> None:
+    line, pot = doc.outgoings[0], doc.pots[0]
+    line.set_group("debt")
+    line.owed_pence, line.ends_on = 500_000, date.today() + timedelta(days=400)
+    pot.set_purpose("debt")
+    store.save(doc, store.load()[1])
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    for path in (
+        f"/monthly/{line.id}",
+        f"/pots/{pot.id}/transfer",
+        f"/pots/{pot.id}/entry",
+        f"/pots/{pot.id}/edit",
+        f"/renewals/{doc.renewals[0].id}",
+        "/payday",
+    ):
+        html = client.get(path).text
+        page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
+        out = page.evaluate(
+            """() => [...document.querySelectorAll(".row > .field")].flatMap((field) => {
+              const edge = field.getBoundingClientRect().right;
+              const card = field.closest(".row").getBoundingClientRect().right;
+              return [...field.querySelectorAll("input, select")]
+                .map((box) => [box.id, box.getBoundingClientRect().right - Math.min(edge, card)])
+                .filter(([, over]) => over > 0.5);
+            })"""
+        )
+        assert out == [], path
+
+
+def test_a_pension_delete_is_one_line_at_390(page: Page, doc: Document, client: TestClient) -> None:
+    account = doc.wealth_accounts[0]
+    for snapshot in doc.snapshots_for(account.id):
+        snapshot.as_of = date(2026, 9, 23)
+        snapshot.current_pence, snapshot.yearly_projection_pence = 123_456_78, 8_500_00
+    store.save(doc, store.load()[1])
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    html = client.get(f"/wealth/{account.id}/history").text
+    page.set_content(html.replace("<script", "<template").replace("</script", "</template"))
+    page.evaluate(OPEN_TOGGLES)
+    button = page.get_by_role("button", name="Yes, delete 23 Sep 26")
+    lines = button.first.evaluate(
+        "(b) => { const r = document.createRange(); r.selectNodeContents(b);"
+        " return r.getClientRects().length; }"
+    )
+    assert lines == 1
+    assert page.evaluate(WIDTH) <= PHONE["width"]
+
+
+def test_money_booked_both_ways_fits_every_page_at_390(
+    page: Page, doc: Document, client: TestClient
+) -> None:
+    pot, line = doc.pots[0], doc.outgoings[0]
+    for days, pence in ((5, 1_234_56), (9, -3_000_00)):
+        on = date.today() + timedelta(days=days)
+        doc.pot_entries.append(
+            PotEntry(
+                pot_id=pot.id, on=on, amount_pence=pence, kind="spend" if pence < 0 else "deposit"
+            )
+        )
+    pot.set_purpose("debt")
+    line.set_group("debt")
+    page.set_viewport_size(PHONE)  # type: ignore[arg-type]
+    paths = ["/", "/pots", f"/pots/{pot.id}", "/payday", "/debt"]
+    wide = []
+    for link in (None, pot.id):  # on Debt a pot is a row of its own, or in its line's
+        line.pot_id = link
+        store.save(doc, store.load()[1])
+        for path in [*paths, "/insights/trends", "/insights/balance"]:
+            html = client.get(path).text
+            assert "£1,234.56 still to come, £3,000 still to go out" in html, path
+            html = html.replace("<script", "<template").replace("</script", "</template")
+            page.set_content(html)
+            if (width := page.evaluate(WIDTH)) > PHONE["width"]:
+                wide.append((path, width))
+    assert wide == []

@@ -479,6 +479,7 @@ def test_savings_by_month_keeps_imports_apart_from_saving(server, stored):
     assert page["months"] == [
         {
             "month": "2026-09",
+            "still_to_come": False,
             "paid_in_pence": 0,
             "paid_out_pence": -30_000,
             "imported_pence": 0,
@@ -488,6 +489,7 @@ def test_savings_by_month_keeps_imports_apart_from_saving(server, stored):
         },
         {
             "month": "2026-08",
+            "still_to_come": False,
             "paid_in_pence": 0,
             "paid_out_pence": 0,
             "imported_pence": 777_500,
@@ -576,7 +578,7 @@ def test_pensions_give_each_accounts_latest_figures(server, doc):
         "fraction": 132_100 / 2_367_900,
         "since": "2026-04-29",
     }
-    expected = calc.projected_retirement_value(pension, later, TODAY)
+    expected = calc.projected_retirement_value(pension, doc.snapshots_for(pension.id), TODAY)
     assert mine["estimated_at_retirement_pence"] == expected
     assert mine["out_of_date"] is False
     army = accounts["Army"]

@@ -13,7 +13,8 @@
     <tr>
       <td class="tap"><a href="/pots/{{ h.pot.id }}?from=trends">{{ h.pot.name or 'Unnamed pot' }}</a></td>
       <td class="num {{ 'neg' if h.average_net < 0 }}">{{ h.average_net | money }}</td>
-      <td class="num {{ 'neg' if h.balance < 0 }}">{{ h.balance | money }}</td>
+      <td class="num {{ 'neg' if h.balance < 0 }}">{{ h.balance | money }}
+        {%- if coming.get(h.pot.id) %}<br><span class="muted">{{ coming[h.pot.id] | coming }}</span>{% endif %}</td>
       <td>
         {% if h.verdict == 'overdrawn' %}<span class="verdict bad">&#9888; overdrawn</span>
         {% elif h.verdict == 'empty' %}<span class="verdict bad">&#9888; empty, still spending</span>

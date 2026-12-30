@@ -7,6 +7,7 @@
 <div class="figures plain">
   <div class="figure">
     <div class="label">Total</div><div class="value {{ 'over' if pots_total < 0 }}">{{ pots_total | money }}</div>
+    {% if coming %}<div class="muted">{{ coming | coming }}</div>{% endif %}
   </div>
   <div class="figure">
     <div class="label">Topped up monthly</div><div class="value">{{ monthly_total | money }}</div>

@@ -110,6 +110,7 @@ templates.env.filters["unbroken"] = _unbroken
 templates.env.filters["pluralize_pot"] = lambda n: calc.plural(n, "pot")
 templates.env.filters["entry_note"] = _entry_note
 templates.env.filters["month_name"] = _month_name
+templates.env.filters["coming"] = calc.coming_text
 templates.env.globals["entry_kinds"] = _ENTRY_KINDS
 templates.env.filters["pounds"] = format_pounds
 
@@ -589,16 +590,21 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "urgent" if late else "warn",
         )
 
-    balances = calc.pot_balances(doc)
-    held = calc.held_pots(doc)
+    balances = calc.pot_balances(doc, today)
+    held = calc.held_pots(doc, today)
     overdrawn = [p for p in held if not p.archived and balances[p.id] < 0]
+    state = (
+        f"{calc.plural(len(overdrawn), 'pot')} overdrawn"
+        if overdrawn
+        else f"across {calc.plural(len(held), 'pot')}"
+    )
+    if coming := calc.coming_text(calc.all_still_to_come(doc, today)):
+        state += f" \u00b7 {coming}"
     savings_tile = Tile(
         "Savings",
         "/pots",
-        format_money(calc.pots_total(doc)),
-        f"{calc.plural(len(overdrawn), 'pot')} overdrawn"
-        if overdrawn
-        else f"across {calc.plural(len(held), 'pot')}",
+        format_money(calc.pots_total(doc, today)),
+        state,
         "urgent" if overdrawn else "",
     )
 
@@ -708,7 +714,7 @@ def today_page(request: Request) -> Any:
         "today.html",
         {
             "doc": doc,
-            "pots": len(calc.held_pots(doc)),
+            "pots": len(calc.held_pots(doc, today)),
             "renewals": len(calc.live_renewals(doc)),
             "accounts": len(calc.live_accounts(doc)),
             "today": today,
@@ -730,6 +736,7 @@ class TopUp:
     value: str
     # What the run being replaced recorded, when the box no longer says it.
     recorded: str = ""
+    coming: calc.Coming | None = None
 
 
 def _top_up_total(rows: list[TopUp]) -> int | None:
@@ -902,13 +909,14 @@ def payday_form(request: Request, on: str = "") -> Any:
                 f"{format_money(total)} on {earlier.run_on:%-d %b}",
             )
         )
-    balances = calc.pot_balances(doc)
+    balances, coming = calc.pot_balances(doc, today), calc.still_to_come(doc, today)
     rows = []
     for pot in pots:
         name = f"amount_{pot.id}"
         changed = run is not None and boxes[name] != loaded[name]
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
-        rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
+        said = was if changed else ""
+        rows.append(TopUp(pot, balances[pot.id], boxes[name], said, coming.get(pot.id)))
 
     # As the boxes say; the pots' figure and what is left are None while they can't be saved.
     top_ups = _top_up_total(rows)
@@ -1209,12 +1217,10 @@ def _pot_name(pot: Pot) -> str:
     return pot.name or "Unnamed pot"
 
 
-def _savings_tile(pot: Pot, balance: int) -> Tile:
-    details = [
-        f"{format_money(pot.monthly_pence)} a month"
-        if pot.counts_toward_payday and not pot.archived
-        else "not topped up"
-    ]
+def _savings_tile(pot: Pot, balance: int, coming: calc.Coming | None, topped_up: bool) -> Tile:
+    details = [f"{format_money(pot.monthly_pence)} a month" if topped_up else "not topped up"]
+    if coming:
+        details.insert(0, calc.coming_text(coming))
     if balance < 0:
         details.append("overdrawn")
     if pot.archived:
@@ -1233,10 +1239,13 @@ def _savings_tile(pot: Pot, balance: int) -> Tile:
 @router.get("/pots", response_class=HTMLResponse, include_in_schema=False)
 def pots_page(request: Request) -> Any:
     doc, _generation = store.load()
-    balances = calc.pot_balances(doc)
-    held = sorted(calc.held_pots(doc), key=lambda p: balances[p.id], reverse=True)
-    tiles = [_savings_tile(p, balances[p.id]) for p in held]
-    if months := calc.pots_ledger_months(doc):
+    today = _today()
+    coming = calc.still_to_come(doc, today)
+    balances = calc.pot_balances(doc, today)
+    topped_up = calc.payday_pots(doc)
+    held = sorted(calc.held_pots(doc, today), key=lambda p: balances[p.id], reverse=True)
+    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id), p in topped_up) for p in held]
+    if months := [m for m in calc.pots_ledger_months(doc, today) if not m.to_come]:
         newest = months[0]
         tiles.append(
             Tile(
@@ -1263,7 +1272,8 @@ def pots_page(request: Request) -> Any:
             "doc": doc,
             "tiles": tiles,
             "held": len(held),
-            "pots_total": calc.pots_total(doc),
+            "pots_total": calc.pots_total(doc, today),
+            "coming": calc.all_still_to_come(doc, today),
             "monthly_total": calc.pots_monthly_total(doc),
         },
     )
@@ -1294,13 +1304,14 @@ def _archived_view(
 @router.get("/pots/months", response_class=HTMLResponse, include_in_schema=False)
 def pots_months_page(request: Request) -> Any:
     doc, _generation = store.load()
+    today = _today()
     return templates.TemplateResponse(
         request,
         "pots_months.html",
         {
             "doc": doc,
             "way_back": _SAVINGS,
-            "months": calc.pots_ledger_months(doc),
+            "months": calc.pots_ledger_months(doc, today),
             "pot_names": {p.id: p.name for p in doc.pots},
             "transfers": _transfer_names(doc),
         },
@@ -1316,8 +1327,9 @@ def pot_add_page(request: Request) -> Any:
 @router.get("/pots/archived", response_class=HTMLResponse, include_in_schema=False)
 def pots_archived_page(request: Request) -> Any:
     doc, _generation = store.load()
-    held = calc.held_pots(doc)
-    balances = calc.pot_balances(doc)
+    today = _today()
+    held = calc.held_pots(doc, today)
+    balances = calc.pot_balances(doc, today)
     rows = [
         ArchivedRow(_pot_name(p), f"/pots/{p.id}", format_money(balances[p.id]))
         for p in doc.pots
@@ -1330,14 +1342,37 @@ def _destinations(doc: Document, pot: Pot) -> list[Pot]:
     return [p for p in doc.pots if p.id != pot.id and not p.archived]
 
 
+def _not_free(pot: Pot, movable: calc.Movable, value: int, when: date) -> str:
+    """Why a transfer is more than the pot can spare."""
+    today = _today()
+    holds = "holds" if when == today else "will hold" if when > today else "held"
+    by = "" if when == today else f" on {when:%-d %b %Y}"
+    start = f"{pot.name} {holds} {format_money(movable.held)}{by}"
+    entry = movable.shorted(value)
+    if entry is None or movable.held <= movable.free:
+        return f"{start}, less than that."
+    note = f" ({entry.note})" if entry.note else ""
+    leaves = "is booked to leave" if entry.on > today else "left"
+    free = f"{format_money(movable.free)} is" if movable.free else "Nothing is"
+    return (
+        f"{start}, but {format_money(-entry.amount_pence)}{note} {leaves} on"
+        f" {entry.on:%-d %b %Y}. {free} free to move."
+    )
+
+
 def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
     base = f"/pots/{pot.id}"
-    balance = calc.pot_balance(doc, pot.id)
+    balance = calc.pot_balance(doc, pot.id, today)
     entries = doc.entries_for(pot.id)
     tiles = []
     if not pot.archived:
         this = next(
-            (m for m in calc.ledger_months(entries) if m.month == today.replace(day=1)), None
+            (
+                m
+                for m in calc.ledger_months(entries, today)
+                if m.month == today.replace(day=1) and not m.to_come
+            ),
+            None,
         )
         state = f"nothing yet in {today:%B}"
         if this and this.paid_out:
@@ -1346,11 +1381,12 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
             state = f"{format_money(this.paid_in)} added in {today:%B}"
         tiles.append(Tile("Record", f"{base}/entry{query}", "Spend or add", state))
     if _destinations(doc, pot) and (not pot.archived or balance > 0):
-        state = f"{format_money(balance)} to move" if balance > 0 else "nothing to move"
+        free = calc.movable(doc, pot.id, today).free
+        state = f"{format_money(free)} to move" if free else "nothing to move"
         tiles.append(Tile("Transfer", f"{base}/transfer{query}", "Move money", state))
     value, detail = "Nothing yet", ""
     if entries:
-        last = entries[0]
+        last = next((e for e in entries if calc.counts(e, today)), entries[0])
         value = format_money(last.amount_pence)
         what = "Transfer" if last.transfer_id else _entry_note(last) or _ENTRY_KINDS[last.kind]
         detail = f"{last.on:%-d %b} \u00b7 {what}"
@@ -1363,7 +1399,7 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
             " \u00b7 ".join(
                 [
                     f"{format_money(pot.monthly_pence)} a month"
-                    if pot.counts_toward_payday and not pot.archived
+                    if pot in calc.payday_pots(doc)
                     else "not topped up",
                     "archived" if pot.archived else pot.purpose,
                 ]
@@ -1380,20 +1416,23 @@ def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> A
     if pot is None:
         return _back("/pots")
     query = _from(request)
-    links = calc.linked_pots(doc)
+    today = _today()
+    links = calc.linked_pots(doc, today)
     return templates.TemplateResponse(
         request,
         template,
         {
             "doc": doc,
             "pot": pot,
-            "today": _today(),
+            "today": today,
             "way_back": (f"/pots/{pot.id}{query}", _pot_name(pot)),
             "query": query,
-            "balance": calc.pot_balance(doc, pot.id),
+            "balance": calc.pot_balance(doc, pot.id, today),
+            "coming": calc.still_to_come(doc, today).get(pot.id),
             "is_debt": calc.pot_part(pot) == "debt",
+            "topped_up": pot in calc.payday_pots(doc),
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
-            "tiles": _pot_tiles(doc, pot, _today(), query),
+            "tiles": _pot_tiles(doc, pot, today, query),
             **context,
         },
     )
@@ -1426,7 +1465,7 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
 def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
     """A pot's ledger by month; `month=YYYY-MM` opens that month instead."""
     doc, _generation = store.load()
-    months = calc.ledger_months(doc.entries_for(pot_id))
+    months = calc.ledger_months(doc.entries_for(pot_id), _today())
     keys = {m.month.strftime("%Y-%m") for m in months}
     return _pot_view(
         request,
@@ -1440,7 +1479,38 @@ def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
 
 @router.get("/pots/{pot_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def pot_edit_page(request: Request, pot_id: str) -> Any:
-    return _pot_view(request, pot_id, "pot_edit.html")
+    doc, _generation = store.load()
+    pot = doc.pot(pot_id)
+    boxes = _pot_boxes(pot) if pot else {}
+    return _pot_view(request, pot_id, "pot_edit.html", boxes=boxes)
+
+
+def _pounds_or_blank(pence: int | None) -> str:
+    return "" if pence is None else format_pounds(pence)
+
+
+def _tick(on: object) -> str:
+    return "1" if on else ""
+
+
+def _debt_boxes(item: Line | Pot) -> dict[str, str]:
+    return {
+        "owed": _pounds_or_blank(item.owed_pence),
+        "ends_on": item.ends_on.isoformat() if item.ends_on else "",
+        "paid_off": _tick(item.paid_off),
+    }
+
+
+def _pot_boxes(pot: Pot) -> dict[str, str]:
+    """A pot's edit page, as stored now. What was typed is told from it (`forms.merged`)."""
+    return {
+        "name": pot.name,
+        "monthly": format_pounds(pot.monthly_pence),
+        "counts": _tick(pot.counts_toward_payday),
+        "archived": _tick(pot.archived),
+        "purpose": pot.purpose,
+        **_debt_boxes(pot),
+    }
 
 
 @router.post("/pots/add", include_in_schema=False)
@@ -1482,22 +1552,37 @@ def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
 Posted = Annotated[dict[str, str], Depends(forms.posted)]
 
 
+# Only on a debt's page.
+_DEBT_ONLY = {"owed", "ends_on", "left_now", "pot_id"}
+
+
+def _unusable_on_pot(
+    doc: Document, pot: Pot, posted: Mapping[str, str], touched: set[str], today: date
+) -> tuple[set[str], str]:
+    """The debt boxes typed that saving would leave stored but unused, and why."""
+    typed = forms.holding(posted, touched & {*_DEBT_ONLY, "paid_off"})
+    links = calc.linked_pots(doc, today)
+    line = next((x for x in doc.outgoings if links.get(x.id) == pot), None)
+    after = pot.model_copy()
+    if "name" in touched:
+        after.name = posted["name"].strip()
+    if "purpose" in touched:
+        after.set_purpose(_purpose(posted["purpose"]))
+    if calc.pot_part(after) != "debt":
+        return typed, (
+            f"{_pot_name(pot)} isn't a debt pot. Choose Debt to save {forms.labels(typed)}, or"
+            " put that back as it was."
+        )
+    if line:
+        return typed, (
+            f"{_pot_name(pot)} is linked to {line.name or 'a money-out line'} now, whose own"
+            f" figures are used. Change {forms.labels(typed)} there."
+        )
+    return set(), ""
+
+
 @router.post("/pots/{pot_id}/edit", include_in_schema=False)
-def pot_edit(
-    request: Request,
-    pot_id: str,
-    posted: Posted,
-    name: str = Form(default=""),
-    monthly: str = Form(default=""),
-    counts: str = Form(default=""),
-    archived: str = Form(default=""),
-    purpose: str = Form(default=""),
-) -> Any:
-    # Absent from a page older than the field: keep what is stored.
-    chosen = _purpose(purpose) if purpose else None
-    title = forms.name(name, "A pot")
-    pence = forms.amount_out(monthly, "A monthly amount")
-    terms = _debt_terms(posted)
+def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
     stored = ""
 
     def change(doc: Document) -> Document:
@@ -1505,7 +1590,17 @@ def pot_edit(
         pot = doc.pot(pot_id)
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
-        balance = calc.pot_balance(doc, pot_id)
+        today = _today()
+        boxes = _pot_boxes(pot)
+        unusable, why = _unusable_on_pot(doc, pot, posted, forms.changed(posted, boxes), today)
+        typed = forms.merged(posted, boxes, unusable=unusable, why=why)
+        # Absent from a page older than the field: keep what is stored.
+        chosen = _purpose(typed["purpose"]) if typed.get("purpose") else None
+        title = forms.name(typed.get("name", ""), "A pot")
+        pence = forms.amount_out(typed.get("monthly", ""), "A monthly amount")
+        terms = _debt_terms(typed)
+        archived = bool(typed.get("archived"))
+        balance = calc.pot_balance(doc, pot_id, today)
         if archived and not pot.archived and balance:
             why = (
                 f"still holds {format_money(balance)}. Empty it"
@@ -1513,10 +1608,15 @@ def pot_edit(
                 else f"is overdrawn by {format_money(-balance)}. Put that back"
             )
             raise InvalidInput(f"{title} {why} first, then archive it.")
+        if archived and not pot.archived and pot_id in calc.still_to_come(doc, today):
+            raise InvalidInput(
+                f"{title} has entries still to come. Delete them from its ledger first, or"
+                " archive it after their dates."
+            )
         pot.name = title
         pot.monthly_pence = pence
-        pot.counts_toward_payday = bool(counts)
-        pot.archived = bool(archived)
+        pot.counts_toward_payday = bool(typed.get("counts"))
+        pot.archived = archived
         for field, value in terms.items():
             setattr(pot, field, value)
         if chosen is not None:
@@ -1603,9 +1703,10 @@ def pot_transfer(
             raise InvalidInput("The pot to move it to no longer exists.")
         if target.archived:
             raise InvalidInput(f"{target.name} is archived.")
-        balance = calc.pot_balance(doc, pot_id)
-        if value > balance:
-            raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
+        # Dated ahead, it can move what will be there by then.
+        movable = calc.movable(doc, pot_id, when)
+        if value > movable.free:
+            raise InvalidInput(_not_free(source, movable, value, when))
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
@@ -1752,7 +1853,8 @@ def insights_income_page(request: Request) -> Any:
 @router.get("/insights/balance", response_class=HTMLResponse, include_in_schema=False)
 def insights_balance_page(request: Request) -> Any:
     doc, _generation = store.load()
-    flows = calc.monthly_flows(doc, _today())
+    today = _today()
+    flows = calc.monthly_flows(doc, today)
     return templates.TemplateResponse(
         request,
         "insights_balance.html",
@@ -1760,6 +1862,7 @@ def insights_balance_page(request: Request) -> Any:
             "doc": doc,
             "way_back": _INSIGHTS,
             "flows": flows,
+            "coming": calc.all_still_to_come(doc, today),
             "balance_chart": charts.balance_chart(flows),
             "W": charts.WIDTH,
             "H": charts.HEIGHT,
@@ -1772,10 +1875,16 @@ def insights_balance_page(request: Request) -> Any:
 @router.get("/insights/trends", response_class=HTMLResponse, include_in_schema=False)
 def insights_trends_page(request: Request) -> Any:
     doc, _generation = store.load()
+    today = _today()
     return templates.TemplateResponse(
         request,
         "insights_trends.html",
-        {"doc": doc, "way_back": _INSIGHTS, "health": calc.pot_health(doc, _today())},
+        {
+            "doc": doc,
+            "way_back": _INSIGHTS,
+            "health": calc.pot_health(doc, today),
+            "coming": calc.still_to_come(doc, today),
+        },
     )
 
 
@@ -1884,10 +1993,9 @@ def line_page(request: Request, line_id: str) -> Any:
         return _back("/monthly")
     line, side = found
     taken = {x.pot_id for x in doc.outgoings if x.id != line.id and calc.holds_pot(x)}
-    pots = calc.debt_pots(doc)
-    linked = doc.pot(line.pot_id) if line.pot_id else None
     today = _today()
-    standing = calc.standing_left(doc, line, today)
+    pots = calc.debt_pots(doc, today)
+    linked = doc.pot(line.pot_id) if line.pot_id else None
     automatic = line.model_copy(update={"left_pence": None, "left_on": None})
     return templates.TemplateResponse(
         request,
@@ -1897,8 +2005,8 @@ def line_page(request: Request, line_id: str) -> Any:
             "today": today,
             "way_back": _way_back(request, *_SIDES[side]),
             "line": line,
+            "boxes": _line_boxes(doc, line, side, today),
             "debt": calc.line_debt(doc, line, today),
-            "left_now": "" if standing is None else format_pounds(standing[0]),
             "automatic_left": calc.line_debt(doc, automatic, today).left,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
@@ -1908,9 +2016,30 @@ def line_page(request: Request, line_id: str) -> Any:
             "linkable": [p for p in pots if p.id not in taken],
             # Still offered, or saving the page would drop the link.
             "not_counting": linked if linked not in pots else None,
+            "linked": linked,
+            "restarts": calc.top_up_restarted(doc, line),
             "query": _from(request),
         },
     )
+
+
+def _line_boxes(doc: Document, line: Line, side: str, today: date) -> dict[str, str]:
+    """A line's page, as stored now, whichever of them it shows."""
+    standing = calc.standing_left(doc, line, today)
+    return {
+        "name": line.name,
+        "amount": format_pounds(line.amount_pence),
+        "side": side,
+        "active": _tick(line.active),
+        "category": line.group or GUESS,
+        **_debt_boxes(line),
+        "left_now": "" if standing is None else format_pounds(standing[0]),
+        "pot_id": line.pot_id or "",
+    }
+
+
+# What only money out has.
+_OUT_ONLY = {"category", "owed", "ends_on", "paid_off", "left_now", "pot_id"}
 
 
 def _optional_amount(raw: str) -> int | None:
@@ -1918,15 +2047,78 @@ def _optional_amount(raw: str) -> int | None:
     return forms.amount_out(raw, "What's left") if raw.strip() else None
 
 
+def _box_names(doc: Document, line: Line) -> dict[str, str]:
+    """What the boxes that hold an id or a code say."""
+    pot = doc.pot(line.pot_id) if line.pot_id else None
+    return {
+        "category": CATEGORY_LABELS[line.group] if line.group else "Auto",
+        "pot_id": _pot_name(pot) if pot else "None",
+    }
+
+
+def _ask_before_dropping(
+    doc: Document, line: Line, boxes: Mapping[str, str], typed: Mapping[str, str]
+) -> None:
+    """Money in has no debt details, so moving a line there says which it deletes.
+
+    The question itself is the answer its button sends, so a yes covers only what it named.
+    """
+    kept = {k: typed.get(k, boxes[k]) for k in ("owed", "ends_on", "left_now")}
+    details = [forms.described(k, v) for k, v in kept.items() if v.strip()]
+    if pot := doc.pot(typed.get("pot_id", boxes["pot_id"])):
+        details.append(f"Savings pot {_pot_name(pot)}")
+    if "paid_off" in typed or (boxes["paid_off"] and "has_paid_off" not in typed):
+        details.append("Paid off")
+    category = _category(typed.get("category", boxes["category"]))
+    if not details and category in (None, line.group):
+        return
+    if category:
+        details.insert(0, f"{CATEGORY_LABELS[category]} category")
+    question = (
+        f"Not saved yet: moving {line.name} to Money in deletes its details ({', '.join(details)})."
+        " Press “Move it and delete them”, or choose Money out and save to keep them."
+    )
+    if typed.get("drop") != question:
+        raise InvalidInput(question, status.HTTP_409_CONFLICT, "drop")
+
+
+def _unusable_on_line(
+    line: Line, current: str, posted: Mapping[str, str], touched: set[str]
+) -> tuple[set[str], str]:
+    """The boxes typed that the line, as it is now or as this save leaves it, has no place
+    for, and why."""
+    side = posted.get("side") if "side" in touched else current
+    if side == "income":
+        if current == "outgoing":
+            return set(), ""  # `_ask_before_dropping` names them
+        return forms.holding(posted, touched & _OUT_ONLY), (
+            f"{line.name or 'this line'} is Money in now, which has none of the debt or"
+            " category boxes. Open it again to change it."
+        )
+    after = line.model_copy()
+    if "name" in touched:
+        after.name = posted["name"].strip()
+    if "category" in touched:
+        after.set_group(_category(posted["category"]))
+    if after.spent_on == "debt":
+        return set(), ""
+    typed = forms.holding(posted, touched & _DEBT_ONLY)
+    return typed, (
+        f"{after.name or 'this line'} is under {CATEGORY_LABELS[after.spent_on]}, which has no"
+        f" debt details. Choose {CATEGORY_LABELS['debt']} to save {forms.labels(typed)}, or put"
+        " that back as it was."
+    )
+
+
 def _countdown_terms(line: Line) -> tuple[object, ...]:
     """What a typed "left now" is counted down by."""
     return line.amount_pence, line.ends_on, calc.holds_pot(line), bool(line.paid_off), line.pot_id
 
 
-def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
+def _link_pot(doc: Document, line: Line, pot_id: str | None, today: date) -> None:
     """Link `line` to a debt pot no other debt line holds, or unlink it."""
     if pot_id and pot_id != line.pot_id:
-        if pot_id not in {p.id for p in calc.debt_pots(doc)}:
+        if pot_id not in {p.id for p in calc.debt_pots(doc, today)}:
             raise InvalidInput("That pot isn't a debt pot.")
         for other in doc.outgoings:
             if other.id == line.id or other.pot_id != pot_id:
@@ -1944,28 +2136,12 @@ def line_edit(
     request: Request,
     line_id: str,
     posted: Posted,
-    name: str = Form(default=""),
-    amount: str = Form(default=""),
     side: str = Form(...),
-    was: str = Form(default=""),
-    active: str = Form(default=""),
-    category: str | None = Form(default=None),
-    purpose: str = Form(default=""),
-    debt: str = Form(default=""),
 ) -> Any:
-    """Save a line. It moves only if the select changed from `was`, so a stale page can't undo."""
+    """Save a line. A page without `loaded` says which side it was opened on (`was`) and what
+    Left now showed (`left_now_was`), so a stale one can't undo those."""
     if side not in ("income", "outgoing"):
         raise InvalidInput("A line is either money in or money out.")
-    # None: a pre-category page; keep it unless its purpose names one.
-    old = _old_page_category(purpose, debt) if category is None else None
-    group = _category(category) if category is not None else old
-    title = forms.name(name, "A line")
-    pence = forms.amount(amount)
-    terms = _debt_terms(posted)
-    left_now = _optional_amount(posted.get("left_now", ""))
-    # What the box showed, so only a change to it counts.
-    was_shown = posted.get("left_now_was")
-    shown = None if was_shown is None else _optional_amount(was_shown)
     became_debt = False
     stored = goes_to = ""
 
@@ -1976,16 +2152,37 @@ def line_edit(
             raise InvalidInput("That line no longer exists.", status.HTTP_404_NOT_FOUND)
         line, current = found
         today = _today()
+        boxes = _line_boxes(doc, line, current, today)
+        unusable, why = _unusable_on_line(line, current, posted, forms.changed(posted, boxes))
+        typed = forms.merged(posted, boxes, _box_names(doc, line), unusable=unusable, why=why)
+        side = typed["side"]
+        # None: a pre-category page; keep it unless its purpose names one.
+        category = typed.get("category")
+        old = (
+            _old_page_category(typed.get("purpose", ""), typed.get("debt", ""))
+            if category is None
+            else None
+        )
+        group = _category(category) if category is not None else old
+        amount = typed.get("amount", "")
+        title = forms.name(typed.get("name", ""), "A line")
+        pence = forms.amount(amount)
+        terms = _debt_terms(typed)
+        left_now = _optional_amount(typed.get("left_now", ""))
+        was_shown = typed.get("left_now_was")
+        shown = None if was_shown is None else _optional_amount(was_shown)
         standing = calc.standing_left(doc, line, today)
         terms_before = _countdown_terms(line)
         day_before = line.ends_on.day if line.ends_on else None
         was_debt = current == "outgoing" and line.spent_on == "debt"
         line.name = title
         line.amount_pence = pence
-        line.active = bool(active)
+        line.active = bool(typed.get("active"))
         # Only money out has a category; a line moved to income loses it.
-        moving = side != (was or current)
+        moving = side != (typed.get("was") or current)
         target = side if moving else current
+        if target == "income" and current == "outgoing":
+            _ask_before_dropping(doc, line, boxes, typed)
         if target == "income":
             line.category, line.debt, line.group = None, False, None
             line.owed_pence = line.ends_on = line.pot_id = line.paid_off = None
@@ -1998,10 +2195,10 @@ def line_edit(
                 line.set_group(group)
             for field, value in terms.items():
                 setattr(line, field, value)
-            if "pot_id" in posted and line.spent_on == "debt":
-                _link_pot(doc, line, posted["pot_id"] or None)
+            if "pot_id" in typed and (line.spent_on == "debt" or not typed["pot_id"]):
+                _link_pot(doc, line, typed["pot_id"] or None, today)
             box = shown if was_shown is not None else standing[0] if standing else None
-            if "left_now" in posted and left_now != box:
+            if "left_now" in typed and left_now != box:
                 line.left_pence = left_now
                 line.left_on = None if left_now is None else today
             elif standing and _countdown_terms(line) != terms_before:
@@ -2154,6 +2351,7 @@ def renewals_archived_page(request: Request) -> Any:
 
 
 _NEEDS_DATE = "Pick a date, or tick Rolling."
+_ROLLING_DATE = "a rolling renewal has no end date: untick Rolling to use the date, or empty it."
 
 
 def _expiry(raw: str, rolling: str, *, needed: bool = True) -> date | None:
@@ -2187,6 +2385,8 @@ def renewal_add(
 ) -> Any:
     # Its name is the only way into its page.
     title = forms.name(kind, "A renewal")
+    if rolling and expires_on.strip():
+        raise InvalidInput(f"Not saved: {_ROLLING_DATE}")
     expires = _expiry(expires_on, rolling)
 
     def change(doc: Document) -> Document:
@@ -2216,6 +2416,18 @@ def _renewal_to_change(doc: Document, renewal_id: str) -> Renewal:
     return renewal
 
 
+def _renewal_boxes(renewal: Renewal) -> dict[str, str]:
+    return {
+        "kind": renewal.kind,
+        "company": renewal.company,
+        "expires_on": renewal.expires_on.isoformat() if renewal.expires_on else "",
+        "notice_days": "" if renewal.notice_days is None else str(renewal.notice_days),
+        "rolling": _tick(renewal.rolling),
+        "comment": renewal.comment,
+        "line_id": renewal.line_id or "",
+    }
+
+
 @router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
 def renewal_page(request: Request, renewal_id: str) -> Any:
     """One renewal, open for editing."""
@@ -2231,6 +2443,7 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
             "way_back": _way_back(request, *_RENEWALS),
             "query": _from(request),
             "renewal": renewal,
+            "boxes": _renewal_boxes(renewal),
             "name": _renewal_name(renewal),
             "linked_line": calc.renewal_line(doc, renewal),
             # Still offered, or saving the page would drop the link.
@@ -2244,32 +2457,40 @@ def renewal_edit(
     request: Request,
     renewal_id: str,
     posted: Posted,
-    kind: str = Form(default=""),
-    company: str = Form(default=""),
-    expires_on: str = Form(default=""),
-    rolling: str = Form(default=""),
-    notice_days: str = Form(default=""),
-    comment: str = Form(default=""),
     archive: str = Form(default=""),
     restore: str = Form(default=""),
 ) -> Any:
     """Save a renewal; its Archive and Restore buttons save what was typed too."""
-    title = forms.name(kind, "A renewal")
-    expires = _expiry(expires_on, rolling, needed=False)
-    notice = forms.whole(notice_days, "The days of warning", 0, 3650)
 
     def change(doc: Document) -> Document:
         renewal = _renewal_to_change(doc, renewal_id)
+        line = next((x for x in doc.income + doc.outgoings if x.id == renewal.line_id), None)
+        boxes = _renewal_boxes(renewal)
+        touched = forms.changed(posted, boxes)
+        rolls = "rolling" in posted if "rolling" in touched else renewal.rolling
+        dated = "expires_on" in touched and posted["expires_on"].strip()
+        typed = forms.merged(
+            posted,
+            boxes,
+            {"line_id": (line.name or "Unnamed line") if line else "None"},
+            unusable={"expires_on"} if rolls and dated else (),
+            why=_ROLLING_DATE,
+            cleared={"expires_on"} if rolls else (),
+        )
+        rolling = typed.get("rolling", "")
+        title = forms.name(typed.get("kind", ""), "A renewal")
+        expires = _expiry(typed.get("expires_on", ""), rolling, needed=False)
+        notice = forms.whole(typed.get("notice_days", ""), "The days of warning", 0, 3650)
         if expires is None and not rolling and renewal.expires_on is not None:
             raise InvalidInput(_NEEDS_DATE)
         renewal.kind = title
-        renewal.company = company.strip()
+        renewal.company = typed.get("company", "").strip()
         renewal.rolling = bool(rolling)
         renewal.expires_on = expires
         renewal.notice_days = notice
-        renewal.comment = comment.strip()
-        if "line_id" in posted:
-            renewal.line_id = _renewal_link(doc, posted["line_id"], renewal.line_id)
+        renewal.comment = typed.get("comment", "").strip()
+        if "line_id" in typed:
+            renewal.line_id = _renewal_link(doc, typed["line_id"], renewal.line_id)
         if archive:
             renewal.archived = True
         elif restore:
@@ -2301,9 +2522,9 @@ def renewal_delete(request: Request, renewal_id: str) -> Any:
 def debt_page(request: Request) -> Any:
     doc, _generation = store.load()
     today = _today()
-    balances = calc.pot_balances(doc)
+    balances = calc.pot_balances(doc, today)
     debts = calc.debts(doc, today)
-    pots = calc.debt_pots(doc)
+    pots = calc.debt_pots(doc, today)
     # The same rows as /insights/debt, so every pound of the headline has one.
     monthly = {item.href: item.amount_pence for item in calc.plan_breakdown(doc, "debt")}
     line_monthly = {
@@ -2323,6 +2544,7 @@ def debt_page(request: Request) -> Any:
             "doc": doc,
             "today": today,
             "balances": balances,
+            "coming": calc.still_to_come(doc, today),
             "line_debts": line_debts,
             "pot_debts": pot_debts,
             "has_pots": bool(pots),
@@ -2367,7 +2589,8 @@ def _account_row(doc: Document, account: WealthAccount, today: date) -> dict[str
         "stale": calc.is_stale(account, latest, today),
         "history": history,
         "sparkline": _sparkline(history),
-        "estimate": calc.projected_retirement_value(account, valued, today),
+        "estimate": calc.projected_retirement_value(account, history, today),
+        "growth": calc.year_growth(history, valued) if valued else None,
         "change": calc.valuation_change(history),
     }
 
@@ -2448,6 +2671,17 @@ def wealth_archived_page(request: Request) -> Any:
     return _archived_view(request, doc, _PENSIONS, rows)
 
 
+def _account_boxes(account: WealthAccount) -> dict[str, str]:
+    rate = account.assumed_growth_rate
+    return {
+        "company": account.company,
+        "target_retirement_year": str(account.target_retirement_year or ""),
+        "assumed_growth_rate": "" if rate is None else f"{rate * 100:.10g}",
+        "notes": account.notes,
+        "still_contributing": _tick(account.still_contributing),
+    }
+
+
 def _account_view(request: Request, account_id: str, template: str) -> Any:
     """An account's page or one of its sub-pages, which lead back to it."""
     doc, _generation = store.load()
@@ -2496,6 +2730,7 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
             "name": _account_name(account),
             "row": row,
             "account": account,
+            "boxes": _account_boxes(account),
             "tiles": tiles,
         },
     )
@@ -2556,19 +2791,10 @@ def wealth_account_add(
 def wealth_account_edit(
     request: Request,
     account_id: str,
-    company: str = Form(default=""),
-    notes: str = Form(default=""),
-    still_contributing: str = Form(default=""),
-    target_retirement_year: str = Form(default=""),
-    assumed_growth_rate: str = Form(default=""),
+    posted: Posted,
     archive: str = Form(default=""),
 ) -> Any:
     """Save an account; its Archive button saves what was typed too."""
-    title = forms.name(company, "An account")
-    year = forms.whole(
-        target_retirement_year, "A retirement year", forms.FIRST_YEAR, forms.LAST_YEAR
-    )
-    growth = forms.rate(assumed_growth_rate)
     stored = ""
 
     def change(doc: Document) -> Document:
@@ -2577,9 +2803,18 @@ def wealth_account_edit(
         if account is None or not account.editable:
             return doc
         stored = account.id
+        typed = forms.merged(posted, _account_boxes(account))
+        title = forms.name(typed.get("company", ""), "An account")
+        year = forms.whole(
+            typed.get("target_retirement_year", ""),
+            "A retirement year",
+            forms.FIRST_YEAR,
+            forms.LAST_YEAR,
+        )
+        growth = forms.rate(typed.get("assumed_growth_rate", ""))
         account.company = title
-        account.notes = notes.strip()
-        account.still_contributing = bool(still_contributing)
+        account.notes = typed.get("notes", "").strip()
+        account.still_contributing = bool(typed.get("still_contributing"))
         account.target_retirement_year = year
         account.assumed_growth_rate = growth
         if archive:
@@ -2605,8 +2840,7 @@ def wealth_snapshot_add(
 ) -> Any:
     """Record this quarter's valuation, appended, never overwritten.
 
-    Year growth is worked out inside `change`, so a retry compares against the
-    same history. Every figure the account has must be given, or the totals
+    Every figure the account has must be given, or the totals
     would pass an old one off as today's.
     """
     # A day's leeway: the clock is UTC, an hour behind the household in summer.
@@ -2642,9 +2876,7 @@ def wealth_snapshot_add(
             current_pence=current_pence,
             yearly_projection_pence=projection_pence,
         )
-        # The growth is set after, as sent twice it would be worked out against itself.
-        if _add_once(doc.wealth_snapshots, snapshot, once) and current_pence is not None:
-            snapshot.year_growth = calc.annualised_growth(history, current_pence, when)
+        _add_once(doc.wealth_snapshots, snapshot, once)
         return doc
 
     _apply(change)
@@ -2655,7 +2887,8 @@ def wealth_snapshot_add(
 def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) -> Any:
     """Correct a mistyped valuation, matched on both ids so a stale form can't hit another.
 
-    Later snapshots' `year_growth` isn't recomputed.
+    Growth stored on any with an earlier one goes too: it may be left from an old mistake,
+    and with the earlier one gone `calc.year_growth` would take it for the spreadsheet's.
     """
 
     stored = ""
@@ -2664,6 +2897,11 @@ def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) 
         nonlocal stored
         account = doc.account(account_id)
         stored = account.id if account else ""
+        history = doc.snapshots_for(account_id)
+        if any(s.id == snapshot_id for s in history):
+            for s in history:
+                if not calc.is_first(history, s):
+                    s.year_growth = None
         doc.wealth_snapshots = [
             s
             for s in doc.wealth_snapshots

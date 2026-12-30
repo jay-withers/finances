@@ -44,7 +44,7 @@ def pot(name: str, doc: Document | None = None) -> Pot:
 
 def balance(name: str) -> int:
     doc = reload()
-    return calc.pot_balance(doc, pot(name, doc).id)
+    return calc.pot_balance(doc, pot(name, doc).id, date.max)
 
 
 def text_of(page: str) -> str:
@@ -87,11 +87,11 @@ def test_form_date_defaults_to_today(client, on):
 
 
 def test_transfer_moves_money_and_keeps_total(client, on):
-    before = calc.pots_total(reload())
+    before = calc.pots_total(reload(), date.max)
     assert transfer(client, amount="100.01", note="<b>MOT</b> £ é").status_code == 200
     assert balance("Holidays") == 127_500 - 10_001
     assert balance("Car") == -10_000 + 10_001
-    assert calc.pots_total(reload()) == before
+    assert calc.pots_total(reload(), date.max) == before
     for name, other in [("Holidays", "Car"), ("Car", "Holidays")]:
         page = client.get(f"/pots/{pot(name).id}/ledger").text
         assert "<b>MOT</b>" not in page

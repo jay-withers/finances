@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
-{% from "_form.html" import problem, delete_step %}
-{% from "_debt.html" import debt_terms %}
+{% from "_form.html" import delete_step, opened_with, problem %}
+{% from "_debt.html" import debt_terms, paid_off_tick %}
 {% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
 {% block body %}
@@ -10,8 +10,15 @@
 {% set form = form_at(request, '/monthly/' ~ line.id ~ '/edit') %}
 {% set to = form.value('side', side) %}
 <form method="post" action="/monthly/{{ line.id }}/edit{{ query }}" class="card">
+  {% if form.part == 'drop' %}
+    {# Enter presses a form's first button, which must not be the one that deletes. #}
+    <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
+  {% endif %}
   {{ problem(form.error) }}
-  <input type="hidden" name="was" value="{{ form.value('was', side) }}">
+  {% if form.part == 'drop' %}
+    <p><button class="ghost" type="submit" name="drop" value="{{ form.error }}">Move it and delete them</button></p>
+  {% endif %}
+  {{ opened_with(boxes) }}
   <div class="field">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" value="{{ form.value('name', line.name) }}" required>
@@ -20,7 +27,7 @@
     <div class="field">
       <label for="amount">Amount a month</label>
       <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
-             value="{{ form.value('amount', line.amount_pence | pounds) }}">
+             value="{{ form.value('amount', boxes.amount) }}">
     </div>
     <div class="field">
       <label for="side">Which side</label>
@@ -34,16 +41,15 @@
     <label class="tick"><input type="checkbox" name="active" value="1"
            {{ 'checked' if form.ticked('active', line.active) }}> Active (counts toward the totals)</label>
   </div>
-  {% if to == 'outgoing' %}
+  {% if to == 'outgoing' or form.had('category') %}
     {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
   {% endif %}
-  {% if is_debt %}
-    {{ debt_terms(form, line) }}
+  {% if is_debt or (side == 'outgoing' and form.had('owed')) %}
+    {{ debt_terms(form, boxes) }}
     <div class="field">
       <label for="left_now">Left now</label>
       <input type="number" id="left_now" name="left_now" step="0.01" inputmode="decimal" placeholder="optional"
-             value="{{ form.value('left_now', left_now) }}">
-      <input type="hidden" name="left_now_was" value="{{ form.value('left_now_was', left_now) }}">
+             value="{{ form.value('left_now', boxes.left_now) }}">
     </div>
     {% set wanted = 'still to find' if debt.pot else 'left' %}
     <p class="muted">
@@ -78,6 +84,17 @@
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the
         Debt purpose on <a href="/pots">Savings</a>.</p>
     {% endif %}
+  {% elif boxes.paid_off or (side == 'outgoing' and form.had('paid_off')) %}
+    {{ paid_off_tick(form, boxes) }}
+    {% if linked %}
+      <div class="field">
+        <label for="pot_id">Savings pot, not topped up while Paid off</label>
+        <select id="pot_id" name="pot_id">
+          <option value="">None</option>
+          <option value="{{ linked.id }}" {{ 'selected' if form.value('pot_id', linked.id) == linked.id }}>{{ linked.name or 'Unnamed pot' }}</option>
+        </select>
+      </div>
+    {% endif %}
   {% endif %}
   <button type="submit">Save</button>
 </form>
@@ -102,5 +119,6 @@
   </table>
 {% endif %}
 
-{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line') }}
+{% set warning = (restarts.name or 'The pot') ~ "'s " ~ (restarts.monthly_pence | money) ~ ' payday top-up will start again.' if restarts else '' %}
+{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line', warning=warning) }}
 {% endblock %}

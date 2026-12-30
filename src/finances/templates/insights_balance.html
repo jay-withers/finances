@@ -31,6 +31,7 @@
   <div class="months">
     {% for s in c.slots if s.show_label %}<span style="left:{{ s.percent }}%">{{ s.label }}</span>{% endfor %}
   </div>
+  {% if coming %}<p class="muted">Not counted until its day: {{ coming | coming }}.</p>{% endif %}
   <details class="table">
     <summary>As a table</summary>
     <table>

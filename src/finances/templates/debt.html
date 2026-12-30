@@ -6,6 +6,7 @@
   /* Each figure stays whole; a row of them wraps between figures. */
   .terms { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--dim); font-size: 13px; }
   .terms span { white-space: nowrap; }
+  .terms span.coming { white-space: normal; }
   td.num .top-up { white-space: nowrap; }
 </style>
 
@@ -52,18 +53,19 @@
   <tbody>
   {% for debt in line_debts %}
     {% set line, pot = debt.line, debt.pot %}
-    <tr{% if not line.active %} class="dim"{% endif %}>
+    <tr{% if not line.counted %} class="dim"{% endif %}>
       <td class="{{ 'name' if pot else 'tap' }}">
         <a href="/monthly/{{ line.id }}?from=debt"{% if pot %} class="own-link"{% endif %}>{{ line.name or 'Unnamed line' }}</a>
         {% if not line.active %}<span class="muted">&middot; inactive</span>{% endif %}
         <div class="terms">
-          {% if debt.paid_off and line.active %}
+          {% if debt.paid_off and (line.active or pot) %}
             {{ paid_off(debt) }}
           {% elif pot %}
             {% set typed = debt.left_now is not none %}
             {% if typed %}<span>Left now {{ debt.left_now | money }}</span>{% endif %}
             {% if not typed or debt.ends_on %}<span>To clear at end {{ money_or_dash(debt.owed) }}</span>{% endif %}
             <span>Saved {{ [balances[pot.id], 0] | max | money }}</span>
+            {% if coming.get(pot.id) %}<span class="coming">{{ coming[pot.id] | coming }}</span>{% endif %}
             {% if not typed or debt.ends_on %}<span>Still to find {{ money_or_dash(debt.left) }}</span>{% endif %}
             {{ ends(debt.ends_on) }}
           {% elif line.active %}
@@ -111,6 +113,7 @@
             <span>Left {{ money_or_dash(debt.left) }}</span>
             {{ ends(debt.ends_on) }}
           {% endif %}
+          {% if coming.get(pot.id) %}<span class="coming">{{ coming[pot.id] | coming }}</span>{% endif %}
         </div>
       </td>
       <td class="num muted">

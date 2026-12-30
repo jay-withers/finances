@@ -113,12 +113,13 @@ def finances_summary(days: Days = 7) -> str:
     lines += [] if noted else ["- nothing"]
 
     totals = calc.summary(doc)
-    balances = calc.pot_balances(doc)
-    held = calc.held_pots(doc)
+    balances = calc.pot_balances(doc, today)
+    held = calc.held_pots(doc, today)
     overdrawn = sum(1 for p in held if not p.archived and balances[p.id] < 0)
-    savings = (
-        f"Savings: {format_money(calc.pots_total(doc))} across {calc.plural(len(held), 'pot')}"
-    )
+    total = format_money(calc.pots_total(doc, today))
+    savings = f"Savings: {total} across {calc.plural(len(held), 'pot')}"
+    if coming := calc.coming_text(calc.all_still_to_come(doc, today)):
+        savings += f", {coming}"
     saved = sum(flow.net for flow in calc.monthly_flows(doc, today))
     lines += [
         "",
@@ -145,14 +146,20 @@ def money_in_and_out(limit: Limit = 100, offset: Offset = 0) -> str:
 
     Money out comes by category as In / Out lists it, with by_category each one's monthly
     total; category_guessed means the line's name chose it. funds_payday says whether a line
-    of money in pays for the payday transfers. A debt line can carry what is owed, its end
+    of money in pays for the payday transfers. counted says whether a line is in the totals: not
+    an inactive one, nor one marked paid_off. A debt line can carry what is owed, its end
     date, the pot saving to clear it and a typed "left now" (left_pence, as of left_on).
     """
     doc = _doc()
     groups = calc.outgoings_by_category(doc)
     income = [{**record(line, SENT), "funds_payday": line.funds_payday} for line in doc.income]
     outgoings = [
-        {**record(line, SENT), "category": group.label, "category_guessed": line.group is None}
+        {
+            **record(line, SENT),
+            "category": group.label,
+            "category_guessed": line.group is None,
+            "counted": line.counted,
+        }
         for group in groups
         for line in group.lines
     ]
@@ -245,20 +252,30 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
     """Every savings pot with its balance, fullest first and archived ones last.
 
     purpose is bills, savings, spends or debt; a debt pot can carry what it must clear and by
-    when. A pot topped up at payday (counts_toward_payday) gets monthly_pence. trend is a live
+    when. topped_up says whether payday puts monthly_pence in it: counts_toward_payday,
+    unless it is archived or its debt is paid off. trend is a live
     pot's average month over the last twelve full months (fewer for a newer pot), with how
     many months it lasts at that rate if shrinking and a verdict: overdrawn, empty, running
-    down, new, growing or steady.
+    down, new, growing or steady. An entry dated ahead is left out of balance_pence until its
+    day: still_to_come_pence is what those will put in and still_to_go_out_pence (negative)
+    what they will take out. The totals leave out moves between pots.
     """
     doc = _doc()
-    balances = calc.pot_balances(doc)
-    trends = {health.pot.id: health for health in calc.pot_health(doc, _today())}
+    today = _today()
+    coming = calc.still_to_come(doc, today)
+    everywhere = calc.all_still_to_come(doc, today)
+    topped_up = calc.payday_pots(doc)
+    balances = calc.pot_balances(doc, today)
+    trends = {health.pot.id: health for health in calc.pot_health(doc, today)}
     pots = sorted(doc.pots, key=lambda p: (p.archived, -balances[p.id], p.name))
     listed = [
         {
             **record(pot, SENT),
             "purpose": pot.purpose,
+            "topped_up": pot in topped_up,
             "balance_pence": balances[pot.id],
+            "still_to_come_pence": coming.get(pot.id, calc.Coming()).paid_in,
+            "still_to_go_out_pence": coming.get(pot.id, calc.Coming()).paid_out,
             "trend": _trend(trends.get(pot.id)),
         }
         for pot in pots
@@ -269,7 +286,9 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
             offset,
             {"pots": listed},
             SENT,
-            total_pence=calc.pots_total(doc),
+            total_pence=calc.pots_total(doc, today),
+            still_to_come_pence=everywhere.paid_in,
+            still_to_go_out_pence=everywhere.paid_out,
             monthly_top_up_pence=calc.pots_monthly_total(doc),
         )
     )
@@ -288,9 +307,11 @@ def pot_entries(
     kind is spend (negative), deposit, payday (a payday's top-up), opening (a balance brought
     in when the pot was set up) or adjustment (a correction). An entry with a transfer_id is
     one side of a move between two pots, and other_pot_name names the other pot. net_pence
-    adds up every entry that matches, not only this page.
+    adds up every entry that matches, not only this page, and any still_to_come: dated ahead,
+    so in no balance yet.
     """
     doc = _doc()
+    today = _today()
     names = _pot_names(doc)
     wanted = None if pot is None else _pots_called(doc, pot)
     newest = sorted(doc.pot_entries, key=lambda e: (e.on, e.id), reverse=True)
@@ -309,6 +330,7 @@ def pot_entries(
             {
                 **record(entry, SENT),
                 "pot_name": names.get(entry.pot_id),
+                "still_to_come": not calc.counts(entry, today),
                 "other_pot_name": names.get(other.pot_id) if other else None,
             }
         )
@@ -322,10 +344,13 @@ def savings_by_month(limit: Limit = 24, offset: Offset = 0) -> str:
     paid_in and paid_out are money saved and spent (paid_out is negative). Opening balances
     (imported), corrections (adjusted) and moves between pots (transferred) are kept apart, as
     none is money saved or spent. closing is every pot's balance at the month's end.
+    Entries dated ahead are in a month of their own marked still_to_come, whose closing takes
+    them in too.
     """
     months = [
         {
             "month": f"{month.month:%Y-%m}",
+            "still_to_come": month.to_come,
             "paid_in_pence": month.paid_in,
             "paid_out_pence": month.paid_out,
             "imported_pence": month.imported,
@@ -333,7 +358,7 @@ def savings_by_month(limit: Limit = 24, offset: Offset = 0) -> str:
             "transferred_pence": month.transferred,
             "closing_pence": month.closing,
         }
-        for month in calc.pots_ledger_months(_doc())
+        for month in calc.pots_ledger_months(_doc(), _today())
     ]
     return to_json(paged(limit, offset, {"months": months}, SENT))
 
@@ -352,8 +377,9 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
     in_debt_pots_pence what the debt pots hold.
     """
     doc = _doc()
-    balances = calc.pot_balances(doc)
-    found = calc.debts(doc, _today())
+    today = _today()
+    balances = calc.pot_balances(doc, today)
+    found = calc.debts(doc, today)
     listed = [
         {
             "line": debt.line,
@@ -381,7 +407,7 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
             left_to_pay_total_pence=totals.left,
             paid_total_pence=totals.paid,
             monthly_pence=calc.summary(doc).parts["debt"],
-            in_debt_pots_pence=sum(balances[p.id] for p in calc.debt_pots(doc)),
+            in_debt_pots_pence=sum(balances[p.id] for p in calc.debt_pots(doc, today)),
         )
     )
 
@@ -425,8 +451,10 @@ def pensions(
 
     A pot's value is current_pence and a defined-benefit scheme's yearly_projection_pence.
     change runs from the first valuation to the last. estimated_at_retirement_pence is the
-    app's rough lump sum at target_retirement_year. year_growth and assumed_growth_rate are
-    ratios (0.05 is 5%). out_of_date means the last valuation is over stale_after_days old.
+    app's rough lump sum at target_retirement_year. year_growth is worked out against the
+    valuation closest to a year before; a first one has only what was typed. It and
+    assumed_growth_rate are ratios (0.05 is 5%). out_of_date means the last valuation is over
+    stale_after_days old.
     archived is true for an account no longer kept up, and null otherwise: archived ones come
     last, are never out_of_date and are left out of the totals.
     """
@@ -434,8 +462,13 @@ def pensions(
     today = _today()
     accounts = [_account(doc, account, today) for account in calc.accounts_in_order(doc)]
     companies = {account.id: account.company for account in doc.wealth_accounts}
+    histories = {s.account_id: doc.snapshots_for(s.account_id) for s in doc.wealth_snapshots}
     snapshots = [
-        {**record(snapshot, SENT), "company": companies.get(snapshot.account_id)}
+        {
+            **record(snapshot, SENT),
+            "company": companies.get(snapshot.account_id),
+            "year_growth": calc.year_growth(histories[snapshot.account_id], snapshot),
+        }
         for snapshot in sorted(doc.wealth_snapshots[::-1], key=lambda s: s.as_of, reverse=True)
         if _within(snapshot.as_of, since, until)
     ]
@@ -535,7 +568,7 @@ def _account(doc: Document, account: WealthAccount, today: date) -> dict[str, An
             "fraction": change.fraction,
             "since": change.since,
         },
-        "estimated_at_retirement_pence": calc.projected_retirement_value(account, valued, today),
+        "estimated_at_retirement_pence": calc.projected_retirement_value(account, history, today),
         "last_updated": history[0].as_of if history else None,
         "out_of_date": calc.is_stale(account, history[0] if history else None, today),
     }

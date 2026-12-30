@@ -23,7 +23,10 @@ It exists to make the recurring jobs quicker and harder to forget:
   payday tile opens the one before.
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
-  it counts as neither spending nor saving.
+  it counts as neither spending nor saving. An entry dated ahead is in no
+  balance until its day: it is shown beside it, as "£500 still to come,
+  £3,000 still to go out".
+  A transfer can't use money already booked to leave later.
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a
@@ -36,7 +39,8 @@ It exists to make the recurring jobs quicker and harder to forget:
   linked to a debt pot that saves to clear it at the end: the two show
   as one, and Today warns as the end nears if the pot is short; with Left now,
   the pot's target is what will still be owed on the end date. Tick a debt
-  Paid off once it is cleared.
+  Paid off once it is cleared: its monthly payment, and its pot's top-up, stop
+  counting until it is unticked, whatever else changes on the line. Today asks about one past its end date.
 - **Renewals** — see what is coming up for renewal without opening anything.
   Debts and their end dates are tracked under Debt, not here. A renewal can be
   linked to the money-out line that pays for it: each then shows the other, and
@@ -48,7 +52,8 @@ It exists to make the recurring jobs quicker and harder to forget:
 A form that is half-filled or holds an unlikely value is refused, with the reason
 beside it and what was typed kept. One sent twice, by a second tap or a
 resend on a slow connection, is stored once, and the page says so when nothing
-was added. Deletes take a second tap, and a pot has to be
+was added. An edit page left open saves only what was changed on it, and asks
+first if someone else has changed the same box since. Deletes take a second tap, and a pot has to be
 empty before it can be archived. A renewal or pension account can be deleted for
 good only once it is archived.
 

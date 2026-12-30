@@ -189,7 +189,7 @@ def test_payday_run_tops_up_every_pot(client, stored):
     assert response.status_code == 200
 
     document = reload()
-    balances = calc.pot_balances(document)
+    balances = calc.pot_balances(document, date.max)
     assert balances[holidays.id] == 127_500 + 45_000
     assert balances[car.id] == -10_000 + 5_000
 
@@ -209,14 +209,14 @@ def test_payday_skips_a_pot_left_blank(client, stored):
     )
 
     document = reload()
-    assert calc.pot_balances(document)[car.id] == -10_000  # untouched
+    assert calc.pot_balances(document, date.max)[car.id] == -10_000  # untouched
     assert len(_run(document, "2026-09").entry_ids) == 1
 
 
 def test_payday_accepts_an_unusual_amount(client, stored):
     holidays = pot_named(stored, "Holidays")
     client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "900"})
-    assert calc.pot_balances(reload())[holidays.id] == 127_500 + 90_000
+    assert calc.pot_balances(reload(), date.max)[holidays.id] == 127_500 + 90_000
 
 
 def test_rerunning_payday_replaces_rather_than_doubles(client, stored):
@@ -228,7 +228,7 @@ def test_rerunning_payday_replaces_rather_than_doubles(client, stored):
     client.post("/payday/run", data=form)
 
     document = reload()
-    assert calc.pot_balances(document)[holidays.id] == 127_500 + 45_000
+    assert calc.pot_balances(document, date.max)[holidays.id] == 127_500 + 45_000
     assert len(document.payday_runs) == 1
     assert len([e for e in document.pot_entries if e.kind == "payday"]) == 1
 
@@ -242,7 +242,7 @@ def test_rerunning_with_a_different_amount_corrects_it(client, stored):
         "/payday/run",
         data={"on": "2026-09-25", f"amount_{holidays.id}": "500", "seen": seen},
     )
-    assert calc.pot_balances(reload())[holidays.id] == 127_500 + 50_000
+    assert calc.pot_balances(reload(), date.max)[holidays.id] == 127_500 + 50_000
 
 
 def test_payday_zero_amount_is_treated_as_skipped(client, stored):
@@ -251,7 +251,7 @@ def test_payday_zero_amount_is_treated_as_skipped(client, stored):
     client.post("/payday/run", data={"on": "2026-09-25", f"amount_{holidays.id}": "0"})
 
     document = reload()
-    assert calc.pot_balances(document)[holidays.id] == 127_500  # untouched
+    assert calc.pot_balances(document, date.max)[holidays.id] == 127_500  # untouched
     assert _run(document, "2026-09").entry_ids == []
 
 
@@ -337,7 +337,7 @@ def test_spend_is_stored_negative_whatever_sign_is_typed(client, stored):
         f"/pots/{holidays.id}/entry",
         data={"amount": "-100", "kind": "spend", "on": "2026-09-10", "note": "Deposit"},
     )
-    assert calc.pot_balances(reload())[holidays.id] == 127_500 - 10_000
+    assert calc.pot_balances(reload(), date.max)[holidays.id] == 127_500 - 10_000
 
 
 def test_deposit_is_stored_positive(client, stored):
@@ -346,7 +346,7 @@ def test_deposit_is_stored_positive(client, stored):
         f"/pots/{car.id}/entry",
         data={"amount": "25", "kind": "deposit", "on": "2026-09-10", "note": "Refund"},
     )
-    assert calc.pot_balances(reload())[car.id] == -10_000 + 2_500
+    assert calc.pot_balances(reload(), date.max)[car.id] == -10_000 + 2_500
 
 
 def test_entry_can_be_deleted(client, stored):
@@ -374,7 +374,7 @@ def test_deleting_a_payday_entry_detaches_it_from_the_run(client, stored):
             "seen": routes._seen(_run(reload(), "2026-09")),
         },
     )
-    assert calc.pot_balances(reload())[holidays.id] == 127_500 + 45_000
+    assert calc.pot_balances(reload(), date.max)[holidays.id] == 127_500 + 45_000
 
 
 def test_add_and_edit_a_pot(client):
@@ -398,7 +398,7 @@ def test_unchecking_counts_toward_payday_removes_it_from_the_run(client, stored)
 
 
 def test_pots_page_lists_largest_balance_first(client, stored):
-    balances = calc.pot_balances(stored)
+    balances = calc.pot_balances(stored, date.max)
     expected = [p.name for p in sorted(stored.pots, key=lambda p: balances[p.id], reverse=True)]
 
     html = client.get("/pots").text
@@ -1304,9 +1304,10 @@ def test_recording_a_valuation_appends_rather_than_replaces(client, stored):
     latest = _latest(document, pension.id)
     assert latest.as_of == date(2026, 9, 20)
     assert latest.current_pence == 2_500_000
-    # Worked out from the account's history rather than typed in.
+    # Worked out from the account's history when shown, and never stored.
     expected = calc.annualised_growth(history, 2_500_000, date(2026, 9, 20))
-    assert latest.year_growth == pytest.approx(expected)
+    assert latest.year_growth is None
+    assert calc.year_growth(document.snapshots_for(pension.id), latest) == expected
 
 
 @pytest.mark.parametrize(
@@ -1337,7 +1338,7 @@ def test_a_valuation_whose_growth_means_nothing_still_saves(client, current, pen
     assert response.status_code == 200
     latest = _latest(reload(), account.id)
     assert latest.current_pence == pence
-    assert latest.year_growth is None
+    assert calc.year_growth(reload().snapshots_for(account.id), latest) is None
 
 
 def test_a_mistyped_valuation_can_be_deleted(client, stored):
@@ -1582,7 +1583,9 @@ def test_a_first_valuation_has_no_previous_figure_to_grow_from(client):
         f"/wealth/{account.id}/snapshot", data={"as_of": "2026-09-20", "current": "100"}
     )
     assert response.status_code == 200
-    assert _latest(reload(), account.id).year_growth is None
+    assert (
+        calc.year_growth(reload().snapshots_for(account.id), _latest(reload(), account.id)) is None
+    )
 
 
 # --- general ------------------------------------------------------------------

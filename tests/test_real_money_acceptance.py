@@ -281,15 +281,15 @@ def test_removing_december_after_januarys_was_recorded_keeps_january(client, at)
 def test_removing_a_payday_whose_entry_was_deleted_and_whose_pot_was_spent_from(client, at, stored):
     holidays, car = stored.pots[0], stored.pots[1]
     at(2026, 9, 28)
-    before = {p.id: calc.pot_balance(_doc(), p.id) for p in stored.pots}
+    before = {p.id: calc.pot_balance(_doc(), p.id, date.max) for p in stored.pots}
     _record(client)
     gone = next(e for e in _doc().pot_entries if e.kind == "payday" and e.pot_id == car.id)
     client.post(f"/pots/{car.id}/entry/{gone.id}/delete")
     Page(client, f"/pots/{holidays.id}/entry").press("", amount="20", kind="spend")
     _remove(client)
     doc = _doc()
-    assert calc.pot_balance(doc, holidays.id) == before[holidays.id] - 2_000
-    assert calc.pot_balance(doc, car.id) == before[car.id]
+    assert calc.pot_balance(doc, holidays.id, date.max) == before[holidays.id] - 2_000
+    assert calc.pot_balance(doc, car.id, date.max) == before[car.id]
     assert not doc.payday_runs
 
 
@@ -356,8 +356,8 @@ def test_a_transfer_between_pots_sent_twice_moves_the_money_once(client, stored)
     typed = {"amount": "100", "to": holidays.id}
     page.press("", **typed)
     page.press("", **typed)
-    assert calc.pot_balance(_doc(), general.id) == 620_000
-    assert calc.pot_balance(_doc(), holidays.id) == 137_500
+    assert calc.pot_balance(_doc(), general.id, date.max) == 620_000
+    assert calc.pot_balance(_doc(), holidays.id, date.max) == 137_500
 
 
 def test_an_entry_refused_then_put_right_is_stored(client, stored):
@@ -448,16 +448,16 @@ def test_removing_a_payday_from_a_pot_archived_since_still_adds_up(client, at, s
     """The pot's money was spent, the pot archived, then its payday removed."""
     car = stored.pots[1]
     at(2026, 9, 28)
-    before = calc.pots_total(_doc())
+    before = calc.pots_total(_doc(), date.max)
     _record(client, **{f"amount_{car.id}": "100"})
-    assert calc.pot_balance(_doc(), car.id) == 0
+    assert calc.pot_balance(_doc(), car.id, date.max) == 0
     data = {"name": "Car", "monthly": "50", "counts": "1", "archived": "1", "purpose": "savings"}
     client.post(f"/pots/{car.id}/edit", data=data)
     archived = _doc().pot(car.id)
     assert archived is not None and archived.archived
     _remove(client)
-    assert calc.pots_total(_doc()) == before
-    assert calc.pot_balance(_doc(), car.id) == -10_000
+    assert calc.pots_total(_doc(), date.max) == before
+    assert calc.pot_balance(_doc(), car.id, date.max) == -10_000
     assert "£100 not topped up · overdrawn" in visible(client.get("/pots").text)
 
 

@@ -62,6 +62,11 @@ def _line_list(group: calc.CategoryGroup) -> str:
     return ", ".join(f"{x.name} {format_money(x.amount_pence)}" for x in group.lines)
 
 
+def _pots_hold(doc: Document, today: date) -> str:
+    coming = calc.coming_text(calc.all_still_to_come(doc, today))
+    return format_money(calc.pots_total(doc, today)) + (f" ({coming})" if coming else "")
+
+
 def _app_page(app_url: str, page: str) -> str:
     return f"{app_url.rstrip('/')}/{page}"
 
@@ -77,7 +82,7 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     totals = calc.summary(doc)
     recent = calc.recent_movements(doc, today)
     income = _income_parts(doc, totals)
-    groups = calc.outgoings_by_category(doc, active_only=True)
+    groups = calc.outgoings_by_category(doc, counted_only=True)
 
     if state.items:
         subject = f"Finances — {len(state.items)} thing(s) need attention"
@@ -96,7 +101,8 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
         # Said, so an empty digest is distinguishable from a broken one.
         lines.append("Nothing needs attention.")
         lines.append(
-            f"Checked {len(calc.live_renewals(doc))} renewal(s), {len(calc.held_pots(doc))} pot(s) "
+            f"Checked {len(calc.live_renewals(doc))} renewal(s), "
+            f"{len(calc.held_pots(doc, today))} pot(s) "
             f"and {len(calc.live_accounts(doc))} wealth account(s)."
         )
     lines.append("")
@@ -117,8 +123,8 @@ def compose(doc: Document, today: date, app_url: str = "") -> Digest:
     lines.append(f"  Savings   {format_money(totals.savings_and_spends)}")
     lines.append(f"  Spare     {format_money(totals.spare)}")
     lines.append("")
-    held = len(calc.held_pots(doc))
-    lines.append(f"Pots hold {format_money(calc.pots_total(doc))} across {held} pot(s).")
+    held = len(calc.held_pots(doc, today))
+    lines.append(f"Pots hold {_pots_hold(doc, today)} across {held} pot(s).")
     lines.append("")
 
     lines.append("Where the income goes")
@@ -189,7 +195,8 @@ def _html(
     else:
         body = (
             '<p style="color:#2e7d32">Nothing needs attention. Checked '
-            f"{len(calc.live_renewals(doc))} renewal(s), {len(calc.held_pots(doc))} pot(s) and "
+            f"{len(calc.live_renewals(doc))} renewal(s), "
+            f"{len(calc.held_pots(doc, today))} pot(s) and "
             f"{len(calc.live_accounts(doc))} wealth account(s).</p>"
         )
 
@@ -201,7 +208,7 @@ def _html(
             ("Out", format_money(totals.outgoings)),
             ("Savings", format_money(totals.savings_and_spends)),
             ("Spare", format_money(totals.spare)),
-            ("Pots hold", format_money(calc.pots_total(doc))),
+            ("Pots hold", _pots_hold(doc, today)),
         )
     )
 
