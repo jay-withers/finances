@@ -157,6 +157,25 @@ def household_payday(today: date) -> date:
     return date(today.year, today.month, 28)
 
 
+def payday_waiting(doc: Document, today: date) -> date | None:
+    """The 1st of the month whose payday is due and not recorded, if there is one.
+
+    Last month's until this month's payday lands, so a missed one is asked for
+    for a month and then dropped.
+    """
+    # With every pot archived or excluded there is nothing to run.
+    if not payday_pots(doc):
+        return None
+    month = today.replace(day=1)
+    if today < household_payday(today):
+        month = month_starts(today, 2)[0]
+        # Nothing was missed by someone who hadn't recorded a payday in the year before.
+        used = {current_month(m) for m in month_starts(today, 14)[:-2]}
+        if not any(r.month in used for r in doc.payday_runs):
+            return None
+    return month if doc.payday_run_for(current_month(month)) is None else None
+
+
 # --- the monthly picture ------------------------------------------------------
 
 
@@ -953,17 +972,14 @@ def attention(doc: Document, today: date) -> Attention:
     the quarterly wealth nudge, then anything structurally wrong."""
     items: list[Item] = []
 
-    month = current_month(today)
-    payday_date = household_payday(today)
-    # With every pot archived or excluded there is nothing to run.
-    if payday_pots(doc) and doc.payday_run_for(month) is None and today >= payday_date:
+    if (waiting := payday_waiting(doc, today)) is not None:
         items.append(
             Item(
-                title=f"Payday not yet run for {today:%B %Y}",
+                title=f"Payday not yet run for {waiting:%B %Y}",
                 detail=f"{plural(len(payday_pots(doc)), 'pot')} to top up",
                 href="/payday",
                 # A day's grace: the run can't happen before the 28th.
-                urgent=(today - payday_date).days >= 1,
+                urgent=today > household_payday(waiting),
             )
         )
 

@@ -86,6 +86,12 @@ Container Apps in December 2026. Shaped like
   `true` or `false`: a rollback to a release from before it fails the
   selfcheck only once a source is switched off, as for `group`. So a
   stored `false` reads as None, and a line moved to money out loses it.
+- **A payday run's `month` is not always its date's month.** One missed is asked
+  for (`calc.payday_waiting`) until the next month's payday on the 28th, and
+  recorded late it keeps the date it was done. The page posts `month` only when
+  the two differ, and it counts only for a date in the month right after, so
+  an ordinary date typed for another month still asks first. A month with no
+  payday recorded in the year before it is never called missed.
 - **The payday page is one form**, so no button drops what was typed elsewhere on
   it. Its first button is the one Enter presses, so it must stay the harmless
   one (it saves settings and never records a payday).

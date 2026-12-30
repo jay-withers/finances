@@ -12,6 +12,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   what is left: the money switched on less every transfer with an amount.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
+  A payday not recorded by the end of its month is still asked for until the
+  next one, on the 28th. The page opens on the missed month and records it as
+  that month's whatever day it is done, or this month's can be recorded instead.
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
   it counts as neither spending nor saving.

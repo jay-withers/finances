@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
 {% block title %}Payday &middot; finances{% endblock %}
-{% block subtitle %}Payday &middot; {{ today.strftime('%B %Y') }}{% endblock %}
+{% block subtitle %}Payday &middot; {{ month | month_name }} {{ month[:4] }}{% endblock %}
 {% block body %}
 
 {% set start = 'The boxes start from what was recorded.' if recorded else 'Nothing is recorded for it now, so the boxes start from the usual amounts.' %}
@@ -9,7 +9,7 @@
   {# Re-running is how a mistake gets corrected, so it is allowed — but it has
      to be obvious that it replaces rather than adds, or the balances double. #}
   <div class="item urgent">
-    <span class="what">Payday already run for {{ existing.run_on.strftime('%B') }}</span><br>
+    <span class="what">Payday already run for {{ existing.month | month_name }}</span><br>
     <span class="why">
       Recorded {{ existing.run_on.strftime('%-d %b') }}. {{ start }}
       {% if recorded %}Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.{% endif %}
@@ -17,25 +17,40 @@
   </div>
 {% elif moving %}
   <div class="item urgent">
-    <span class="what">This date is outside {{ moving.run_on.strftime('%B') }}</span><br>
+    <span class="what">This date is outside {{ moving.month | month_name }}</span><br>
     <span class="why">
       This is the payday recorded {{ moving.run_on.strftime('%-d %b') }}. {{ start }}
       Move it to the new date, or record a separate one: that starts a new page
       from the usual amounts, without anything typed on this one.
     </span>
   </div>
+{% elif missed == month %}
+  <div class="item urgent">
+    <span class="what">{{ month | month_name }}'s payday wasn't recorded</span><br>
+    <span class="why">
+      This page records it as {{ month | month_name }}'s, whatever day it is done.
+      {{ other | month_name }}'s is separate.
+    </span>
+  </div>
+{% elif missed %}
+  <div class="item">
+    <span class="what">This records {{ month | month_name }}'s payday</span><br>
+    <span class="why">{{ missed | month_name }}'s is still not recorded.</span>
+  </div>
 {% endif %}
 
 {# One form, so that no button can drop what was typed beside another: every
    button saves the money in and the transfers, and "Record payday" the top-ups
    too. `loaded` is how a page left open doesn't put back old values
-   (`forms.PaydayPost`), `seen` the payday whose figures are shown here. #}
+   (`forms.PaydayPost`), `seen` the payday whose figures are shown here, and
+   `month` the month it is for when the date is in the one after. #}
 <form method="post" action="/payday/transfers{{ query }}" id="payday">
   {# Enter in any box presses a form's first button, so the first one must
      never be the one that records a payday. #}
   <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
   <input type="hidden" name="loaded" value="{{ loaded }}">
   <input type="hidden" name="seen" value="{{ seen }}">
+  <input type="hidden" name="month" value="{{ month if late }}">
 
   <div class="card">
     {{ problem(refusal.message if refusal and not refusal.part) }}
@@ -79,12 +94,16 @@
       {% endif %}
     </table>
     {% if rows and moving %}
-    <button type="submit" formaction="/payday/run{{ query }}" name="as" value="move">Move {{ moving.run_on.strftime('%B') }}'s payday</button>
+    <button type="submit" formaction="/payday/run{{ query }}" name="as" value="move">Move {{ moving.month | month_name }}'s payday</button>
     <a class="btn ghost" href="/payday?on={{ boxes['on'] }}{{ query.replace('?', '&') }}">Record a separate payday</a>
     {% elif rows %}
     <button type="submit" formaction="/payday/run{{ query }}">
-      {%- if existing %}Replace {{ existing.run_on.strftime('%B') }}'s payday{% else %}Record payday{% endif -%}
+      {%- if existing %}Replace {{ existing.month | month_name }}'s payday
+      {%- elif missed %}Record {{ month | month_name }}'s payday{% else %}Record payday{% endif -%}
     </button>
+    {% endif %}
+    {% if missed and not moving %}
+    <a class="btn ghost" href="{{ other_href }}">{{ 'Open' if other_recorded else 'Record' }} {{ other | month_name }}'s instead</a>
     {% endif %}
   </div>
 

@@ -79,6 +79,11 @@ _ENTRY_KINDS = {
 }
 
 
+def _month_name(month: str) -> str:
+    """`"December"`, from a payday run's `"2026-12"`."""
+    return f"{date.fromisoformat(f'{month}-01'):%B}"
+
+
 def _entry_note(entry: PotEntry) -> str:
     """A ledger entry's note, with a payday's month in words."""
     if entry.kind == "payday" and (found := _PAYDAY_NOTE.fullmatch(entry.note)):
@@ -90,6 +95,7 @@ templates.env.filters["money"] = _money
 templates.env.filters["unbroken"] = _unbroken
 templates.env.filters["pluralize_pot"] = lambda n: calc.plural(n, "pot")
 templates.env.filters["entry_note"] = _entry_note
+templates.env.filters["month_name"] = _month_name
 templates.env.globals["entry_kinds"] = _ENTRY_KINDS
 templates.env.filters["pounds"] = format_pounds
 
@@ -451,8 +457,17 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
     month = calc.current_month(today)
     payday = calc.household_payday(today)
     run = doc.payday_run_for(month)
+    waiting = calc.payday_waiting(doc, today)
     if not calc.payday_pots(doc):
         payday_tile = Tile("Payday", "/payday", "No pots to top up")
+    elif waiting is not None and waiting < today.replace(day=1):
+        payday_tile = Tile(
+            "Payday",
+            "/payday",
+            "Not yet run",
+            f"{format_money(calc.pots_monthly_total(doc))} to top up for {waiting:%B}",
+            "urgent",
+        )
     elif run is not None:
         payday_tile = Tile("Payday", "/payday", f"Done for {today:%B}", f"run {run.run_on:%-d %b}")
     elif today < payday:
@@ -634,9 +649,30 @@ def _opened(doc: Document, post: PaydayPost) -> PaydayRun | None:
     return next((r for r in doc.payday_runs if r.id == run_id), None)
 
 
+def _opening_month(doc: Document, today: date) -> str:
+    """The month the payday page opens on: one that was missed, else this one."""
+    return calc.current_month(calc.payday_waiting(doc, today) or today)
+
+
+def _payday_address(request: Request, doc: Document, month: str, today: date) -> str:
+    """The payday page opened on `month`."""
+    if month == _opening_month(doc, today):
+        return f"/payday{_from(request)}"
+    on = today.isoformat() if month == calc.current_month(today) else f"{month}-28"
+    return f"/payday?on={on}{_from(request).replace('?', '&')}"
+
+
+def _paid_month(post: PaydayPost, on: date) -> str:
+    """The month a payday dated `on` is for: its own, unless the page was recording
+    the month before it late."""
+    before = calc.current_month(calc.month_starts(on, 2)[0])
+    return before if post.posted.get("month") == before else calc.current_month(on)
+
+
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
 def payday_form(request: Request, on: str = "") -> Any:
-    """The payday page, for `on`'s month or this one, showing anything typed but not saved."""
+    """The payday page, for `on`'s month, a missed one or this one, showing anything
+    typed but not saved."""
     doc, _generation = store.load()
     today = _today()
     post: PaydayPost = getattr(request.state, "payday", None) or PaydayPost({})
@@ -647,9 +683,14 @@ def payday_form(request: Request, on: str = "") -> Any:
         month = calc.current_month(forms.recorded_day(on, today))
     else:
         try:
-            month = calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
+            month = _paid_month(post, forms.recorded_day(post.posted.get("on", ""), today))
         except InvalidInput:
-            month = opened.month if opened else calc.current_month(today)
+            if opened:
+                month = opened.month
+            elif post.posted.get("month") or not post.posted:
+                month = _opening_month(doc, today)
+            else:
+                month = calc.current_month(today)
     existing = doc.payday_run_for(month)
     run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
@@ -677,6 +718,13 @@ def payday_form(request: Request, on: str = "") -> Any:
         boxes |= post.top_ups().posted
     if existing is None:
         boxes["on"] = post.posted.get("on", on or loaded["on"])
+    try:
+        late = month != calc.current_month(forms.recorded_day(boxes["on"], today))
+    except InvalidInput:
+        late = post.posted.get("month") == month
+    # While last month's payday is missed, its page and this month's lead to each other.
+    this_month, opening = calc.current_month(today), _opening_month(doc, today)
+    other = {this_month: opening, opening: this_month}.get(month, month)
     balances = calc.pot_balances(doc)
     rows = []
     for pot in pots:
@@ -699,7 +747,12 @@ def payday_form(request: Request, on: str = "") -> Any:
         "payday.html",
         {
             "doc": doc,
-            "today": today,
+            "month": month,
+            "late": late,
+            "missed": opening if other != month else "",
+            "other": other,
+            "other_href": _payday_address(request, doc, other, today),
+            "other_recorded": doc.payday_run_for(other) is not None,
             "way_back": _way_back(request, "/", "Home"),
             "query": _from(request),
             "refusal": getattr(request.state, "refusal", None),
@@ -780,7 +833,14 @@ def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
 def _settings_saved(request: Request, post: PaydayPost) -> Any:
     """Back to the payday page, with unrecorded top-ups still in their boxes (not the URL)."""
     if not post.has_top_ups:
-        return _done(request, f"/payday{_from(request)}", "saved")
+        doc, _generation = store.load()
+        today = _today()
+        month = calc.current_month(today)
+        if opened := _opened(doc, post):
+            month = opened.month
+        elif post.posted.get("month"):
+            month = _opening_month(doc, today)
+        return _done(request, _payday_address(request, doc, month, today), "saved")
     request.state.payday = post.top_ups()
     return payday_form(request)
 
@@ -795,6 +855,13 @@ def _run_to_replace(
     """
     run = existing or _opened(doc, post)
     if run is None:
+        late = post.posted.get("month", "")
+        if late and late != _paid_month(post, on):
+            raise InvalidInput(
+                f"Not recorded yet: the page was for another month, and {on:%-d %b %Y} is"
+                f" {on:%B}'s payday. Record it as {on:%B}'s?",
+                status.HTTP_409_CONFLICT,
+            )
         return None
     if existing is None and post.posted.get("as") != "move":
         raise InvalidInput(
@@ -804,7 +871,8 @@ def _run_to_replace(
         )
     if post.posted.get("seen") != _seen(run):
         raise InvalidInput(
-            f"Not recorded yet: {run.run_on:%B %Y} already has a payday. Check its figures"
+            f"Not recorded yet: {_month_name(run.month)} {run.month[:4]} already has a payday."
+            " Check its figures"
             " below first.",
             status.HTTP_409_CONFLICT,
         )
@@ -816,7 +884,7 @@ async def payday_run(request: Request) -> Any:
     """Top up every pot, in one write, with the amounts the form posted."""
     post = PaydayPost.read(await forms.posted(request))
     on = forms.recorded_day(post.posted.get("on", ""), _today())
-    month = calc.current_month(on)
+    month = _paid_month(post, on)
 
     def change(doc: Document) -> Document:
         try:
