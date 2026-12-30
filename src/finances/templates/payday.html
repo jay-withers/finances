@@ -10,7 +10,7 @@
   {# Re-running is how a mistake gets corrected, so it is allowed — but it has
      to be obvious that it replaces rather than adds, or the balances double. #}
   <div class="item urgent">
-    <span class="what">Payday already run for {{ existing.month | month_name }}</span><br>
+    <span class="what">Payday already run for {{ existing.month | month_name(years) }}</span><br>
     <span class="why">
       Recorded {{ existing.run_on.strftime('%-d %b') }}. {{ start }}
       {% if recorded %}Submitting again replaces those {{ existing.entry_ids | length }} entries rather than adding to them.{% endif %}
@@ -44,8 +44,8 @@
 {# One form, so that no button can drop what was typed beside another: every
    button saves the money in and the transfers, and the Record button the
    top-ups too. `loaded` is how a page left open doesn't put back old values
-   (`forms.PaydayPost`), `seen` the payday whose figures are shown here, and
-   `month` the month the page says it is for. #}
+   (`forms.PaydayPost`), `seen` the payday whose figures are shown here,
+   `month` the month the page says it is for, and `years` that it says the year too. #}
 <form method="post" action="/payday/transfers{{ query }}" id="payday">
   {# Enter in any box presses a form's first button, so the first one must
      never be the one that records a payday. #}
@@ -53,6 +53,7 @@
   <input type="hidden" name="loaded" value="{{ loaded }}">
   <input type="hidden" name="seen" value="{{ seen }}">
   <input type="hidden" name="month" value="{{ month }}">
+  <input type="hidden" name="years" value="{{ '1' if years }}">
 
   <div class="card">
     {{ problem(refusal.message if refusal and (asking or not refusal.part)) }}
@@ -92,18 +93,18 @@
       {% endif %}
     </table>
     {% if rows and moving %}
-    <button type="submit" formaction="/payday/run{{ query }}" name="as" value="move">Move {{ moving.month | month_name }}'s payday</button>
+    <button type="submit" formaction="/payday/run{{ query }}" name="as" value="move">Move {{ moving.month | month_name(years) }}'s payday to {{ month | month_name(years) }}</button>
     <a class="btn ghost" href="/payday?on={{ boxes['on'] }}{{ query.replace('?', '&') }}">Record a separate payday</a>
     {% elif rows %}
     <button type="submit" formaction="/payday/run{{ query }}">
-      {{- 'Replace' if existing else 'Record' }} {{ month | month_name }}'s payday
+      {{- 'Replace' if existing else 'Record' }} {{ month | month_name(years) }}'s payday
     </button>
     {% endif %}
     {% if missed and not moving %}
     <a class="btn ghost" href="{{ other_href }}">Open {{ other | month_name }}'s instead</a>
     {% endif %}
     {% if existing %}
-    {{ delete_step(existing.month | month_name ~ "'s payday", formaction='/payday/runs/' ~ existing.id ~ '/delete' ~ query, summary='Remove this payday') }}
+    {{ delete_step(existing.month | month_name(years) ~ "'s payday", formaction='/payday/runs/' ~ existing.id ~ '/delete' ~ query, summary='Remove this payday') }}
     {% endif %}
   </div>
 
@@ -206,19 +207,22 @@
         <div class="field">
           {# Not `required`: this is every button's form. #}
           <label for="label">Where to</label>
-          <input type="text" id="label" name="label" value="{{ boxes.label }}" maxlength="80">
+          <input type="text" id="label" name="label" value="{{ boxes.label }}" maxlength="80"
+                 autocomplete="off" data-added>
         </div>
         <div class="field">
           <label for="tamount">Amount</label>
           {# Text, so the browser never blocks a submit over a box in a closed
              toggle, where it can't show why. The route checks it. #}
           <input type="text" id="tamount" name="amount" inputmode="decimal"
-                 value="{{ boxes.amount }}" placeholder="blank = remainder">
+                 value="{{ boxes.amount }}" placeholder="blank = remainder"
+                 autocomplete="off" data-added>
         </div>
       </div>
       <div class="field">
         <label for="tnote">Note</label>
-        <input type="text" id="tnote" name="note" value="{{ boxes.note }}" maxlength="200">
+        <input type="text" id="tnote" name="note" value="{{ boxes.note }}" maxlength="200"
+               autocomplete="off" data-added>
       </div>
       <button type="submit" formaction="/payday/transfers/add{{ query }}">Add</button>
     </div>

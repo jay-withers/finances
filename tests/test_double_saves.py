@@ -154,3 +154,14 @@ def test_a_valuation_sent_twice_keeps_the_growth_worked_out_first(client, stored
         submit(client, page, path, current="30000", as_of="2026-09-19")
         growth.append(store.load()[0].wealth_snapshots[-1].year_growth)
     assert growth[0] is not None and growth[0] == growth[1]
+
+
+def test_a_transfer_whose_answer_was_lost_is_not_added_again_after_a_refusal(client):
+    page = client.get("/payday").text
+    typed = {"label": "Joint", "amount": "5"}
+    submit(client, page, "/payday/transfers/add", **typed)  # never seen
+    before = stored_things()
+    refused = submit(client, page, "/payday/run", on="", **typed)
+    assert refused.status_code == 422
+    submit(client, refused.text, "/payday/transfers")
+    assert stored_things() == before

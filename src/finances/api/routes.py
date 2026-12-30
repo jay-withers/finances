@@ -58,7 +58,6 @@ templates.env.globals["csrf_token"] = csrf.token
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
 templates.env.globals["category_labels"] = CATEGORY_LABELS
 templates.env.globals["form_at"] = forms.form_at
-templates.env.globals["new_id"] = new_id
 
 
 def _unbroken(text: str) -> str:
@@ -81,9 +80,14 @@ _ENTRY_KINDS = {
 }
 
 
-def _month_name(month: str) -> str:
-    """`"December"`, from a payday run's `"2026-12"`."""
-    return f"{date.fromisoformat(f'{month}-01'):%B}"
+def _month_name(month: str, year: bool = False) -> str:
+    """`"December"`, or `"December 2026"`, from a payday run's `"2026-12"`."""
+    return f"{date.fromisoformat(f'{month}-01'):{'%B %Y' if year else '%B'}}"
+
+
+def _months_apart(a: str, b: str) -> int:
+    first, second = (int(m[:4]) * 12 + int(m[5:7]) for m in (a, b))
+    return abs(first - second)
 
 
 def _known_month(raw: str) -> str:
@@ -218,6 +222,9 @@ _NOTICES = {
 }
 
 
+_WITH_YEAR = "-year"  # after a month in the cookie: say its year too
+
+
 def notice_cookie_flags(request: Request) -> dict[str, Any]:
     """Set and delete must agree, or a browser keeps the cookie it was told to drop."""
     return {
@@ -283,7 +290,7 @@ def _notice(request: Request, doc: Document | None = None) -> Notice | None:
     text = _NOTICES.get(code, "")
     if not text or not pence.isdecimal():
         return None
-    month = _known_month(what)
+    month = _known_month(what.removesuffix(_WITH_YEAR))
     if "{month}" in text and not month:
         return None
     pot = doc.pot(what) if doc else None
@@ -292,7 +299,7 @@ def _notice(request: Request, doc: Document | None = None) -> Notice | None:
         text.format(
             amount=_money(int(pence)),
             pot=(pot and pot.name) or "another pot",
-            month=month and _month_name(month),
+            month=month and _month_name(month, what.endswith(_WITH_YEAR)),
         ),
         href=f"/payday?on={month}-28" if code == "payday" else "",
         once=once if _ID.fullmatch(once) else "",
@@ -315,6 +322,17 @@ def _apply(change: Any) -> None:
         store.update(change)
     except store.ConflictError as exc:
         raise ConflictResponse(str(exc)) from exc
+
+
+def _page_id(request: Request) -> str:
+    """An add form's one-time id. A refused one keeps its own: it may have been
+    stored before, with the answer lost. A template global."""
+    refusal: forms.Refusal | None = getattr(request.state, "refusal", None)
+    sent = refusal.posted.get("once", "") if refusal else ""
+    return sent if _ID.fullmatch(sent) else new_id()
+
+
+templates.env.globals["page_id"] = _page_id
 
 
 def _sent_id(page: str, typed: str) -> str:
@@ -766,21 +784,40 @@ def _paid_month(doc: Document, post: PaydayPost, on: date) -> str | None:
     return None
 
 
+def _names_year(post: PaydayPost, month: str) -> bool:
+    """Whether to say a month's year: once its page has, or when it is far from now."""
+    far = _months_apart(month, calc.current_month(_today())) > 10
+    return far or bool(post.posted.get("years"))
+
+
+def _already_paid(run: PaydayRun) -> InvalidInput:
+    return InvalidInput(
+        f"Not recorded yet: {_month_name(run.month, year=True)} already has a payday."
+        " Check its figures below first.",
+        status.HTTP_409_CONFLICT,
+    )
+
+
 WHICH_MONTH = "month"  # the refusal that asks, whose page is headed with the date's month
 
 
 def _ask_which_month(doc: Document, post: PaydayPost, on: date) -> InvalidInput:
-    own = calc.current_month(on)
-    named, dated = (_month_name(m) for m in (_known_month(post.posted["month"]), own))
+    own, page_month = calc.current_month(on), _known_month(post.posted["month"])
+    run = doc.payday_run_for(page_month)
+    if run is not None and _opened(doc, post) is not run:
+        return _already_paid(run)
+    years = own[:4] != page_month[:4]
+    named, dated = (_month_name(m, years) for m in (page_month, own))
     if doc.payday_run_for(own):
         choice = f"{dated} already has a payday. Check its figures below first."
     elif _opened(doc, post):
         choice = f"Move the payday recorded to {dated}, or record a separate one?"
     else:
         choice = f"Record it as {dated}'s?"
+    wrong = " That looks like the wrong year or month." * (_months_apart(own, page_month) > 2)
     return InvalidInput(
         f"Not recorded yet: this page was for {named}, but {on:%-d %b %Y} is another month."
-        f" {choice}",
+        f"{wrong} {choice}",
         status.HTTP_409_CONFLICT,
         WHICH_MONTH,
     )
@@ -819,6 +856,11 @@ def payday_form(request: Request, on: str = "") -> Any:
     existing = doc.payday_run_for(month)
     run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
+    # The month being asked about, or moved from.
+    leaving = _known_month(post.posted.get("month", "")) if asking else ""
+    years = _names_year(post, month) or any(
+        m and m[:4] != month[:4] for m in (leaving, run.month if run else "")
+    )
 
     loaded = {"on": (run.run_on if run else today).isoformat()}
     # A run's own pots too: replacing it deletes every one of its entries.
@@ -887,6 +929,7 @@ def payday_form(request: Request, on: str = "") -> Any:
         {
             "doc": doc,
             "month": month,
+            "years": years,
             "missed": opening if other != month else "",
             "other": other,
             "tiles": tiles,
@@ -989,10 +1032,12 @@ def _save_page(
     doc, _generation = store.load()
     today = _today()
     month = _shown_month(doc, post, today)
+    years = _names_year(post, month)
     if not post.has_top_ups:
-        return _done(request, _payday_address(request, doc, month, today), code, 0, month, once)
+        about = month + _WITH_YEAR * years
+        return _done(request, _payday_address(request, doc, month, today), code, 0, about, once)
     request.state.payday = post.top_ups()
-    text = _NOTICES[code].format(month=_month_name(month))
+    text = _NOTICES[code].format(month=_month_name(month, years))
     request.state.kept = Notice(
         f"{text}. The top-ups you typed are still here, not recorded.", once=once.page
     )
@@ -1012,16 +1057,13 @@ def _run_to_replace(
         return None
     if existing is None and post.posted.get("as") != "move":
         raise InvalidInput(
-            f"Not recorded yet: these are {_month_name(run.month)}'s figures. Move that payday"
+            f"Not recorded yet: these are {_month_name(run.month, on.year != int(run.month[:4]))}'s"
+            f" figures. Move that payday"
             f" to {on:%-d %b %Y}, or record a separate one?",
             status.HTTP_409_CONFLICT,
         )
     if post.posted.get("seen") != _seen(run):
-        raise InvalidInput(
-            f"Not recorded yet: {_month_name(run.month)} {run.month[:4]} already has a payday."
-            " Check its figures below first.",
-            status.HTTP_409_CONFLICT,
-        )
+        raise _already_paid(run)
     return run
 
 
@@ -1038,10 +1080,11 @@ async def payday_run(request: Request) -> Any:
         if paid_month is None:
             raise _ask_which_month(doc, post, on)
         month = paid_month
+        spoken = _month_name(month, _names_year(post, month))
         try:
             _save_settings(doc, post, once)
         except InvalidInput as exc:
-            message = f"{_month_name(month)}'s payday not recorded. {exc}"
+            message = f"{spoken}'s payday not recorded. {exc}"
             raise InvalidInput(message, exc.status_code, exc.part) from exc
         amounts: dict[str, int] = {}
         blank = True
@@ -1075,7 +1118,7 @@ async def payday_run(request: Request) -> Any:
             if pot not in topped_up and amounts.get(pot.id, 0) > most:
                 keeps = f"it can keep the {format_money(most)} recorded" if most else "leave it out"
                 raise InvalidInput(
-                    f"{_month_name(month)}'s payday not recorded. {pot.name} isn't topped up"
+                    f"{spoken}'s payday not recorded. {pot.name} isn't topped up"
                     f" on payday any more: {keeps}."
                 )
 
@@ -1099,7 +1142,8 @@ async def payday_run(request: Request) -> Any:
 
     _apply(change)
     logger.info("payday run recorded for %s", month)
-    return _done(request, _way_back(request, "/pots", "")[0], "payday", 0, month, once)
+    about = month + _WITH_YEAR * _names_year(post, month)
+    return _done(request, _way_back(request, "/pots", "")[0], "payday", 0, about, once)
 
 
 @router.post("/payday/runs/{run_id}/delete", include_in_schema=False)

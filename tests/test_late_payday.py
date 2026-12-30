@@ -271,3 +271,50 @@ def test_a_confirmation_cookie_that_is_not_ours_says_nothing(client, behind, coo
     page = client.get("/pots")
     assert page.status_code == 200
     assert 'role="status"' not in page.text
+
+
+# --- someone else recorded it first, and other years --------------------------
+
+
+@pytest.mark.parametrize("on", ["2027-01-02", "2027-01-28", "2026-11-30"])
+def test_a_month_recorded_since_the_page_was_opened_is_shown_whatever_the_date(client, behind, on):
+    page = client.get("/payday").text
+    submit(client, page, "/payday/run", on="2026-12-30")
+    before = reload()
+    refused = submit(client, page, "/payday/run", on=on)
+    asked(refused, "December 2026 already has a payday. Check its figures below first.")
+    assert "Payday already run for December" in visible(refused.text)
+    assert reload() == before
+
+
+def test_a_month_offered_that_has_a_payday_is_shown_not_offered(client, behind):
+    refused = submit(client, "/payday", "/payday/run", on="2026-11-30")
+    asked(refused, "December", "November already has a payday. Check its figures below first.")
+    assert "Payday already run for November" in visible(refused.text)
+
+
+def test_a_wrong_year_is_asked_about_and_recorded_by_name(client, behind):
+    page = client.get("/payday?on=2027-01-02").text
+    response = submit(client, page, "/payday/run", on="2026-01-05")
+    asked(response, "for January 2027,", "looks like the wrong", "Record it as January 2026's?")
+    assert "Record January 2026's payday" in visible(response.text)
+    answer = submit(client, response.text, "/payday/run").text
+    assert said(answer).startswith("January 2026's payday recorded")
+
+
+def test_months_in_different_years_are_named_with_them(client, behind):
+    response = submit(client, "/payday", "/payday/run", on="2027-01-28")
+    asked(response, "for December 2026,", "Record it as January 2027's?")
+    assert "looks like the wrong" not in visible(response.text)
+    assert "Record January 2027's payday" in visible(response.text)
+    back = submit(client, response.text, "/payday/run", on="").text
+    assert "Record January 2027's payday" in visible(back)
+    answer = submit(client, back, "/payday/run", on="2027-01-28").text
+    assert said(answer).startswith("January 2027's payday recorded")
+
+
+def test_moving_a_payday_names_both_months_on_the_button(client, behind):
+    page = submit(client, "/payday?on=2026-11-28", "/payday/run", on="2026-10-28").text
+    assert "Move November's payday to October" in visible(page)
+    page = submit(client, page, "/payday/run", on="2027-01-28").text
+    assert "Move November 2026's payday to January 2027" in visible(page)

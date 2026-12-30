@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 
+import pytest
 from playwright.sync_api import APIResponse, Page, Route, expect
 
 
@@ -126,3 +128,50 @@ def test_the_same_payday_transfer_added_again_after_going_back_counts(signed_in:
         page.get_by_role("button", name="Add", exact=True).click()
         expect(page.locator("p.saved")).to_have_text("Saved")
         expect(page.get_by_label(f"{label} name")).to_have_count(i + 1)
+
+
+@pytest.mark.parametrize("button", ["Save transfers", "Save money in", "Record .*payday"])
+def test_another_button_on_a_page_brought_back_adds_no_transfer(
+    signed_in: Page, button: str
+) -> None:
+    """A phone brings the page back with what was typed, which Chromium under test doesn't."""
+    page, label = signed_in, f"Joint {uuid.uuid4().hex[:6]}"
+    kept: list[APIResponse] = []
+
+    def keep(route: Route) -> None:
+        kept[:] = kept or [route.fetch()]
+        route.fulfill(response=kept[0])
+
+    page.route("**/payday", keep)
+    page.goto("/payday")
+    sent = page.locator('[name="once"]').input_value()
+    page.get_by_text("Add a transfer", exact=True).click()
+    page.get_by_label("Where to").fill(label)
+    page.get_by_label("Amount", exact=True).fill("5")
+    page.get_by_label("Note", exact=True).fill("from Back")
+    page.unroute("**/payday")
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.locator("p.saved")).to_have_text("Saved")
+
+    page.route("**/payday", keep)
+    page.goto("/payday")
+    page.unroute("**/payday")
+    typed = {"Where to": label, "Amount": "5", "Note": "from Back"}
+    page.get_by_text("Add a transfer", exact=True).click()
+    for box, value in typed.items():
+        page.get_by_label(box, exact=True).fill(value)
+    page.evaluate(
+        """(sent) => {
+          document.querySelector('[name="once"]').value = sent;
+          dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        }""",
+        sent,
+    )
+    page.get_by_role("button", name=re.compile(button)).click()
+    expect(page.locator("p.saved")).to_be_visible()
+    page.goto("/payday")
+    expect(page.get_by_label(f"{label} name")).to_have_count(1)
+    if button.startswith("Record"):  # The other tests share this app.
+        page.get_by_text("Remove this payday").click()
+        page.get_by_role("button", name=re.compile("Yes, delete .*payday")).click()
+        expect(page.locator("p.saved")).to_contain_text("payday removed")

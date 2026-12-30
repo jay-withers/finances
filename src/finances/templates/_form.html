@@ -7,9 +7,10 @@
 {# What makes an add form sent twice count once (`routes._add_once`). `again` marks
    a second tap on a page not left since the first. The browser's Back button can
    bring a page back as it was sent, so one whose save was confirmed gets a new id
-   and the same again counts. #}
+   and the same again counts. Its `data-added` boxes are emptied, or another button
+   on the form would add them again. #}
 {% macro once(request) %}
-<input type="hidden" name="once" value="{{ new_id() }}">
+<input type="hidden" name="once" value="{{ page_id(request) }}">
 <input type="hidden" name="again" value="">
 <script nonce="{{ request.state.csp_nonce }}">
   (() => {
@@ -26,6 +27,7 @@
       if (!(sessionStorage.getItem("confirmed") || "").split(" ").includes(id.value)) return;
       const bytes = [...crypto.getRandomValues(new Uint8Array(4))];
       id.value = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      id.form.querySelectorAll("[data-added]").forEach((box) => { box.value = ""; });
     });
   })();
 </script>

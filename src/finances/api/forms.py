@@ -219,7 +219,7 @@ class PaydayPost:
 
     def top_ups(self) -> PaydayPost:
         """Only the payday itself: the date, the month, the amounts and the run shown."""
-        kept = ("on", "month", "seen")
+        kept = ("on", "month", "years", "seen")
         return PaydayPost(
             {k: v for k, v in self.posted.items() if k in kept or _is_top_up(k)},
             self.loaded,
