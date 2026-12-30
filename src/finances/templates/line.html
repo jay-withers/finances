@@ -10,7 +10,14 @@
 {% set form = form_at(request, '/monthly/' ~ line.id ~ '/edit') %}
 {% set to = form.value('side', side) %}
 <form method="post" action="/monthly/{{ line.id }}/edit{{ query }}" class="card">
+  {% if form.part == 'drop' %}
+    {# Enter presses a form's first button, which must not be the one that deletes. #}
+    <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
+  {% endif %}
   {{ problem(form.error) }}
+  {% if form.part == 'drop' %}
+    <p><button class="ghost" type="submit" name="drop" value="{{ form.error }}">Move it and delete them</button></p>
+  {% endif %}
   {{ opened_with(boxes) }}
   <div class="field">
     <label for="name">Name</label>
@@ -90,9 +97,6 @@
     {% endif %}
   {% endif %}
   <button type="submit">Save</button>
-  {% if form.part == 'drop' %}
-    <button class="ghost" type="submit" name="drop" value="{{ form.error }}">Move it and delete them</button>
-  {% endif %}
 </form>
 
 {% if renewals %}

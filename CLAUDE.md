@@ -29,7 +29,8 @@ Container Apps in December 2026. Shaped like
   month-end balances were imported as one `opening` entry per pot.
 - **An entry counts from its own day** (`calc.counts`, the only place that says
   so). Until then every balance leaves it out and shows it beside, from
-  `calc.still_to_come`: so a balance needs `today`, a ledger lists it apart, and
+  `calc.still_to_come`, in and out apart (`all_still_to_come` for every pot
+  together, without transfers): so a balance needs `today`, a ledger lists it apart, and
   a pot with one can't be archived. A transfer may move only the pot's
   lowest balance from its date on (`calc.movable`), so it never shorts an entry
   booked after it.

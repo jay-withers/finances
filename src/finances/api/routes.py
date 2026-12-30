@@ -598,7 +598,7 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
         if overdrawn
         else f"across {calc.plural(len(held), 'pot')}"
     )
-    if coming := calc.coming_text(sum(calc.still_to_come(doc, today).values())):
+    if coming := calc.coming_text(calc.all_still_to_come(doc, today)):
         state += f" \u00b7 {coming}"
     savings_tile = Tile(
         "Savings",
@@ -736,7 +736,7 @@ class TopUp:
     value: str
     # What the run being replaced recorded, when the box no longer says it.
     recorded: str = ""
-    coming: int = 0
+    coming: calc.Coming | None = None
 
 
 def _top_up_total(rows: list[TopUp]) -> int | None:
@@ -916,7 +916,7 @@ def payday_form(request: Request, on: str = "") -> Any:
         changed = run is not None and boxes[name] != loaded[name]
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
         said = was if changed else ""
-        rows.append(TopUp(pot, balances[pot.id], boxes[name], said, coming.get(pot.id, 0)))
+        rows.append(TopUp(pot, balances[pot.id], boxes[name], said, coming.get(pot.id)))
 
     # As the boxes say; the pots' figure and what is left are None while they can't be saved.
     top_ups = _top_up_total(rows)
@@ -1217,7 +1217,7 @@ def _pot_name(pot: Pot) -> str:
     return pot.name or "Unnamed pot"
 
 
-def _savings_tile(pot: Pot, balance: int, coming: int, topped_up: bool) -> Tile:
+def _savings_tile(pot: Pot, balance: int, coming: calc.Coming | None, topped_up: bool) -> Tile:
     details = [f"{format_money(pot.monthly_pence)} a month" if topped_up else "not topped up"]
     if coming:
         details.insert(0, calc.coming_text(coming))
@@ -1244,7 +1244,7 @@ def pots_page(request: Request) -> Any:
     balances = calc.pot_balances(doc, today)
     topped_up = calc.payday_pots(doc)
     held = sorted(calc.held_pots(doc, today), key=lambda p: balances[p.id], reverse=True)
-    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id, 0), p in topped_up) for p in held]
+    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id), p in topped_up) for p in held]
     if months := [m for m in calc.pots_ledger_months(doc, today) if not m.to_come]:
         newest = months[0]
         tiles.append(
@@ -1273,7 +1273,7 @@ def pots_page(request: Request) -> Any:
             "tiles": tiles,
             "held": len(held),
             "pots_total": calc.pots_total(doc, today),
-            "coming": sum(coming.values()),
+            "coming": calc.all_still_to_come(doc, today),
             "monthly_total": calc.pots_monthly_total(doc),
         },
     )
@@ -1428,7 +1428,7 @@ def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> A
             "way_back": (f"/pots/{pot.id}{query}", _pot_name(pot)),
             "query": query,
             "balance": calc.pot_balance(doc, pot.id, today),
-            "coming": calc.still_to_come(doc, today).get(pot.id, 0),
+            "coming": calc.still_to_come(doc, today).get(pot.id),
             "is_debt": calc.pot_part(pot) == "debt",
             "topped_up": pot in calc.payday_pots(doc),
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
@@ -1862,7 +1862,7 @@ def insights_balance_page(request: Request) -> Any:
             "doc": doc,
             "way_back": _INSIGHTS,
             "flows": flows,
-            "coming": sum(calc.still_to_come(doc, today).values()),
+            "coming": calc.all_still_to_come(doc, today),
             "balance_chart": charts.balance_chart(flows),
             "W": charts.WIDTH,
             "H": charts.HEIGHT,
@@ -2076,6 +2076,7 @@ def _ask_before_dropping(
         details.insert(0, f"{CATEGORY_LABELS[category]} category")
     question = (
         f"Not saved yet: moving {line.name} to Money in deletes its details ({', '.join(details)})."
+        " Press “Move it and delete them”, or choose Money out and save to keep them."
     )
     if typed.get("drop") != question:
         raise InvalidInput(question, status.HTTP_409_CONFLICT, "drop")

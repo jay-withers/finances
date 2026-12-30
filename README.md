@@ -24,7 +24,8 @@ It exists to make the recurring jobs quicker and harder to forget:
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
   it counts as neither spending nor saving. An entry dated ahead is in no
-  balance until its day: it is shown beside it, as "£500 still to come".
+  balance until its day: it is shown beside it, as "£500 still to come,
+  £3,000 still to go out".
   A transfer can't use money already booked to leave later.
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The

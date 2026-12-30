@@ -3,17 +3,19 @@
 {% block title %}History &middot; finances{% endblock %}
 {% block subtitle %}{{ name }} &middot; History{% endblock %}
 {% block body %}
+<style>.wraps { white-space: normal; }</style>
 <table><tbody>
 {% for snapshot in row.history %}
   {% set figures = [] %}
   {% if snapshot.current_pence is not none %}{{ figures.append(snapshot.current_pence | money) or '' }}{% endif %}
   {% if snapshot.yearly_projection_pence is not none %}{{ figures.append((snapshot.yearly_projection_pence | money) ~ ' a year') or '' }}{% endif %}
   {% set shown = figures | join(' and ') or 'No figure' %}
+  {% set on = snapshot.as_of.strftime('%-d %b %y') %}
   <tr>
-    <td class="shrink muted">{{ snapshot.as_of.strftime('%-d %b %y') }}</td>
-    <td class="num">{{ shown }}</td>
+    <td class="shrink muted">{{ on }}</td>
+    <td class="num"><span class="wraps">{{ shown }}</span></td>
     <td class="shrink">
-      {{ delete_step(shown ~ ' from ' ~ snapshot.as_of.strftime('%-d %b %y'), action='/wealth/' ~ account.id ~ '/snapshot/' ~ snapshot.id ~ '/delete' ~ query) }}
+      {{ delete_step(on, label='Yes, delete ' ~ on ~ ': ' ~ shown, action='/wealth/' ~ account.id ~ '/snapshot/' ~ snapshot.id ~ '/delete' ~ query) }}
     </td>
   </tr>
 {% else %}

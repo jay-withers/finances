@@ -118,7 +118,7 @@ def finances_summary(days: Days = 7) -> str:
     overdrawn = sum(1 for p in held if not p.archived and balances[p.id] < 0)
     total = format_money(calc.pots_total(doc, today))
     savings = f"Savings: {total} across {calc.plural(len(held), 'pot')}"
-    if coming := calc.coming_text(sum(calc.still_to_come(doc, today).values())):
+    if coming := calc.coming_text(calc.all_still_to_come(doc, today)):
         savings += f", {coming}"
     saved = sum(flow.net for flow in calc.monthly_flows(doc, today))
     lines += [
@@ -257,11 +257,13 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
     pot's average month over the last twelve full months (fewer for a newer pot), with how
     many months it lasts at that rate if shrinking and a verdict: overdrawn, empty, running
     down, new, growing or steady. An entry dated ahead is left out of balance_pence until its
-    day, and still_to_come_pence is what those add up to.
+    day: still_to_come_pence is what those will put in and still_to_go_out_pence (negative)
+    what they will take out. The totals leave out moves between pots.
     """
     doc = _doc()
     today = _today()
     coming = calc.still_to_come(doc, today)
+    everywhere = calc.all_still_to_come(doc, today)
     topped_up = calc.payday_pots(doc)
     balances = calc.pot_balances(doc, today)
     trends = {health.pot.id: health for health in calc.pot_health(doc, today)}
@@ -272,7 +274,8 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
             "purpose": pot.purpose,
             "topped_up": pot in topped_up,
             "balance_pence": balances[pot.id],
-            "still_to_come_pence": coming.get(pot.id, 0),
+            "still_to_come_pence": coming.get(pot.id, calc.Coming()).paid_in,
+            "still_to_go_out_pence": coming.get(pot.id, calc.Coming()).paid_out,
             "trend": _trend(trends.get(pot.id)),
         }
         for pot in pots
@@ -284,7 +287,8 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
             {"pots": listed},
             SENT,
             total_pence=calc.pots_total(doc, today),
-            still_to_come_pence=sum(coming.values()),
+            still_to_come_pence=everywhere.paid_in,
+            still_to_go_out_pence=everywhere.paid_out,
             monthly_top_up_pence=calc.pots_monthly_total(doc),
         )
     )

@@ -111,3 +111,11 @@ def test_a_category_typed_in_the_same_press_is_asked_about(client):
     assert press(asked).refused
     assert not press(asked, choose=details).refused
     assert line in [x.id for x in reload().income]
+
+
+def test_the_answer_sits_under_the_question_and_enter_never_gives_it(debt):
+    asked = press(debt, side="income")
+    assert f"Press “{BUTTON}”, or choose Money out and save to keep them. {BUTTON} " in asked.text
+    form = asked.response.text.split('class="card">')[1]
+    first = form[form.index("<button") :].split(">")[0]  # the one Enter presses
+    assert 'name="drop"' not in first

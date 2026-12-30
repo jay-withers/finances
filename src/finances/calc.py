@@ -77,19 +77,45 @@ def movable(doc: Document, pot_id: str, on: date) -> Movable:
     return Movable(held, max(0, lowest), days)
 
 
-def still_to_come(doc: Document, today: date) -> dict[str, int]:
-    """What the entries dated ahead add up to, for each pot that has any."""
+@dataclass(frozen=True)
+class Coming:
+    """What entries dated ahead add up to, each way: one netted figure would hide both."""
+
+    paid_in: int = 0
+    paid_out: int = 0  # zero or negative
+
+    def __bool__(self) -> bool:
+        return bool(self.paid_in or self.paid_out)
+
+
+def _coming(entries: list[PotEntry]) -> Coming:
+    amounts = [e.amount_pence for e in entries]
+    return Coming(sum(a for a in amounts if a > 0), sum(a for a in amounts if a < 0))
+
+
+def _ahead(doc: Document, today: date) -> list[PotEntry]:
     known = {p.id for p in doc.pots}
-    coming: dict[str, int] = {}
-    for entry in doc.pot_entries:
-        if entry.pot_id in known and not counts(entry, today):
-            coming[entry.pot_id] = coming.get(entry.pot_id, 0) + entry.amount_pence
-    return coming
+    return [e for e in doc.pot_entries if e.pot_id in known and not counts(e, today)]
 
 
-def coming_text(pence: int) -> str:
-    """`"£500 still to come"`, or nothing when it comes to nothing."""
-    return f"{format_money(pence)} still to come" if pence else ""
+def still_to_come(doc: Document, today: date) -> dict[str, Coming]:
+    """What is dated ahead in each pot that has any."""
+    by_pot: dict[str, list[PotEntry]] = {}
+    for entry in _ahead(doc, today):
+        by_pot.setdefault(entry.pot_id, []).append(entry)
+    return {pot_id: _coming(entries) for pot_id, entries in by_pot.items()}
+
+
+def all_still_to_come(doc: Document, today: date) -> Coming:
+    """What is dated ahead for the savings as a whole, which a transfer doesn't change."""
+    transferred = transfer_partners(doc)
+    return _coming([e for e in _ahead(doc, today) if e.id not in transferred])
+
+
+def coming_text(coming: Coming) -> str:
+    """`"£500 still to come, £3,000 still to go out"`, without a side that has nothing."""
+    sides = ((coming.paid_in, "come"), (-coming.paid_out, "go out"))
+    return ", ".join(f"{format_money(pence)} still to {way}" for pence, way in sides if pence)
 
 
 def pot_balances(doc: Document, today: date) -> dict[str, int]:

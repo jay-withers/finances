@@ -145,6 +145,8 @@
                          vertical-align: middle; accent-color: var(--accent); }
   /* A checkbox and its words, all of it tappable. */
   label.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; }
+  /* A date box won't shrink below its text unless told to. */
+  .field, .field > input { min-width: 0; }
   .field { margin-bottom: 10px; }
   button, .btn {
     display: inline-block; width: auto; padding: 13px 18px; font-size: 14px; font-weight: 600;
@@ -174,6 +176,7 @@
     }
     .row > .field:has(> label:first-child):has(> :nth-child(2)):not(:has(> :nth-child(3))) {
       display: grid; grid-row: span 2; grid-template-rows: subgrid; margin-bottom: 0;
+      grid-template-columns: minmax(0, 1fr);
     }
     .row > .field > label:first-child { align-self: end; }
   }
@@ -208,6 +211,8 @@
   td details.delete { margin: -9px 0; text-align: right; }
   td details.delete[open] { margin-bottom: 0; }
   td details.delete button { max-width: 130px; }
+  /* One with a label of its own says only the date: one line. */
+  td details.delete button[aria-label] { max-width: none; white-space: nowrap; }
   td details.delete summary { font-size: 12px; padding: 13px 0; }
   /* A ledger's open confirm hangs left of its toggle, so it can't widen the table. */
   .month td details.delete[open] button { width: 110px; margin-left: -60px; }

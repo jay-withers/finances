@@ -85,6 +85,37 @@ def test_the_email_and_mcp_say_the_same(ahead):
     ]
 
 
+BOTH = "£500 still to come, £3,000 still to go out"
+
+
+def test_money_in_and_out_are_shown_apart_everywhere(ahead):
+    coming(-3_000_00)
+    pot = f"/pots/{pot_id('Holidays')}"
+    for path in ("/", "/pots", pot, "/payday", "/insights/balance", "/insights/trends"):
+        assert BOTH in open_page(ahead, path).text, path
+    email = digest.compose(reload(), TODAY)
+    for text in (email.text, email.html, mcp.finances_summary()):
+        assert BOTH in text
+    pots = json.loads(mcp.savings_pots())
+    for figures in (pots, next(p for p in pots["pots"] if p["name"] == "Holidays")):
+        ahead_of_it = (figures["still_to_come_pence"], figures["still_to_go_out_pence"])
+        assert ahead_of_it == (50_000, -300_000)
+
+
+def test_equal_amounts_in_and_out_are_still_shown(ahead):
+    coming(-500_00)
+    assert "£500 still to come, £500 still to go out" in open_page(ahead, "/pots").text
+
+
+def test_a_booked_transfer_is_on_each_pot_but_not_in_the_total(client):
+    assert not transfer(client, "100", LATER).refused
+    assert "£100 still to go out" in open_page(client, f"/pots/{pot_id('Holidays')}").text
+    assert "£100 still to come" in open_page(client, f"/pots/{pot_id('Car')}").text
+    assert "still to" not in open_page(client, "/").text
+    pots = json.loads(mcp.savings_pots())
+    assert (pots["still_to_come_pence"], pots["still_to_go_out_pence"]) == (0, 0)
+
+
 def test_the_ledger_keeps_it_apart_and_can_delete_it(ahead):
     path = f"/pots/{pot_id('Holidays')}/ledger"
     page = open_page(ahead, path)
@@ -97,7 +128,7 @@ def test_the_ledger_keeps_it_apart_and_can_delete_it(ahead):
 def test_a_spend_dated_ahead_does_not_make_a_pot_overdrawn_yet(client, clock):
     coming(-1_300_00)
     assert "Holidays is overdrawn" not in open_page(client, "/today").text
-    assert "-£1,300 still to come" in open_page(client, "/pots").text.replace("\u2060", "")
+    assert "£1,300 still to go out" in open_page(client, "/pots").text
     clock(LATER)
     assert "Holidays is overdrawn" in open_page(client, "/today").text
 

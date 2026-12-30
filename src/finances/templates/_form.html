@@ -55,13 +55,13 @@
 {# The only way anything is deleted: a toggle, then "Yes, delete", so a slip
    aimed at something else can't. Never inside another form's toggle. `action`
    posts from a form of its own; `formaction` from the form it sits in. #}
-{% macro delete_step(what, action=none, formaction=none, summary="Delete", hidden={}, warning="") %}
+{% macro delete_step(what, action=none, formaction=none, summary="Delete", hidden={}, warning="", label="") %}
 <details class="delete">
   <summary>{{ summary }}</summary>
   {% if warning %}<p>{{ warning }}</p>{% endif %}
   {% if action %}<form method="post" action="{{ action }}" class="inline-form">{% endif %}
     {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-    <button class="tiny" type="submit"{% if formaction %} formaction="{{ formaction }}"{% endif %}>Yes, delete {{ what }}</button>
+    <button class="tiny" type="submit"{% if label %} aria-label="{{ label }}"{% endif %}{% if formaction %} formaction="{{ formaction }}"{% endif %}>Yes, delete {{ what }}</button>
   {% if action %}</form>{% endif %}
 </details>
 {% endmacro %}

@@ -538,12 +538,12 @@ def test_an_entry_dated_ahead_is_in_no_figure_until_its_day(client, clock, later
         figures = re.findall(r"-?\u00a3[\d,.]+", text)
         # What is free to move is less, or a transfer today would short the booked spend.
         shown = after[page].replace("\u00a3942 to move", "\u00a31,275 to move")
-        shown = re.sub(r"-\u00a3333 still to come", "", shown)
+        shown = re.sub(r"\u00a3333 still to go out", "", shown)
         assert re.findall(r"-?\u00a3[\d,.]+", shown) == figures, page
     clock(day)
     for page in ("pots", "pot", "balance", "home", "mcp", "email"):
         text = today_figures(client, day)[page]
-        assert "still to come" not in text, page
+        assert "still to" not in text, page
         assert ("\u00a3942" if page == "pot" else "\u00a37,142") in text, (page, text)
 
 

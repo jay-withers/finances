@@ -27,4 +27,6 @@ def test_each_valuation_and_its_delete_name_the_figures(client, current, project
     save(fill)
     page = open_page(client, f"/wealth/{reload().wealth_accounts[0].id}/history").text
     assert f"17 Jul 26 {shown} Delete" in page
-    assert f"Yes, delete {shown} from 17 Jul 26" in page
+    assert "Yes, delete 17 Jul 26 " in page
+    html = open_page(client, f"/wealth/{reload().wealth_accounts[0].id}/history").response.text
+    assert f'aria-label="Yes, delete 17 Jul 26: {shown}"' in html

@@ -63,7 +63,7 @@ def _line_list(group: calc.CategoryGroup) -> str:
 
 
 def _pots_hold(doc: Document, today: date) -> str:
-    coming = calc.coming_text(sum(calc.still_to_come(doc, today).values()))
+    coming = calc.coming_text(calc.all_still_to_come(doc, today))
     return format_money(calc.pots_total(doc, today)) + (f" ({coming})" if coming else "")
 
 
