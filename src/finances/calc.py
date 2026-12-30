@@ -150,6 +150,15 @@ def payday_pots(doc: Document) -> list[Pot]:
     ]
 
 
+def top_up_restarted(doc: Document, line: Line) -> Pot | None:
+    """The pot payday would top up again if a paid-off line were deleted."""
+    if not line.paid_off or not line.pot_id:
+        return None
+    without = doc.model_copy(update={"outgoings": [x for x in doc.outgoings if x.id != line.id]})
+    stopped = {p.id for p in payday_pots(without)} - {p.id for p in payday_pots(doc)}
+    return next((p for p in doc.pots if p.id in stopped and p.monthly_pence), None)
+
+
 def pots_monthly_total(doc: Document) -> int:
     """What one payday run costs. The figure the spreadsheet had as 925."""
     return sum(p.monthly_pence for p in payday_pots(doc))

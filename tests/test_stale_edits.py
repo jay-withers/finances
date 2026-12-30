@@ -8,7 +8,8 @@ import pytest
 from test_lost_figures import _fixed_today, open_page, reload  # noqa: F401
 
 from finances import store
-from finances.model import Pot
+from finances.api import forms, routes
+from finances.model import Document, Line, Pot, Renewal, WealthAccount
 
 
 def save(change) -> None:
@@ -349,3 +350,88 @@ def test_a_debt_box_typed_when_moving_a_line_already_moved_to_money_in(things):
     save(move)
     refused = page.press(action, side="income", owed="6000")
     assert refused.refused and "Money in now" in refused.text
+
+
+def test_a_bills_pot_named_like_a_debt_saves_the_debt_boxes_it_shows(things):
+    save(lambda d: d.pots.append(Pot(id="bbbbbbbb", name="Credit card", category="bills")))
+    path = "/pots/bbbbbbbb/edit"
+    page = open_page(things, path)
+    saved = page.press(path, owed="6000", ends_on="2029-02-03", tick=("paid_off",))
+    assert not saved.refused, saved.text
+    pot = reload().pots[-1]
+    assert (pot.owed_pence, pot.ends_on, pot.paid_off) == (600_000, date(2029, 2, 3), True)
+    refused = open_page(things, path).press(path, name="Broadband", owed="7000")
+    assert refused.refused and "isn't a debt pot" in refused.text
+
+
+def test_a_clash_on_a_box_with_no_place_is_named_too(things):
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+    save(lambda d: d.outgoings[0].set_group("housing"))
+    save(lambda d: setattr(d.outgoings[0], "owed_pence", 700_000))
+    refused = page.press(action, owed="6000")
+    assert "Total owed is now £7,000." in refused.text and "is under Housing" in refused.text
+    assert "Save again" not in refused.text  # it would be refused again
+
+
+CLEARED = {"owed": "", "ends_on": ""}
+
+
+def test_clearing_a_debt_while_moving_it_to_another_category_is_saved(things):
+    def paid(document) -> None:
+        document.outgoings[0].paid_off, document.outgoings[0].pot_id = True, "aaaaaaaa"
+
+    save(paid)
+    path, action = _pages(reload())["outgoings"]
+    typed = {**CLEARED, "left_now": "", "pot_id": "", "category": "housing"}
+    saved = open_page(things, path).press(action, untick=("paid_off",), **typed)
+    assert not saved.refused, saved.text
+    line = reload().outgoings[0]
+    left = (line.owed_pence, line.ends_on, line.left_pence, line.left_on, line.pot_id)
+    assert (line.spent_on, line.paid_off, *left) == ("housing", *[None] * 6)
+
+
+def test_clearing_a_debt_pot_while_giving_it_another_purpose_is_saved(things):
+    save(lambda d: setattr(d.pots[0], "paid_off", True))
+    path, action = _pages(reload())["pots"]
+    typed = {**CLEARED, "purpose": "savings"}
+    saved = open_page(things, path).press(action, untick=("paid_off",), **typed)
+    assert not saved.refused, saved.text
+    pot = reload().pots[0]
+    assert (pot.purpose, pot.owed_pence, pot.ends_on, pot.paid_off) == ("savings", *[None] * 3)
+
+
+def test_paid_off_is_named_when_a_pot_has_no_place_for_it(things):
+    path, action = _pages(reload())["pots"]
+    page = open_page(things, path)
+    refused = page.press(action, purpose="savings", tick=("paid_off",))
+    assert "to save Paid off, or" in refused.text
+
+
+def test_every_box_a_refusal_can_name_has_a_label():
+    line, pot, renewal = Line(name="x"), Pot(name="x"), Renewal(kind="x")
+    named = (
+        {*routes._line_boxes(Document(outgoings=[line]), line, "outgoing", date(2026, 9, 20))}
+        | {*routes._pot_boxes(pot), *routes._renewal_boxes(renewal)}
+        | {*routes._account_boxes(WealthAccount(company="x"))}
+    )
+    # A tick or the side has two values, so two people can only change it to the same one.
+    never = (forms._TICKS - {"paid_off"}) | {"side"}
+    assert (named | routes._OUT_ONLY | routes._DEBT_ONLY) - never <= set(forms._LABELS)
+
+
+def test_a_paid_off_line_in_another_category_can_let_its_pot_go(things):
+    def cleared(document) -> None:
+        document.outgoings[0].__dict__.update(paid_off=True, pot_id="aaaaaaaa")
+        document.outgoings[0].set_group("housing")
+
+    save(cleared)
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+    assert page.box(action, "pot_id") == "aaaaaaaa" and "Clearing" in page.text
+    assert not page.press(action, name="Renamed").refused
+    assert reload().outgoings[0].pot_id == "aaaaaaaa"
+    assert not open_page(things, path).press(action, pot_id="").refused
+    line = reload().outgoings[0]
+    assert (line.pot_id, line.paid_off) == (None, True)
+    assert "Clearing" not in open_page(things, path).text

@@ -198,3 +198,33 @@ def test_a_pot_that_saved_enough_is_asked_about_after_its_date(client):
             "/pots/bbbbbbbb/edit",
         )
     ]
+
+
+WARNING = "Clearing's £70 payday top-up will start again."
+
+
+@pytest.mark.parametrize("change", [{}, {"active": False}, {"group": "housing"}])
+def test_deleting_a_paid_off_line_says_its_pots_top_up_will_start_again(loan, change):
+    save(clearing)
+    save(lambda d: d.outgoings[-1].__dict__.update(pot_id="bbbbbbbb", paid_off=True, **change))
+    assert WARNING in open_page(loan, LOAN).text
+    loan.post(f"{LOAN}/delete")
+    assert "Clearing" in open_page(loan, "/payday").text
+
+
+@pytest.mark.parametrize(
+    ("line", "pot"),
+    [
+        ({"paid_off": None}, {}),  # topped up already
+        ({"pot_id": None}, {}),
+        ({}, {"counts_toward_payday": False}),
+        ({}, {"archived": True}),
+        ({}, {"monthly_pence": 0}),
+        ({}, {"paid_off": True}),
+    ],
+)
+def test_a_delete_that_starts_no_top_up_says_nothing(loan, line, pot):
+    save(clearing)
+    save(lambda d: d.outgoings[-1].__dict__.update({"pot_id": "bbbbbbbb", "paid_off": True} | line))
+    save(lambda d: d.pots[-1].__dict__.update(pot))
+    assert "will start again" not in open_page(loan, LOAN).text

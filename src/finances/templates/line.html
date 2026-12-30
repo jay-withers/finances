@@ -77,8 +77,17 @@
       <p class="muted">No free debt pot to link. To save for an amount due at the end, add a pot with the
         Debt purpose on <a href="/pots">Savings</a>.</p>
     {% endif %}
-  {% elif boxes.paid_off %}
+  {% elif boxes.paid_off or (side == 'outgoing' and form.had('paid_off')) %}
     {{ paid_off_tick(form, boxes) }}
+    {% if linked %}
+      <div class="field">
+        <label for="pot_id">Savings pot, not topped up while Paid off</label>
+        <select id="pot_id" name="pot_id">
+          <option value="">None</option>
+          <option value="{{ linked.id }}" {{ 'selected' if form.value('pot_id', linked.id) == linked.id }}>{{ linked.name or 'Unnamed pot' }}</option>
+        </select>
+      </div>
+    {% endif %}
   {% endif %}
   <button type="submit">Save</button>
   {% if form.part == 'drop' %}
@@ -106,5 +115,6 @@
   </table>
 {% endif %}
 
-{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line') }}
+{% set warning = (restarts.name or 'The pot') ~ "'s " ~ (restarts.monthly_pence | money) ~ ' payday top-up will start again.' if restarts else '' %}
+{{ delete_step(line.name or 'Unnamed line', action='/monthly/' ~ line.id ~ '/delete' ~ query, summary='Delete this line', warning=warning) }}
 {% endblock %}

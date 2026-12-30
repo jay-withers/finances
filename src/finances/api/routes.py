@@ -1560,11 +1560,15 @@ def _unusable_on_pot(
     doc: Document, pot: Pot, posted: Mapping[str, str], touched: set[str], today: date
 ) -> tuple[set[str], str]:
     """The debt boxes typed that saving would leave stored but unused, and why."""
-    typed = touched & {*_DEBT_ONLY, "paid_off"}
+    typed = forms.holding(posted, touched & {*_DEBT_ONLY, "paid_off"})
     links = calc.linked_pots(doc, today)
     line = next((x for x in doc.outgoings if links.get(x.id) == pot), None)
-    purpose = posted.get("purpose") if "purpose" in touched else pot.purpose
-    if purpose != "debt":
+    after = pot.model_copy()
+    if "name" in touched:
+        after.name = posted["name"].strip()
+    if "purpose" in touched:
+        after.set_purpose(_purpose(posted["purpose"]))
+    if calc.pot_part(after) != "debt":
         return typed, (
             f"{_pot_name(pot)} isn't a debt pot. Choose Debt to save {forms.labels(typed)}, or"
             " put that back as it was."
@@ -2012,6 +2016,8 @@ def line_page(request: Request, line_id: str) -> Any:
             "linkable": [p for p in pots if p.id not in taken],
             # Still offered, or saving the page would drop the link.
             "not_counting": linked if linked not in pots else None,
+            "linked": linked,
+            "restarts": calc.top_up_restarted(doc, line),
             "query": _from(request),
         },
     )
@@ -2084,7 +2090,7 @@ def _unusable_on_line(
     if side == "income":
         if current == "outgoing":
             return set(), ""  # `_ask_before_dropping` names them
-        return touched & _OUT_ONLY, (
+        return forms.holding(posted, touched & _OUT_ONLY), (
             f"{line.name or 'this line'} is Money in now, which has none of the debt or"
             " category boxes. Open it again to change it."
         )
@@ -2095,7 +2101,7 @@ def _unusable_on_line(
         after.set_group(_category(posted["category"]))
     if after.spent_on == "debt":
         return set(), ""
-    typed = touched & _DEBT_ONLY
+    typed = forms.holding(posted, touched & _DEBT_ONLY)
     return typed, (
         f"{after.name or 'this line'} is under {CATEGORY_LABELS[after.spent_on]}, which has no"
         f" debt details. Choose {CATEGORY_LABELS['debt']} to save {forms.labels(typed)}, or put"
@@ -2188,7 +2194,7 @@ def line_edit(
                 line.set_group(group)
             for field, value in terms.items():
                 setattr(line, field, value)
-            if "pot_id" in typed and line.spent_on == "debt":
+            if "pot_id" in typed and (line.spent_on == "debt" or not typed["pot_id"]):
                 _link_pot(doc, line, typed["pot_id"] or None, today)
             box = shown if was_shown is not None else standing[0] if standing else None
             if "left_now" in typed and left_now != box:

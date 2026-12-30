@@ -67,7 +67,8 @@ Container Apps in December 2026. Shaped like
   Debt pots have no override: their ledger is the truth. A link from an inactive or non-debt line, or to a pot that isn't
   debt, is ignored rather than rejected, and such a line doesn't keep the pot
   from another. A paid-off line's link still counts then, until another debt
-  takes the pot, or its top-up would start again. Paying off can't be worked out (a pot spent on the debt looks
+  takes the pot or it is unlinked, or its top-up would start again. Deleting the
+  line does start it, and its confirm step says so. Paying off can't be worked out (a pot spent on the debt looks
   unsaved), so `paid_off` is ticked, stored as None when not. Ticked, the line
   leaves every total (`Line.counted`), whatever its category becomes, and its pot, or a debt pot ticked itself,
   leaves payday (`calc.payday_pots`). Past the end date a debt keeps counting,

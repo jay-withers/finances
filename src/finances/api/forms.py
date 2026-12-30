@@ -209,6 +209,7 @@ _LABELS = {
     "owed": "Total owed",
     "ends_on": "End date",
     "left_now": "Left now",
+    "paid_off": "Paid off",
     "pot_id": "Savings pot",
     "kind": "What",
     "company": "Company",
@@ -266,6 +267,11 @@ def on_page(posted: Mapping[str, str], field_name: str) -> bool:
     return field_name in _TICKS or field_name in posted
 
 
+def holding(posted: Mapping[str, str], field_names: Collection[str]) -> set[str]:
+    """Those of the boxes posted with something in them, so not emptied or unticked."""
+    return {k for k in field_names if posted.get(k, "").strip()}
+
+
 def labels(field_names: Collection[str]) -> str:
     return ", ".join(label for k, label in _LABELS.items() if k in field_names)
 
@@ -301,20 +307,21 @@ def merged(
         return dict(posted)
     typed = changed(posted, boxes)
     clashes = [
-        f"{_LABELS[k]} is now {(names or {}).get(k) or _shown(k, boxes[k])}"
+        k
         for k in boxes
-        if k not in unusable
-        and not _same(k, boxes[k], was.get(k, ""))
+        if not _same(k, boxes[k], was.get(k, ""))
         and (not _same(k, boxes[k], posted.get(k, "")) if k in typed else k in cleared and boxes[k])
     ]
     # Said together: the page shown again counts as having seen every change.
     reasons = [why] if unusable else []
     if clashes:
-        reasons.insert(
-            0,
-            f"this was changed after you opened it. {', '.join(clashes)}."
-            " Save again to use what you typed instead.",
-        )
+        now = [
+            f"{_LABELS[k]} is now {(names or {}).get(k) or _shown(k, boxes[k])}" for k in clashes
+        ]
+        told = f"this was changed after you opened it. {', '.join(now)}."
+        if set(clashes) - set(unusable):
+            told += " Save again to use what you typed instead."
+        reasons = [told, *(r[:1].upper() + r[1:] for r in reasons)]
     if reasons:
         raise InvalidInput(f"Not saved: {' '.join(reasons)}", status.HTTP_409_CONFLICT)
     result = dict(posted)
