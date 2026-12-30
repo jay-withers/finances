@@ -264,7 +264,7 @@ HOLIDAYS, CAR = 127_500, -10_000
 
 def balances() -> tuple[int, int]:
     document = reload()
-    held = calc.pot_balances(document)
+    held = calc.pot_balances(document, date.max)
     return held[pot_id("Holidays")], held[pot_id("Car")]
 
 
@@ -386,7 +386,7 @@ def test_an_open_page_puts_nothing_in_a_pot_that_left_payday(client, change):
     flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
     assert not open_page(client, f"{path}/edit").press(f"{path}/edit", **flip).refused
     done = stale.press("/payday/run")
-    assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
+    assert calc.pot_balances(reload(), date.max)[pot_id("Gifts")] == 0
     # Recorded for the others, or refused: never neither.
     assert done.refused or topped_up("2026-09") == {"Holidays": 45_000, "Car": 5_000}
 
@@ -404,7 +404,7 @@ def test_an_open_correction_adds_nothing_to_a_pot_that_left_payday(client, chang
     flip: dict[str, Any] = {"tick" if change == "archived" else "untick": (change,)}
     assert not open_page(client, f"{path}/edit").press(f"{path}/edit", **flip).refused
     stale.press("/payday/run", **{f"amount_{pot_id('Gifts')}": "50"})
-    assert calc.pot_balances(reload())[pot_id("Gifts")] == 0
+    assert calc.pot_balances(reload(), date.max)[pot_id("Gifts")] == 0
 
 
 def test_moving_onto_an_identical_payday_says_so(client):

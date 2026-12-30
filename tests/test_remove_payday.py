@@ -47,7 +47,7 @@ def asked_for(document: Document) -> list[str]:
 
 def test_removing_a_payday_takes_out_only_what_it_recorded(client, lived_in):
     submit(client, "/payday", "/payday/run")
-    assert calc.pots_total(reload()) == calc.pots_total(lived_in) + 50_000
+    assert calc.pots_total(reload(), date.max) == calc.pots_total(lived_in, date.max) + 50_000
     assert asked_for(reload()) == []
 
     response = remove(client)
@@ -56,7 +56,7 @@ def test_removing_a_payday_takes_out_only_what_it_recorded(client, lived_in):
     assert asked_for(reload()) == ["Payday not yet run for December 2026"]
 
     submit(client, "/payday", "/payday/run")
-    assert calc.pots_total(reload()) == calc.pots_total(lived_in) + 50_000
+    assert calc.pots_total(reload(), date.max) == calc.pots_total(lived_in, date.max) + 50_000
 
 
 def test_the_other_months_payday_can_be_opened_and_removed(client, lived_in):
@@ -69,7 +69,7 @@ def test_the_other_months_payday_can_be_opened_and_removed(client, lived_in):
 
     back = remove(client, november, "2026-11")
     assert [r.month for r in reload().payday_runs] == ["2026-12"]
-    assert calc.pots_total(reload()) == calc.pots_total(lived_in) + 45_000
+    assert calc.pots_total(reload(), date.max) == calc.pots_total(lived_in, date.max) + 45_000
     # It comes back to November, ready to be recorded again.
     assert form(back.text, "/payday/run").fields["on"] == "2026-11-28"
 

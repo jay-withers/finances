@@ -479,6 +479,7 @@ def test_savings_by_month_keeps_imports_apart_from_saving(server, stored):
     assert page["months"] == [
         {
             "month": "2026-09",
+            "still_to_come": False,
             "paid_in_pence": 0,
             "paid_out_pence": -30_000,
             "imported_pence": 0,
@@ -488,6 +489,7 @@ def test_savings_by_month_keeps_imports_apart_from_saving(server, stored):
         },
         {
             "month": "2026-08",
+            "still_to_come": False,
             "paid_in_pence": 0,
             "paid_out_pence": 0,
             "imported_pence": 777_500,

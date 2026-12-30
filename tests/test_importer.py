@@ -74,11 +74,11 @@ def test_general_savings_pot_is_excluded_from_payday(result):
 @needs_workbook
 def test_pot_balances_come_from_august(result):
     doc = result.document
-    balances = calc.pot_balances(doc)
+    balances = calc.pot_balances(doc, date.max)
     by_name = {p.name: balances[p.id] for p in doc.pots}
     assert by_name["Holidays"] == parse_money("1275")
     assert by_name["Jay Credit"] == parse_money("3480")
-    assert calc.pots_total(doc) == parse_money("13935")
+    assert calc.pots_total(doc, date.max) == parse_money("13935")
 
 
 @needs_workbook
@@ -177,7 +177,7 @@ def test_import_is_deterministic_apart_from_ids(result):
     """Two runs of the same sheet must produce the same figures."""
     again = import_workbook(WORKBOOK, today=AS_OF)
     assert calc.summary(again.document) == calc.summary(result.document)
-    assert calc.pots_total(again.document) == calc.pots_total(result.document)
+    assert calc.pots_total(again.document, date.max) == calc.pots_total(result.document, date.max)
 
 
 # --- a synthetic workbook in the sheet's layout -------------------------------
@@ -360,7 +360,7 @@ def test_synthetic_pots_open_at_the_last_filled_month(synthetic):
     assert entry.amount_pence == parse_money("150")
     # The missing February is left out of the history, not written as £0.
     assert entry.note.endswith("Jan £100, Mar £150")
-    assert calc.pots_total(doc) == parse_money("3575")
+    assert calc.pots_total(doc, date.max) == parse_money("3575")
 
 
 def test_synthetic_a_sheet_with_no_month_filled_imports_no_balances(tmp_path):

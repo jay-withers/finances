@@ -113,12 +113,13 @@ def finances_summary(days: Days = 7) -> str:
     lines += [] if noted else ["- nothing"]
 
     totals = calc.summary(doc)
-    balances = calc.pot_balances(doc)
-    held = calc.held_pots(doc)
+    balances = calc.pot_balances(doc, today)
+    held = calc.held_pots(doc, today)
     overdrawn = sum(1 for p in held if not p.archived and balances[p.id] < 0)
-    savings = (
-        f"Savings: {format_money(calc.pots_total(doc))} across {calc.plural(len(held), 'pot')}"
-    )
+    total = format_money(calc.pots_total(doc, today))
+    savings = f"Savings: {total} across {calc.plural(len(held), 'pot')}"
+    if coming := calc.coming_text(sum(calc.still_to_come(doc, today).values())):
+        savings += f", {coming}"
     saved = sum(flow.net for flow in calc.monthly_flows(doc, today))
     lines += [
         "",
@@ -248,17 +249,21 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
     when. A pot topped up at payday (counts_toward_payday) gets monthly_pence. trend is a live
     pot's average month over the last twelve full months (fewer for a newer pot), with how
     many months it lasts at that rate if shrinking and a verdict: overdrawn, empty, running
-    down, new, growing or steady.
+    down, new, growing or steady. An entry dated ahead is left out of balance_pence until its
+    day, and still_to_come_pence is what those add up to.
     """
     doc = _doc()
-    balances = calc.pot_balances(doc)
-    trends = {health.pot.id: health for health in calc.pot_health(doc, _today())}
+    today = _today()
+    coming = calc.still_to_come(doc, today)
+    balances = calc.pot_balances(doc, today)
+    trends = {health.pot.id: health for health in calc.pot_health(doc, today)}
     pots = sorted(doc.pots, key=lambda p: (p.archived, -balances[p.id], p.name))
     listed = [
         {
             **record(pot, SENT),
             "purpose": pot.purpose,
             "balance_pence": balances[pot.id],
+            "still_to_come_pence": coming.get(pot.id, 0),
             "trend": _trend(trends.get(pot.id)),
         }
         for pot in pots
@@ -269,7 +274,8 @@ def savings_pots(limit: Limit = 100, offset: Offset = 0) -> str:
             offset,
             {"pots": listed},
             SENT,
-            total_pence=calc.pots_total(doc),
+            total_pence=calc.pots_total(doc, today),
+            still_to_come_pence=sum(coming.values()),
             monthly_top_up_pence=calc.pots_monthly_total(doc),
         )
     )
@@ -288,9 +294,11 @@ def pot_entries(
     kind is spend (negative), deposit, payday (a payday's top-up), opening (a balance brought
     in when the pot was set up) or adjustment (a correction). An entry with a transfer_id is
     one side of a move between two pots, and other_pot_name names the other pot. net_pence
-    adds up every entry that matches, not only this page.
+    adds up every entry that matches, not only this page, and any still_to_come: dated ahead,
+    so in no balance yet.
     """
     doc = _doc()
+    today = _today()
     names = _pot_names(doc)
     wanted = None if pot is None else _pots_called(doc, pot)
     newest = sorted(doc.pot_entries, key=lambda e: (e.on, e.id), reverse=True)
@@ -309,6 +317,7 @@ def pot_entries(
             {
                 **record(entry, SENT),
                 "pot_name": names.get(entry.pot_id),
+                "still_to_come": not calc.counts(entry, today),
                 "other_pot_name": names.get(other.pot_id) if other else None,
             }
         )
@@ -322,10 +331,13 @@ def savings_by_month(limit: Limit = 24, offset: Offset = 0) -> str:
     paid_in and paid_out are money saved and spent (paid_out is negative). Opening balances
     (imported), corrections (adjusted) and moves between pots (transferred) are kept apart, as
     none is money saved or spent. closing is every pot's balance at the month's end.
+    Entries dated ahead are in a month of their own marked still_to_come, whose closing takes
+    them in too.
     """
     months = [
         {
             "month": f"{month.month:%Y-%m}",
+            "still_to_come": month.to_come,
             "paid_in_pence": month.paid_in,
             "paid_out_pence": month.paid_out,
             "imported_pence": month.imported,
@@ -333,7 +345,7 @@ def savings_by_month(limit: Limit = 24, offset: Offset = 0) -> str:
             "transferred_pence": month.transferred,
             "closing_pence": month.closing,
         }
-        for month in calc.pots_ledger_months(_doc())
+        for month in calc.pots_ledger_months(_doc(), _today())
     ]
     return to_json(paged(limit, offset, {"months": months}, SENT))
 
@@ -352,8 +364,9 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
     in_debt_pots_pence what the debt pots hold.
     """
     doc = _doc()
-    balances = calc.pot_balances(doc)
-    found = calc.debts(doc, _today())
+    today = _today()
+    balances = calc.pot_balances(doc, today)
+    found = calc.debts(doc, today)
     listed = [
         {
             "line": debt.line,
@@ -381,7 +394,7 @@ def debts(limit: Limit = 100, offset: Offset = 0) -> str:
             left_to_pay_total_pence=totals.left,
             paid_total_pence=totals.paid,
             monthly_pence=calc.summary(doc).parts["debt"],
-            in_debt_pots_pence=sum(balances[p.id] for p in calc.debt_pots(doc)),
+            in_debt_pots_pence=sum(balances[p.id] for p in calc.debt_pots(doc, today)),
         )
     )
 

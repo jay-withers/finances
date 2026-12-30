@@ -8,9 +8,9 @@
 {% from "_form.html" import delete_step %}
 {% macro ledger_month(m, open=false, pot_id=none, pot_names=none, query='', transfers={}) %}
 {% set key = m.month.strftime('%Y-%m') %}
-<details class="month" id="month-{{ key }}" {{ 'open' if open }}>
+<details class="month" id="month-{{ key }}{{ '-to-come' if m.to_come }}" {{ 'open' if open }}>
   <summary>
-    <span class="month-name">{{ m.month.strftime('%B %Y') }}</span>
+    <span class="month-name">{{ m.month.strftime('%B %Y') }}{% if m.to_come %} &middot; still to come{% endif %}</span>
     <span class="month-totals">
       {% if m.paid_in %}<span>in {{ m.paid_in | money }}</span>{% endif %}
       {# The word says the direction, so the amount goes without its minus. #}

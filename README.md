@@ -23,7 +23,8 @@ It exists to make the recurring jobs quicker and harder to forget:
   payday tile opens the one before.
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
-  it counts as neither spending nor saving.
+  it counts as neither spending nor saving. An entry dated ahead is in no
+  balance until its day: it is shown beside it, as "£500 still to come".
 - **Debt** — see every debt in one place: the Debt & credit money-out lines
   and the pots counted as debt, each linked to where it is edited. The
   monthly figure is the Debt part of Insights, so every pound in it has a

@@ -37,16 +37,37 @@ def current_month(today: date) -> str:
 # --- pots ---------------------------------------------------------------------
 
 
-def pot_balance(doc: Document, pot_id: str) -> int:
-    """What a pot is worth: the sum of its signed ledger."""
-    return sum(e.amount_pence for e in doc.pot_entries if e.pot_id == pot_id)
+def counts(entry: PotEntry, today: date) -> bool:
+    """Whether an entry is in the balances: from its own day on. Until then it is only
+    shown beside them, as still to come."""
+    return entry.on <= today
 
 
-def pot_balances(doc: Document) -> dict[str, int]:
+def pot_balance(doc: Document, pot_id: str, today: date) -> int:
+    """What a pot is worth: the sum of its signed ledger up to `today`."""
+    return sum(e.amount_pence for e in doc.pot_entries if e.pot_id == pot_id and counts(e, today))
+
+
+def still_to_come(doc: Document, today: date) -> dict[str, int]:
+    """What the entries dated ahead add up to, for each pot that has any."""
+    known = {p.id for p in doc.pots}
+    coming: dict[str, int] = {}
+    for entry in doc.pot_entries:
+        if entry.pot_id in known and not counts(entry, today):
+            coming[entry.pot_id] = coming.get(entry.pot_id, 0) + entry.amount_pence
+    return coming
+
+
+def coming_text(pence: int) -> str:
+    """`"£500 still to come"`, or nothing when it comes to nothing."""
+    return f"{format_money(pence)} still to come" if pence else ""
+
+
+def pot_balances(doc: Document, today: date) -> dict[str, int]:
     """Every pot's balance, keyed by id."""
     balances = {p.id: 0 for p in doc.pots}
     for entry in doc.pot_entries:
-        if entry.pot_id in balances:
+        if entry.pot_id in balances and counts(entry, today):
             balances[entry.pot_id] += entry.amount_pence
     return balances
 
@@ -65,15 +86,16 @@ def transfer_partners(doc: Document) -> dict[str, PotEntry]:
     return partners
 
 
-def held_pots(doc: Document) -> list[Pot]:
-    """The pots that hold the savings: every live one, and any archived with money in it."""
-    balances = pot_balances(doc)
-    return [p for p in doc.pots if not p.archived or balances[p.id]]
+def held_pots(doc: Document, today: date) -> list[Pot]:
+    """The pots that hold the savings: every live one, and any archived with money in it
+    or on its way."""
+    held, coming = pot_balances(doc, today), still_to_come(doc, today)
+    return [p for p in doc.pots if not p.archived or held[p.id] or p.id in coming]
 
 
-def pots_total(doc: Document) -> int:
+def pots_total(doc: Document, today: date) -> int:
     """The combined balance of every pot, archived ones too."""
-    return sum(pot_balances(doc).values())
+    return sum(pot_balances(doc, today).values())
 
 
 def run_amounts(doc: Document, run: PaydayRun) -> dict[str, int]:
@@ -111,6 +133,8 @@ class LedgerMonth:
     adjusted: int
     transferred: int
     closing: int
+    # Entries dated ahead, kept apart even from the rest of their own month.
+    to_come: bool = False
 
     @property
     def net(self) -> int:
@@ -118,15 +142,16 @@ class LedgerMonth:
         return self.paid_in + self.paid_out
 
 
-def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
-    """`entries` grouped by calendar month, newest month first."""
-    by_month: dict[date, list[PotEntry]] = {}
+def ledger_months(entries: list[PotEntry], today: date) -> list[LedgerMonth]:
+    """`entries` grouped by calendar month, newest month first, those to come apart."""
+    by_month: dict[tuple[date, bool], list[PotEntry]] = {}
     for entry in sorted(entries, key=lambda e: (e.on, e.id)):
-        by_month.setdefault(entry.on.replace(day=1), []).append(entry)
+        key = (entry.on.replace(day=1), not counts(entry, today))
+        by_month.setdefault(key, []).append(entry)
 
     months: list[LedgerMonth] = []
     balance = 0
-    for month, items in sorted(by_month.items()):
+    for (month, to_come), items in sorted(by_month.items(), key=lambda pair: pair[0]):
         moved = [e.amount_pence for e in items if e.kind not in ("opening", "adjustment")]
         balance += sum(e.amount_pence for e in items)
         months.append(
@@ -141,15 +166,16 @@ def ledger_months(entries: list[PotEntry]) -> list[LedgerMonth]:
                 ),
                 transferred=sum(e.amount_pence for e in items if e.transfer_id),
                 closing=balance,
+                to_come=to_come,
             )
         )
     return months[::-1]
 
 
-def pots_ledger_months(doc: Document) -> list[LedgerMonth]:
+def pots_ledger_months(doc: Document, today: date) -> list[LedgerMonth]:
     """Every pot's ledger, archived pots included, merged and grouped by month."""
     known = {p.id for p in doc.pots}
-    return ledger_months([e for e in doc.pot_entries if e.pot_id in known])
+    return ledger_months([e for e in doc.pot_entries if e.pot_id in known], today)
 
 
 def household_payday(today: date) -> date:
@@ -479,9 +505,9 @@ def outgoings_by_category(doc: Document, *, active_only: bool = False) -> list[C
 # --- debt ---------------------------------------------------------------------
 
 
-def debt_pots(doc: Document) -> list[Pot]:
+def debt_pots(doc: Document, today: date) -> list[Pot]:
     """The held pots that count as debt."""
-    return [p for p in held_pots(doc) if pot_part(p) == "debt"]
+    return [p for p in held_pots(doc, today) if pot_part(p) == "debt"]
 
 
 def holds_pot(line: Line) -> bool:
@@ -489,13 +515,13 @@ def holds_pot(line: Line) -> bool:
     return line.active and line.spent_on == "debt"
 
 
-def linked_pots(doc: Document) -> dict[str, Pot]:
+def linked_pots(doc: Document, today: date) -> dict[str, Pot]:
     """The pot saving to clear each linked debt line, by line id.
 
     A link from an inactive or non-debt line, or to a pot not listed as debt,
     is ignored.
     """
-    free = {p.id: p for p in debt_pots(doc)}
+    free = {p.id: p for p in debt_pots(doc, today)}
     links = {}
     for line in doc.outgoings:
         if holds_pot(line) and line.pot_id in free:
@@ -545,7 +571,7 @@ def standing_left(doc: Document, line: Line, today: date) -> tuple[int, date] | 
     if not holds_pot(line) or line.paid_off:
         return line.left_pence, today
     until = today
-    if line.ends_on and line.ends_on < today and line.id in linked_pots(doc):
+    if line.ends_on and line.ends_on < today and line.id in linked_pots(doc, today):
         until = line.ends_on  # its payments stopped there
     day = (line.ends_on or line.left_on).day
     since = today if until < today else max(line.left_on, _last_payment(day, today))
@@ -646,16 +672,16 @@ def _paid_monthly(line: Line, today: date) -> Debt:
 
 def line_debt(doc: Document, line: Line, today: date) -> Debt:
     """One debt line, with the pot clearing it if one is linked."""
-    pot = linked_pots(doc).get(line.id)
+    pot = linked_pots(doc, today).get(line.id)
     if pot:
-        return _saved_for(line, pot, pot_balance(doc, pot.id), today)
+        return _saved_for(line, pot, pot_balance(doc, pot.id, today), today)
     return _paid_monthly(line, today)
 
 
 def debts(doc: Document, today: date) -> list[Debt]:
     """Every debt once: lines (inactive too) in In / Out's order, then unlinked pots."""
-    balances = pot_balances(doc)
-    links = linked_pots(doc)
+    balances = pot_balances(doc, today)
+    links = linked_pots(doc, today)
     lines = next((g.lines for g in outgoings_by_category(doc) if g.category == "debt"), [])
     found = []
     for line in lines:
@@ -665,7 +691,9 @@ def debts(doc: Document, today: date) -> list[Debt]:
         )
     linked = {p.id for p in links.values()}
     found += [
-        _saved_for(None, p, balances[p.id], today) for p in debt_pots(doc) if p.id not in linked
+        _saved_for(None, p, balances[p.id], today)
+        for p in debt_pots(doc, today)
+        if p.id not in linked
     ]
     return found
 
@@ -1030,7 +1058,7 @@ def attention(doc: Document, today: date) -> Attention:
             )
         )
 
-    balances = pot_balances(doc)
+    balances = pot_balances(doc, today)
     for pot in doc.pots:
         if not pot.archived and balances[pot.id] < 0:
             items.append(
@@ -1080,7 +1108,7 @@ def monthly_flows(doc: Document, today: date, months: int = 12) -> list[MonthFlo
     """The last `months` months of every pot together, oldest first, empty months included."""
     starts = month_starts(today, months)
     known = {p.id for p in doc.pots}
-    by_month = {m.month: m for m in pots_ledger_months(doc)}
+    by_month = {m.month: m for m in pots_ledger_months(doc, today) if not m.to_come}
     balance = sum(e.amount_pence for e in doc.pot_entries if e.pot_id in known and e.on < starts[0])
     flows: list[MonthFlow] = []
     for start in starts:
@@ -1142,7 +1170,7 @@ def pot_health(doc: Document, today: date, months: int = 12) -> list[PotHealth]:
     over the months it has existed.
     """
     current = date(today.year, today.month, 1)
-    balances = pot_balances(doc)
+    balances = pot_balances(doc, today)
     results: list[PotHealth] = []
     for pot in doc.pots:
         if pot.archived:

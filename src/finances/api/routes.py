@@ -110,6 +110,7 @@ templates.env.filters["unbroken"] = _unbroken
 templates.env.filters["pluralize_pot"] = lambda n: calc.plural(n, "pot")
 templates.env.filters["entry_note"] = _entry_note
 templates.env.filters["month_name"] = _month_name
+templates.env.filters["coming"] = calc.coming_text
 templates.env.globals["entry_kinds"] = _ENTRY_KINDS
 templates.env.filters["pounds"] = format_pounds
 
@@ -589,16 +590,21 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
             "urgent" if late else "warn",
         )
 
-    balances = calc.pot_balances(doc)
-    held = calc.held_pots(doc)
+    balances = calc.pot_balances(doc, today)
+    held = calc.held_pots(doc, today)
     overdrawn = [p for p in held if not p.archived and balances[p.id] < 0]
+    state = (
+        f"{calc.plural(len(overdrawn), 'pot')} overdrawn"
+        if overdrawn
+        else f"across {calc.plural(len(held), 'pot')}"
+    )
+    if coming := calc.coming_text(sum(calc.still_to_come(doc, today).values())):
+        state += f" \u00b7 {coming}"
     savings_tile = Tile(
         "Savings",
         "/pots",
-        format_money(calc.pots_total(doc)),
-        f"{calc.plural(len(overdrawn), 'pot')} overdrawn"
-        if overdrawn
-        else f"across {calc.plural(len(held), 'pot')}",
+        format_money(calc.pots_total(doc, today)),
+        state,
         "urgent" if overdrawn else "",
     )
 
@@ -708,7 +714,7 @@ def today_page(request: Request) -> Any:
         "today.html",
         {
             "doc": doc,
-            "pots": len(calc.held_pots(doc)),
+            "pots": len(calc.held_pots(doc, today)),
             "renewals": len(calc.live_renewals(doc)),
             "accounts": len(calc.live_accounts(doc)),
             "today": today,
@@ -730,6 +736,7 @@ class TopUp:
     value: str
     # What the run being replaced recorded, when the box no longer says it.
     recorded: str = ""
+    coming: int = 0
 
 
 def _top_up_total(rows: list[TopUp]) -> int | None:
@@ -902,13 +909,14 @@ def payday_form(request: Request, on: str = "") -> Any:
                 f"{format_money(total)} on {earlier.run_on:%-d %b}",
             )
         )
-    balances = calc.pot_balances(doc)
+    balances, coming = calc.pot_balances(doc, today), calc.still_to_come(doc, today)
     rows = []
     for pot in pots:
         name = f"amount_{pot.id}"
         changed = run is not None and boxes[name] != loaded[name]
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
-        rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
+        said = was if changed else ""
+        rows.append(TopUp(pot, balances[pot.id], boxes[name], said, coming.get(pot.id, 0)))
 
     # As the boxes say; the pots' figure and what is left are None while they can't be saved.
     top_ups = _top_up_total(rows)
@@ -1209,12 +1217,14 @@ def _pot_name(pot: Pot) -> str:
     return pot.name or "Unnamed pot"
 
 
-def _savings_tile(pot: Pot, balance: int) -> Tile:
+def _savings_tile(pot: Pot, balance: int, coming: int) -> Tile:
     details = [
         f"{format_money(pot.monthly_pence)} a month"
         if pot.counts_toward_payday and not pot.archived
         else "not topped up"
     ]
+    if coming:
+        details.insert(0, calc.coming_text(coming))
     if balance < 0:
         details.append("overdrawn")
     if pot.archived:
@@ -1233,10 +1243,12 @@ def _savings_tile(pot: Pot, balance: int) -> Tile:
 @router.get("/pots", response_class=HTMLResponse, include_in_schema=False)
 def pots_page(request: Request) -> Any:
     doc, _generation = store.load()
-    balances = calc.pot_balances(doc)
-    held = sorted(calc.held_pots(doc), key=lambda p: balances[p.id], reverse=True)
-    tiles = [_savings_tile(p, balances[p.id]) for p in held]
-    if months := calc.pots_ledger_months(doc):
+    today = _today()
+    coming = calc.still_to_come(doc, today)
+    balances = calc.pot_balances(doc, today)
+    held = sorted(calc.held_pots(doc, today), key=lambda p: balances[p.id], reverse=True)
+    tiles = [_savings_tile(p, balances[p.id], coming.get(p.id, 0)) for p in held]
+    if months := [m for m in calc.pots_ledger_months(doc, today) if not m.to_come]:
         newest = months[0]
         tiles.append(
             Tile(
@@ -1263,7 +1275,8 @@ def pots_page(request: Request) -> Any:
             "doc": doc,
             "tiles": tiles,
             "held": len(held),
-            "pots_total": calc.pots_total(doc),
+            "pots_total": calc.pots_total(doc, today),
+            "coming": sum(coming.values()),
             "monthly_total": calc.pots_monthly_total(doc),
         },
     )
@@ -1294,13 +1307,14 @@ def _archived_view(
 @router.get("/pots/months", response_class=HTMLResponse, include_in_schema=False)
 def pots_months_page(request: Request) -> Any:
     doc, _generation = store.load()
+    today = _today()
     return templates.TemplateResponse(
         request,
         "pots_months.html",
         {
             "doc": doc,
             "way_back": _SAVINGS,
-            "months": calc.pots_ledger_months(doc),
+            "months": calc.pots_ledger_months(doc, today),
             "pot_names": {p.id: p.name for p in doc.pots},
             "transfers": _transfer_names(doc),
         },
@@ -1316,8 +1330,9 @@ def pot_add_page(request: Request) -> Any:
 @router.get("/pots/archived", response_class=HTMLResponse, include_in_schema=False)
 def pots_archived_page(request: Request) -> Any:
     doc, _generation = store.load()
-    held = calc.held_pots(doc)
-    balances = calc.pot_balances(doc)
+    today = _today()
+    held = calc.held_pots(doc, today)
+    balances = calc.pot_balances(doc, today)
     rows = [
         ArchivedRow(_pot_name(p), f"/pots/{p.id}", format_money(balances[p.id]))
         for p in doc.pots
@@ -1332,12 +1347,17 @@ def _destinations(doc: Document, pot: Pot) -> list[Pot]:
 
 def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
     base = f"/pots/{pot.id}"
-    balance = calc.pot_balance(doc, pot.id)
+    balance = calc.pot_balance(doc, pot.id, today)
     entries = doc.entries_for(pot.id)
     tiles = []
     if not pot.archived:
         this = next(
-            (m for m in calc.ledger_months(entries) if m.month == today.replace(day=1)), None
+            (
+                m
+                for m in calc.ledger_months(entries, today)
+                if m.month == today.replace(day=1) and not m.to_come
+            ),
+            None,
         )
         state = f"nothing yet in {today:%B}"
         if this and this.paid_out:
@@ -1350,7 +1370,7 @@ def _pot_tiles(doc: Document, pot: Pot, today: date, query: str) -> list[Tile]:
         tiles.append(Tile("Transfer", f"{base}/transfer{query}", "Move money", state))
     value, detail = "Nothing yet", ""
     if entries:
-        last = entries[0]
+        last = next((e for e in entries if calc.counts(e, today)), entries[0])
         value = format_money(last.amount_pence)
         what = "Transfer" if last.transfer_id else _entry_note(last) or _ENTRY_KINDS[last.kind]
         detail = f"{last.on:%-d %b} \u00b7 {what}"
@@ -1380,20 +1400,22 @@ def _pot_view(request: Request, pot_id: str, template: str, **context: Any) -> A
     if pot is None:
         return _back("/pots")
     query = _from(request)
-    links = calc.linked_pots(doc)
+    today = _today()
+    links = calc.linked_pots(doc, today)
     return templates.TemplateResponse(
         request,
         template,
         {
             "doc": doc,
             "pot": pot,
-            "today": _today(),
+            "today": today,
             "way_back": (f"/pots/{pot.id}{query}", _pot_name(pot)),
             "query": query,
-            "balance": calc.pot_balance(doc, pot.id),
+            "balance": calc.pot_balance(doc, pot.id, today),
+            "coming": calc.still_to_come(doc, today).get(pot.id, 0),
             "is_debt": calc.pot_part(pot) == "debt",
             "linked_line": next((x for x in doc.outgoings if links.get(x.id) == pot), None),
-            "tiles": _pot_tiles(doc, pot, _today(), query),
+            "tiles": _pot_tiles(doc, pot, today, query),
             **context,
         },
     )
@@ -1426,7 +1448,7 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
 def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
     """A pot's ledger by month; `month=YYYY-MM` opens that month instead."""
     doc, _generation = store.load()
-    months = calc.ledger_months(doc.entries_for(pot_id))
+    months = calc.ledger_months(doc.entries_for(pot_id), _today())
     keys = {m.month.strftime("%Y-%m") for m in months}
     return _pot_view(
         request,
@@ -1529,7 +1551,8 @@ def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
         pence = forms.amount_out(typed.get("monthly", ""), "A monthly amount")
         terms = _debt_terms(typed)
         archived = bool(typed.get("archived"))
-        balance = calc.pot_balance(doc, pot_id)
+        today = _today()
+        balance = calc.pot_balance(doc, pot_id, today)
         if archived and not pot.archived and balance:
             why = (
                 f"still holds {format_money(balance)}. Empty it"
@@ -1537,6 +1560,11 @@ def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
                 else f"is overdrawn by {format_money(-balance)}. Put that back"
             )
             raise InvalidInput(f"{title} {why} first, then archive it.")
+        if archived and not pot.archived and pot_id in calc.still_to_come(doc, today):
+            raise InvalidInput(
+                f"{title} has entries still to come. Delete them from its ledger first, or"
+                " archive it after their dates."
+            )
         pot.name = title
         pot.monthly_pence = pence
         pot.counts_toward_payday = bool(typed.get("counts"))
@@ -1627,9 +1655,15 @@ def pot_transfer(
             raise InvalidInput("The pot to move it to no longer exists.")
         if target.archived:
             raise InvalidInput(f"{target.name} is archived.")
-        balance = calc.pot_balance(doc, pot_id)
+        # Dated ahead, it can move what will be there by then.
+        ahead = when > _today()
+        balance = calc.pot_balance(doc, pot_id, when if ahead else _today())
         if value > balance:
-            raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
+            holds = "will hold" if ahead else "holds"
+            by = f" on {when:%-d %b %Y}" if ahead else ""
+            raise InvalidInput(
+                f"{source.name} {holds} {format_money(balance)}{by}, less than that."
+            )
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
@@ -1776,7 +1810,8 @@ def insights_income_page(request: Request) -> Any:
 @router.get("/insights/balance", response_class=HTMLResponse, include_in_schema=False)
 def insights_balance_page(request: Request) -> Any:
     doc, _generation = store.load()
-    flows = calc.monthly_flows(doc, _today())
+    today = _today()
+    flows = calc.monthly_flows(doc, today)
     return templates.TemplateResponse(
         request,
         "insights_balance.html",
@@ -1784,6 +1819,7 @@ def insights_balance_page(request: Request) -> Any:
             "doc": doc,
             "way_back": _INSIGHTS,
             "flows": flows,
+            "coming": sum(calc.still_to_come(doc, today).values()),
             "balance_chart": charts.balance_chart(flows),
             "W": charts.WIDTH,
             "H": charts.HEIGHT,
@@ -1796,10 +1832,16 @@ def insights_balance_page(request: Request) -> Any:
 @router.get("/insights/trends", response_class=HTMLResponse, include_in_schema=False)
 def insights_trends_page(request: Request) -> Any:
     doc, _generation = store.load()
+    today = _today()
     return templates.TemplateResponse(
         request,
         "insights_trends.html",
-        {"doc": doc, "way_back": _INSIGHTS, "health": calc.pot_health(doc, _today())},
+        {
+            "doc": doc,
+            "way_back": _INSIGHTS,
+            "health": calc.pot_health(doc, today),
+            "coming": calc.still_to_come(doc, today),
+        },
     )
 
 
@@ -1908,9 +1950,9 @@ def line_page(request: Request, line_id: str) -> Any:
         return _back("/monthly")
     line, side = found
     taken = {x.pot_id for x in doc.outgoings if x.id != line.id and calc.holds_pot(x)}
-    pots = calc.debt_pots(doc)
-    linked = doc.pot(line.pot_id) if line.pot_id else None
     today = _today()
+    pots = calc.debt_pots(doc, today)
+    linked = doc.pot(line.pot_id) if line.pot_id else None
     automatic = line.model_copy(update={"left_pence": None, "left_on": None})
     return templates.TemplateResponse(
         request,
@@ -1999,10 +2041,10 @@ def _countdown_terms(line: Line) -> tuple[object, ...]:
     return line.amount_pence, line.ends_on, calc.holds_pot(line), bool(line.paid_off), line.pot_id
 
 
-def _link_pot(doc: Document, line: Line, pot_id: str | None) -> None:
+def _link_pot(doc: Document, line: Line, pot_id: str | None, today: date) -> None:
     """Link `line` to a debt pot no other debt line holds, or unlink it."""
     if pot_id and pot_id != line.pot_id:
-        if pot_id not in {p.id for p in calc.debt_pots(doc)}:
+        if pot_id not in {p.id for p in calc.debt_pots(doc, today)}:
             raise InvalidInput("That pot isn't a debt pot.")
         for other in doc.outgoings:
             if other.id == line.id or other.pot_id != pot_id:
@@ -2086,7 +2128,7 @@ def line_edit(
             for field, value in terms.items():
                 setattr(line, field, value)
             if "pot_id" in typed and line.spent_on == "debt":
-                _link_pot(doc, line, typed["pot_id"] or None)
+                _link_pot(doc, line, typed["pot_id"] or None, today)
             box = shown if was_shown is not None else standing[0] if standing else None
             if "left_now" in typed and left_now != box:
                 line.left_pence = left_now
@@ -2402,9 +2444,9 @@ def renewal_delete(request: Request, renewal_id: str) -> Any:
 def debt_page(request: Request) -> Any:
     doc, _generation = store.load()
     today = _today()
-    balances = calc.pot_balances(doc)
+    balances = calc.pot_balances(doc, today)
     debts = calc.debts(doc, today)
-    pots = calc.debt_pots(doc)
+    pots = calc.debt_pots(doc, today)
     # The same rows as /insights/debt, so every pound of the headline has one.
     monthly = {item.href: item.amount_pence for item in calc.plan_breakdown(doc, "debt")}
     line_monthly = {
@@ -2424,6 +2466,7 @@ def debt_page(request: Request) -> Any:
             "doc": doc,
             "today": today,
             "balances": balances,
+            "coming": calc.still_to_come(doc, today),
             "line_debts": line_debts,
             "pot_debts": pot_debts,
             "has_pots": bool(pots),

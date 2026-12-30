@@ -71,7 +71,7 @@
         <tr>
           <td class="tap"><label for="amount_{{ row.pot.id }}">{{ row.pot.name or 'Unnamed pot' }}</label>
             {% if row.recorded %}<br><span class="muted">recorded {{ row.recorded }}</span>{% endif %}</td>
-          <td class="num muted">{{ row.balance | money }}</td>
+          <td class="num muted">{{ row.balance | money }}{% if row.coming %}<br>{{ row.coming | coming }}{% endif %}</td>
           <td class="num">
             {# Pre-filled with what was recorded, else the usual amount. Editable
                for an unusual month, and clearable to skip a pot entirely. #}

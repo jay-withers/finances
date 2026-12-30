@@ -358,7 +358,7 @@ def reconcile(
     if last_month:
         column = MONTH_COLUMNS[last_month - 1]
         sheet_total = parse_money(_cell(savings, f"{column}11"))
-        imported_total = calc.pots_total(doc)
+        imported_total = calc.pots_total(doc, datetime.date.max)
         checks.append(
             Check(
                 f"Pot balances ({calendar.month_name[last_month]})",

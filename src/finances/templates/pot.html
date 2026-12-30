@@ -8,6 +8,7 @@
   <div class="figure">
     <div class="label">{{ pot.name or 'Unnamed pot' }}{% if pot.purpose != 'savings' %} &middot; {{ pot.purpose }}{% endif %}</div>
     <div class="value {{ 'over' if balance < 0 }}">{{ balance | money }}</div>
+    {% if coming %}<div class="muted">{{ coming | coming }}</div>{% endif %}
   </div>
   <div class="figure">
     <div class="label">Monthly</div>
