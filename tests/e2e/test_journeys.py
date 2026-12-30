@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from urllib.parse import urlparse
 
@@ -186,7 +187,7 @@ def test_the_payday_total_follows_what_is_typed(signed_in: Page) -> None:
 
 def test_the_payday_transfers_follow_the_boxes(signed_in: Page) -> None:
     """The money in is added up live. What is left is calc.py's to say, so it
-    is a dash until saved rather than a figure the boxes have moved on from."""
+    asks for a save rather than keep a figure the boxes have moved on from."""
     page = signed_in
     page.goto("/payday")
     money_in, left = page.locator("#money-in-total"), page.locator("#remainder")
@@ -194,12 +195,35 @@ def test_the_payday_transfers_follow_the_boxes(signed_in: Page) -> None:
     salary = page.get_by_role("checkbox", name="Second salary funds payday")
     salary.uncheck()
     expect(money_in).to_have_text("£3,200")
-    expect(left).to_have_text("—")
+    expect(left).to_have_text("save to update")
     salary.check()
     expect(money_in).to_have_text(was_in)
     expect(left).to_have_text(was_left)
-    page.get_by_label("Bills account amount").fill("1")
+    bills = page.get_by_label("Bills account amount")
+    bills.fill("1330")  # as "1330.00"
+    expect(left).to_have_text(was_left)
+    bills.fill("1")
+    expect(left).to_have_text("save to update")
+    bills.fill("-1")
     expect(left).to_have_text("—")
+    bills.fill("")  # the remainder, not nothing
+    expect(left).to_have_text("save to update")
+
+
+def test_the_payday_transfers_follow_the_top_ups(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/payday")
+    pots, left = page.locator("#transfers .top-ups"), page.locator("#remainder")
+    was_pots, was_left = pots.inner_text(), left.inner_text()
+    holidays = page.get_by_label("Holidays", exact=True)
+    usual = holidays.input_value()
+    holidays.fill("1800.10")
+    expect(pots).to_have_text(page.locator("#top-up-total").inner_text())
+    expect(pots).not_to_have_text(was_pots)
+    expect(left).to_have_text("save to update")
+    holidays.fill(str(int(float(usual))))
+    expect(pots).to_have_text(was_pots)
+    expect(left).to_have_text(was_left)
 
 
 def test_a_pot_opens_from_the_pots_list(signed_in: Page) -> None:
@@ -237,7 +261,7 @@ def test_a_renewal_opens_in_edit_mode_from_its_name(signed_in: Page) -> None:
 def test_a_recorded_payday_shows_as_already_run(signed_in: Page) -> None:
     page = signed_in
     page.goto("/payday")
-    page.get_by_role("button", name="Record payday").click()
+    page.get_by_role("button", name=re.compile("Record .*payday")).click()
     page.wait_for_url("**/pots*")
 
     page.goto("/payday")

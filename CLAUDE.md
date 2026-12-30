@@ -86,13 +86,42 @@ Container Apps in December 2026. Shaped like
   `true` or `false`: a rollback to a release from before it fails the
   selfcheck only once a source is switched off, as for `group`. So a
   stored `false` reads as None, and a line moved to money out loses it.
+- **A payday run's `month` is not always its date's month.** One missed is asked
+  for (`calc.payday_waiting`) until the next month's payday on the 28th, and
+  recorded late it keeps the date it was done. The page always posts the `month`
+  it is headed with, and that one counts (`routes._paid_month`): for a date in it,
+  or one in the month after, before that month's own payday, while the page's
+  month has no payday of its own. Any other date asks first, naming both
+  months, and nothing is stored; a month recorded since the page was opened is
+  shown instead. A question across two years names them, and so do the pages
+  and the confirmation that follow (`years`). Only a page from before it posted `month`
+  goes by its date. A month with no
+  payday recorded in the year before it is never called missed.
+- **Removing a payday removes its run and the entries it still names.** A top-up
+  already deleted from a ledger isn't taken out twice, and a run changed since
+  the page was opened (`_seen`) is shown again first.
 - **The payday page is one form**, so no button drops what was typed elsewhere on
   it. Its first button is the one Enter presses, so it must stay the harmless
   one (it saves settings and never records a payday).
+- **The pots' step on the payday checklist is this month's top-ups**: the boxes'
+  total, which are the recorded payday's once there is one, never a figure of
+  its own to type. The plan (`summary()`) keeps the usual amounts.
 - **The payday page's script only displays totals**, added up from the boxes in
   whole pence. The server's sum is the one that counts. What is left
-  (`calc.payday_remainder`) is never repeated in the script: it shows "—" from
-  when a box it depends on changes until the page is saved.
+  (`calc.payday_remainder`) is never repeated in the script: it shows "save to
+  update" from when an amount it depends on changes until the page is saved,
+  and "—" while one is wrong.
+- **An add form sent twice adds once** (`routes._add_once`, `_form.html`'s
+  `once`). The page's id and what was typed make the stored id, so a second tap
+  or a resend finds it already there, and a change is another entry. Nothing
+  extra is stored. The browser's Back button can bring a sent page back with
+  its old id, so each confirmation carries the id of the save it is for, the
+  tab remembers them, and a page with one of those gets a new id. On the payday
+  form it also empties the add boxes (`data-added`), as every button there adds
+  what they hold. A refused page keeps its id. One already
+  stored is answered "nothing added", unless the page's script says it was a
+  second tap (`again`). A new add form needs the macro, `AddedOnce` in its
+  route, and `once` passed to `_done`.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

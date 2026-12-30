@@ -4,6 +4,48 @@
   {% if message %}<p class="problem" role="alert" tabindex="-1" autofocus>{{ message }}</p>{% endif %}
 {% endmacro %}
 
+{# What makes an add form sent twice count once (`routes._add_once`). `again` marks
+   a second tap on a page not left since the first. The browser's Back button can
+   bring a page back as it was sent, so one whose save was confirmed gets a new id
+   and the same again counts. Its `data-added` boxes are emptied, or another button
+   on the form would add them again. #}
+{% macro once(request) %}
+<input type="hidden" name="once" value="{{ page_id(request) }}">
+<input type="hidden" name="again" value="">
+<script nonce="{{ request.state.csp_nonce }}">
+  (() => {
+    const id = document.querySelector('[name="once"]');
+    const again = document.querySelector('[name="again"]');
+    let sent = false;
+    id.form.addEventListener("submit", () => {
+      again.value = sent ? "1" : "";
+      sent = true;
+    });
+    window.addEventListener("pageshow", () => {
+      sent = false;
+      again.value = "";
+      if (!(sessionStorage.getItem("confirmed") || "").split(" ").includes(id.value)) return;
+      const bytes = [...crypto.getRandomValues(new Uint8Array(4))];
+      id.value = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      id.form.querySelectorAll("[data-added]").forEach((box) => { box.value = ""; });
+    });
+  })();
+</script>
+{% endmacro %}
+
+{# A save's confirmation, remembering in this tab which page's save it was. #}
+{% macro confirmation(request, said, focus=false) %}
+<p class="problem saved" role="status"{% if focus %} tabindex="-1" autofocus{% endif %}>{{ said.text }}
+  {%- if said.href %} <a class="own-link" href="{{ said.href }}">See it or remove it</a>{% endif %}</p>
+{% if said.once %}
+<script nonce="{{ request.state.csp_nonce }}">
+  sessionStorage.setItem("confirmed", [
+    ...(sessionStorage.getItem("confirmed") || "").split(" ").slice(-99), "{{ said.once }}",
+  ].join(" "));
+</script>
+{% endif %}
+{% endmacro %}
+
 {# The only way anything is deleted: a toggle, then "Yes, delete", so a slip
    aimed at something else can't. Never inside another form's toggle. `action`
    posts from a form of its own; `formaction` from the form it sits in. #}

@@ -168,8 +168,8 @@ def topped_up(month: str) -> dict[str, int]:
     return {names[e.pot_id]: e.amount_pence for e in document.pot_entries if e.id in run.entry_ids}
 
 
-def record(client: Any, on: str = "2026-09-20", **amounts: str) -> Screen:
-    return open_page(client, "/payday").press(
+def record(client: Any, on: str = "2026-09-20", page: str = "/payday", **amounts: str) -> Screen:
+    return open_page(client, page).press(
         "/payday/run", on=on, **{f"amount_{pot_id(n)}": v for n, v in amounts.items()}
     )
 
@@ -207,7 +207,7 @@ def test_a_payday_of_explicit_zeros_is_not_replaced_unseen(client):
 
 
 def test_moving_the_date_onto_a_recorded_month_asks_first(client):
-    record(client, on="2026-08-28", Holidays="1", Car="2")
+    record(client, on="2026-08-28", page="/payday?on=2026-08-28", Holidays="1", Car="2")
     screen = record(client, on="2026-08-30", Holidays="99")
     assert topped_up("2026-08") == {"Holidays": 100, "Car": 200}
     assert "August" in screen.text
@@ -350,7 +350,7 @@ def test_moving_keeps_a_correction_made_in_another_tab(client):
 
 
 def test_moving_onto_a_recorded_month_never_replaces_it_silently(client):
-    record(client, on="2026-08-28", Holidays="1", Car="2")
+    record(client, on="2026-08-28", page="/payday?on=2026-08-28", Holidays="1", Car="2")
     record(client, Holidays="5", Car="6")
     screen = record(client, on="2026-08-30", Holidays="7")
     assert screen.refused

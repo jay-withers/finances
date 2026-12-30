@@ -6,6 +6,7 @@ id or reading the clock must do so inside it.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
@@ -79,6 +80,24 @@ _ENTRY_KINDS = {
 }
 
 
+def _month_name(month: str, year: bool = False) -> str:
+    """`"December"`, or `"December 2026"`, from a payday run's `"2026-12"`."""
+    return f"{date.fromisoformat(f'{month}-01'):{'%B %Y' if year else '%B'}}"
+
+
+def _months_apart(a: str, b: str) -> int:
+    first, second = (int(m[:4]) * 12 + int(m[5:7]) for m in (a, b))
+    return abs(first - second)
+
+
+def _known_month(raw: str) -> str:
+    """A month sent by a browser, rebuilt from its numbers, or "" when it isn't one."""
+    try:
+        return calc.current_month(date.fromisoformat(f"{raw}-01"))
+    except ValueError:
+        return ""
+
+
 def _entry_note(entry: PotEntry) -> str:
     """A ledger entry's note, with a payday's month in words."""
     if entry.kind == "payday" and (found := _PAYDAY_NOTE.fullmatch(entry.note)):
@@ -90,6 +109,7 @@ templates.env.filters["money"] = _money
 templates.env.filters["unbroken"] = _unbroken
 templates.env.filters["pluralize_pot"] = lambda n: calc.plural(n, "pot")
 templates.env.filters["entry_note"] = _entry_note
+templates.env.filters["month_name"] = _month_name
 templates.env.globals["entry_kinds"] = _ENTRY_KINDS
 templates.env.filters["pounds"] = format_pounds
 
@@ -191,12 +211,18 @@ _NOTICES = {
     "deleted": "Deleted",
     "archived": "Archived",
     "restored": "Restored",
-    "payday": "Payday recorded",
+    "again": "Already recorded, nothing added",
+    "again_transfer": "Saved. That transfer was already added, nothing added",
+    "payday": "{month}'s payday recorded",
+    "removed": "{month}'s payday removed",
     "valued": "Valuation recorded",
     "recorded": "Recorded {amount}",
     "moved": "Moved {amount} to {pot}",
     "nowhere": "There is no other pot to move money to",
 }
+
+
+_WITH_YEAR = "-year"  # after a month in the cookie: say its year too
 
 
 def notice_cookie_flags(request: Request) -> dict[str, Any]:
@@ -208,27 +234,76 @@ def notice_cookie_flags(request: Request) -> dict[str, Any]:
     }
 
 
+class Once:
+    """An add form's one-time id, and whether what it sent was new.
+
+    Its page's script sets `again` on a second tap, the one resend that needs no
+    explaining: the first tap's answer was never seen.
+    """
+
+    def __init__(self, once: str = Form(default=""), again: str = Form(default="")) -> None:
+        # Rebuilt from its number, since it goes in a cookie.
+        self.page = f"{int(once, 16):08x}" if _ID.fullmatch(once) else ""
+        self.again = bool(again)
+        self.added = True
+
+    @property
+    def repeated(self) -> bool:
+        return not self.added and not self.again
+
+
+AddedOnce = Annotated[Once, Depends(Once)]
+
+
 def _done(
-    request: Request, path: str, code: str, pence: int = 0, pot_id: str = ""
+    request: Request, path: str, code: str, pence: int = 0, what: str = "", once: Once | None = None
 ) -> RedirectResponse:
-    """A save's redirect. What to say goes in a cookie, so no link can say it."""
+    """A save's redirect. What to say goes in a cookie, so no link can say it.
+
+    `what` is the pot's id or the month it was about."""
+    page = once.page if once else ""
+    if once and once.repeated and code in ("added", "recorded", "moved", "valued"):
+        code = "again"
     response = _back(path)
     response.set_cookie(
-        NOTICE_COOKIE, f"{code}.{pence}.{pot_id}", max_age=60, **notice_cookie_flags(request)
+        NOTICE_COOKIE,
+        f"{code}.{pence}.{what}.{page}",
+        max_age=60,
+        **notice_cookie_flags(request),
     )
     return response
 
 
-def _notice(request: Request, doc: Document | None = None) -> str:
+@dataclass(frozen=True)
+class Notice:
+    """The confirmation of a save, and the one-time id of the page it was made on."""
+
+    text: str
+    href: str = ""  # the payday it recorded
+    once: str = ""
+
+
+def _notice(request: Request, doc: Document | None = None) -> Notice | None:
     """The confirmation of the save that led here. A template global."""
-    code, _, rest = request.cookies.get(NOTICE_COOKIE, "").partition(".")
-    pence, _, pot_id = rest.partition(".")
+    parts = request.cookies.get(NOTICE_COOKIE, "").split(".")
+    code, pence, what, once = (parts + [""] * 4)[:4]
     text = _NOTICES.get(code, "")
     if not text or not pence.isdecimal():
-        return ""
-    pot = doc.pot(pot_id) if doc else None
+        return None
+    month = _known_month(what.removesuffix(_WITH_YEAR))
+    if "{month}" in text and not month:
+        return None
+    pot = doc.pot(what) if doc else None
     request.state.notice_shown = True
-    return text.format(amount=_money(int(pence)), pot=(pot and pot.name) or "another pot")
+    return Notice(
+        text.format(
+            amount=_money(int(pence)),
+            pot=(pot and pot.name) or "another pot",
+            month=month and _month_name(month, what.endswith(_WITH_YEAR)),
+        ),
+        href=f"/payday?on={month}-28" if code == "payday" else "",
+        once=once if _ID.fullmatch(once) else "",
+    )
 
 
 templates.env.globals["notice"] = _notice
@@ -247,6 +322,39 @@ def _apply(change: Any) -> None:
         store.update(change)
     except store.ConflictError as exc:
         raise ConflictResponse(str(exc)) from exc
+
+
+def _page_id(request: Request) -> str:
+    """An add form's one-time id. A refused one keeps its own: it may have been
+    stored before, with the answer lost. A template global."""
+    refusal: forms.Refusal | None = getattr(request.state, "refusal", None)
+    sent = refusal.posted.get("once", "") if refusal else ""
+    return sent if _ID.fullmatch(sent) else new_id()
+
+
+templates.env.globals["page_id"] = _page_id
+
+
+def _sent_id(page: str, typed: str) -> str:
+    """The id to store what was `typed` under, made from it and the id its `page` was given.
+
+    Sending it again gives the same id, while a change, as after the browser's Back,
+    gives another. A page without an id gets a new one every time.
+    """
+    if not page:
+        return new_id()
+    return hashlib.sha256((page + typed).encode()).hexdigest()[:8]
+
+
+def _add_once[T: (Pot, PotEntry, Line, Transfer, Renewal, WealthAccount, WealthSnapshot)](
+    things: list[T], thing: T, once: Once
+) -> bool:
+    """Append `thing` unless its page already added the same; whether it did."""
+    thing.id = _sent_id(once.page, thing.model_dump_json(exclude={"id"}))
+    once.added = all(t.id != thing.id for t in things)
+    if once.added:
+        things.append(thing)
+    return once.added
 
 
 @dataclass(frozen=True)
@@ -451,8 +559,17 @@ def _tiles(doc: Document, today: date) -> list[Tile]:
     month = calc.current_month(today)
     payday = calc.household_payday(today)
     run = doc.payday_run_for(month)
+    waiting = calc.payday_waiting(doc, today)
     if not calc.payday_pots(doc):
         payday_tile = Tile("Payday", "/payday", "No pots to top up")
+    elif waiting is not None and waiting < today.replace(day=1):
+        payday_tile = Tile(
+            "Payday",
+            "/payday",
+            "Not yet run",
+            f"{format_money(calc.pots_monthly_total(doc))} to top up for {waiting:%B}",
+            "urgent",
+        )
     elif run is not None:
         payday_tile = Tile("Payday", "/payday", f"Done for {today:%B}", f"run {run.run_on:%-d %b}")
     elif today < payday:
@@ -634,11 +751,100 @@ def _opened(doc: Document, post: PaydayPost) -> PaydayRun | None:
     return next((r for r in doc.payday_runs if r.id == run_id), None)
 
 
+def _opening_month(doc: Document, today: date) -> str:
+    """The month the payday page opens on: one that was missed, else this one."""
+    return calc.current_month(calc.payday_waiting(doc, today) or today)
+
+
+def _payday_address(request: Request, doc: Document, month: str, today: date) -> str:
+    """The payday page opened on `month`."""
+    if month == _opening_month(doc, today):
+        return f"/payday{_from(request)}"
+    on = today.isoformat() if month == calc.current_month(today) else f"{month}-28"
+    return f"/payday?on={on}{_from(request).replace('?', '&')}"
+
+
+def _paid_month(doc: Document, post: PaydayPost, on: date) -> str | None:
+    """The month a payday dated `on` is for, or None when the person has to say.
+
+    The one the page named counts. A date early in the month after it is that
+    payday done late, unless its month was already done on time.
+    """
+    own = calc.current_month(on)
+    named = _known_month(post.posted.get("month", ""))
+    if named in ("", own):
+        return own
+    follows = calc.current_month(calc.month_starts(on, 2)[0]) == named
+    if follows and on < calc.household_payday(on):
+        run = doc.payday_run_for(named)
+        if _opened(doc, post) in (None, run) and (
+            run is None or calc.current_month(run.run_on) == own
+        ):
+            return named
+    return None
+
+
+def _names_year(post: PaydayPost, month: str) -> bool:
+    """Whether to say a month's year: once its page has, or when it is far from now."""
+    far = _months_apart(month, calc.current_month(_today())) > 10
+    return far or bool(post.posted.get("years"))
+
+
+def _already_paid(run: PaydayRun) -> InvalidInput:
+    return InvalidInput(
+        f"Not recorded yet: {_month_name(run.month, year=True)} already has a payday."
+        " Check its figures below first.",
+        status.HTTP_409_CONFLICT,
+    )
+
+
+WHICH_MONTH = "month"  # the refusal that asks, whose page is headed with the date's month
+
+
+def _ask_which_month(doc: Document, post: PaydayPost, on: date) -> InvalidInput:
+    own, page_month = calc.current_month(on), _known_month(post.posted["month"])
+    run = doc.payday_run_for(page_month)
+    if run is not None and _opened(doc, post) is not run:
+        return _already_paid(run)
+    years = own[:4] != page_month[:4]
+    named, dated = (_month_name(m, years) for m in (page_month, own))
+    if doc.payday_run_for(own):
+        choice = f"{dated} already has a payday. Check its figures below first."
+    elif _opened(doc, post):
+        choice = f"Move the payday recorded to {dated}, or record a separate one?"
+    else:
+        choice = f"Record it as {dated}'s?"
+    wrong = " That looks like the wrong year or month." * (_months_apart(own, page_month) > 2)
+    return InvalidInput(
+        f"Not recorded yet: this page was for {named}, but {on:%-d %b %Y} is another month."
+        f"{wrong} {choice}",
+        status.HTTP_409_CONFLICT,
+        WHICH_MONTH,
+    )
+
+
+def _shown_month(doc: Document, post: PaydayPost, today: date, *, asking: bool = False) -> str:
+    """The month to head the page with: the one it was posted with, the date's when
+    `asking` about that, or the one a page just opened starts on."""
+    named = _known_month(post.posted.get("month", ""))
+    if named and not asking:
+        return named
+    try:
+        return calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
+    except InvalidInput:
+        if opened := _opened(doc, post):
+            return opened.month
+        return calc.current_month(today) if post.posted else _opening_month(doc, today)
+
+
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
 def payday_form(request: Request, on: str = "") -> Any:
-    """The payday page, for `on`'s month or this one, showing anything typed but not saved."""
+    """The payday page, for `on`'s month, a missed one or this one, showing anything
+    typed but not saved."""
     doc, _generation = store.load()
     today = _today()
+    refusal: forms.Refusal | None = getattr(request.state, "refusal", None)
+    asking = refusal is not None and refusal.part == WHICH_MONTH
     post: PaydayPost = getattr(request.state, "payday", None) or PaydayPost({})
 
     # The payday being corrected: in the month typed, else the one the page showed.
@@ -646,13 +852,15 @@ def payday_form(request: Request, on: str = "") -> Any:
     if on:
         month = calc.current_month(forms.recorded_day(on, today))
     else:
-        try:
-            month = calc.current_month(forms.recorded_day(post.posted.get("on", ""), today))
-        except InvalidInput:
-            month = opened.month if opened else calc.current_month(today)
+        month = _shown_month(doc, post, today, asking=asking)
     existing = doc.payday_run_for(month)
     run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
+    # The month being asked about, or moved from.
+    leaving = _known_month(post.posted.get("month", "")) if asking else ""
+    years = _names_year(post, month) or any(
+        m and m[:4] != month[:4] for m in (leaving, run.month if run else "")
+    )
 
     loaded = {"on": (run.run_on if run else today).isoformat()}
     # A run's own pots too: replacing it deletes every one of its entries.
@@ -677,6 +885,23 @@ def payday_form(request: Request, on: str = "") -> Any:
         boxes |= post.top_ups().posted
     if existing is None:
         boxes["on"] = post.posted.get("on", on or loaded["on"])
+    # While last month's payday is missed, its page and this month's lead to each other.
+    this_month, opening = calc.current_month(today), _opening_month(doc, today)
+    other = {this_month: opening, opening: this_month}.get(month, month)
+    earlier = max(
+        (r for r in doc.payday_runs if r.month < month), key=lambda r: r.month, default=None
+    )
+    tiles = []
+    if earlier:
+        total = sum(calc.run_amounts(doc, earlier).values())
+        tiles.append(
+            Tile(
+                "Earlier payday",
+                _payday_address(request, doc, earlier.month, today),
+                _month_name(earlier.month),
+                f"{format_money(total)} on {earlier.run_on:%-d %b}",
+            )
+        )
     balances = calc.pot_balances(doc)
     rows = []
     for pot in pots:
@@ -685,25 +910,35 @@ def payday_form(request: Request, on: str = "") -> Any:
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
         rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
 
-    # As the boxes say; nothing is left while they can't be saved.
+    # As the boxes say; the pots' figure and what is left are None while they can't be saved.
+    top_ups = _top_up_total(rows)
     planned = doc.model_copy(deep=True)
     remainder: int | None
     try:
-        _save_settings(planned, post)
-        remainder = calc.payday_remainder(planned)
+        _save_settings(planned, post, _once_of(post))
+        remainder = None if top_ups is None else calc.payday_remainder(planned, top_ups)
     except InvalidInput:
         remainder = None
-    transfers = [(t, calc.transfer_amount(planned, t.id)) for t in doc.transfers]
+    transfers = [
+        (t, top_ups if t.tracks_pots else calc.transfer_amount(planned, t.id))
+        for t in doc.transfers
+    ]
     return templates.TemplateResponse(
         request,
         "payday.html",
         {
             "doc": doc,
-            "today": today,
+            "month": month,
+            "years": years,
+            "missed": opening if other != month else "",
+            "other": other,
+            "tiles": tiles,
+            "other_href": _payday_address(request, doc, other, today),
             "way_back": _way_back(request, "/", "Home"),
             "query": _from(request),
-            "refusal": getattr(request.state, "refusal", None),
-            "unrecorded": post.has_top_ups,
+            "refusal": refusal,
+            "asking": asking,
+            "kept": getattr(request.state, "kept", None),
             "boxes": boxes,
             "loaded": json.dumps(loaded),
             "rows": rows,
@@ -711,21 +946,21 @@ def payday_form(request: Request, on: str = "") -> Any:
             "recorded": recorded,
             "moving": None if existing else run,
             "seen": _seen(run),
-            "top_up_total": _top_up_total(rows),
+            "top_up_total": top_ups,
             "income": [(line, line.funds_payday) for line in planned.income if line.active],
             "payday_income": calc.payday_income(planned),
             "transfers": transfers,
-            "new_transfer": new_id(),
             "remainder": remainder,
             # Only the last remainder step, or it would be claimed twice.
             "remainder_id": next(
-                (t.id for t, amount in reversed(transfers) if amount is None), None
+                (t.id for t, amount in reversed(transfers) if amount is None and not t.tracks_pots),
+                None,
             ),
         },
     )
 
 
-def _save_settings(doc: Document, post: PaydayPost) -> None:
+def _save_settings(doc: Document, post: PaydayPost, once: Once) -> None:
     """Everything on the payday page but the payday itself, which every button saves.
 
     A blank label is refused, a blank note clears it, and a blank amount is
@@ -749,9 +984,16 @@ def _save_settings(doc: Document, post: PaydayPost) -> None:
             if raw is not None and not transfer.tracks_pots:
                 transfer.amount_pence = _transfer_amount(raw, transfer.label)
 
-    if any(post.posted.get(k, "").strip() for k in ("label", "amount", "note")):
+    if post.adds_transfer:
         with forms.part("add"):
-            _add_transfer(doc, post.posted)
+            _add_transfer(doc, post.posted, once)
+
+
+def _once_of(post: PaydayPost) -> Once:
+    """The add form's id, which only a post that adds a transfer has used."""
+    if not post.adds_transfer:
+        return Once("", "")
+    return Once(post.posted.get("once", ""), post.posted.get("again", ""))
 
 
 def _transfer_amount(raw: str, label: str) -> int | None:
@@ -759,29 +1001,46 @@ def _transfer_amount(raw: str, label: str) -> int | None:
     return forms.amount_out(raw, label) if raw.strip() else None
 
 
-def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
+def _add_transfer(doc: Document, posted: Mapping[str, str], once: Once) -> None:
     label = forms.name(posted.get("label", ""), "A transfer")
     added = Transfer(
         label=_text(label, "name", TRANSFER_LABEL_MAX),
         amount_pence=_transfer_amount(posted.get("amount", ""), label),
         note=_text(posted.get("note", ""), "note", TRANSFER_NOTE_MAX),
     )
-    # The page chose the id, so a reload that submits it again adds nothing.
-    key = posted.get("new_transfer", "")
-    if _ID.fullmatch(key):
-        twin = next((t for t in doc.transfers if t.id == key), None)
-        if twin == added.model_copy(update={"id": key}):
-            return
-        if twin is None:
-            added.id = key
-    doc.transfers.append(added)
+    _add_once(doc.transfers, added, once)
 
 
-def _settings_saved(request: Request, post: PaydayPost) -> Any:
-    """Back to the payday page, with unrecorded top-ups still in their boxes (not the URL)."""
+def _save_page(
+    request: Request,
+    post: PaydayPost,
+    change: Callable[[Document], None] = lambda doc: None,
+    code: str = "saved",
+) -> Any:
+    """Make a change with everything else on the payday page, and go back to it, with
+    unrecorded top-ups still in their boxes (not the URL)."""
+    once = _once_of(post)
+
+    def save(doc: Document) -> Document:
+        change(doc)
+        _save_settings(doc, post, once)
+        return doc
+
+    _apply(save)
+    if code == "saved" and once.repeated:
+        code = "again_transfer"
+    doc, _generation = store.load()
+    today = _today()
+    month = _shown_month(doc, post, today)
+    years = _names_year(post, month)
     if not post.has_top_ups:
-        return _done(request, f"/payday{_from(request)}", "saved")
+        about = month + _WITH_YEAR * years
+        return _done(request, _payday_address(request, doc, month, today), code, 0, about, once)
     request.state.payday = post.top_ups()
+    text = _NOTICES[code].format(month=_month_name(month, years))
+    request.state.kept = Notice(
+        f"{text}. The top-ups you typed are still here, not recorded.", once=once.page
+    )
     return payday_form(request)
 
 
@@ -798,16 +1057,13 @@ def _run_to_replace(
         return None
     if existing is None and post.posted.get("as") != "move":
         raise InvalidInput(
-            f"Not recorded yet: {on:%B %Y} is another month. Move the payday recorded on"
-            f" {run.run_on:%-d %b}, or record a separate one?",
+            f"Not recorded yet: these are {_month_name(run.month, on.year != int(run.month[:4]))}'s"
+            f" figures. Move that payday"
+            f" to {on:%-d %b %Y}, or record a separate one?",
             status.HTTP_409_CONFLICT,
         )
     if post.posted.get("seen") != _seen(run):
-        raise InvalidInput(
-            f"Not recorded yet: {run.run_on:%B %Y} already has a payday. Check its figures"
-            " below first.",
-            status.HTTP_409_CONFLICT,
-        )
+        raise _already_paid(run)
     return run
 
 
@@ -816,13 +1072,19 @@ async def payday_run(request: Request) -> Any:
     """Top up every pot, in one write, with the amounts the form posted."""
     post = PaydayPost.read(await forms.posted(request))
     on = forms.recorded_day(post.posted.get("on", ""), _today())
-    month = calc.current_month(on)
+    month, once = "", _once_of(post)
 
     def change(doc: Document) -> Document:
+        nonlocal month
+        paid_month = _paid_month(doc, post, on)
+        if paid_month is None:
+            raise _ask_which_month(doc, post, on)
+        month = paid_month
+        spoken = _month_name(month, _names_year(post, month))
         try:
-            _save_settings(doc, post)
+            _save_settings(doc, post, once)
         except InvalidInput as exc:
-            message = f"Payday not recorded. {exc}"
+            message = f"{spoken}'s payday not recorded. {exc}"
             raise InvalidInput(message, exc.status_code, exc.part) from exc
         amounts: dict[str, int] = {}
         blank = True
@@ -856,7 +1118,8 @@ async def payday_run(request: Request) -> Any:
             if pot not in topped_up and amounts.get(pot.id, 0) > most:
                 keeps = f"it can keep the {format_money(most)} recorded" if most else "leave it out"
                 raise InvalidInput(
-                    f"Payday not recorded. {pot.name} isn't topped up on payday any more: {keeps}."
+                    f"{spoken}'s payday not recorded. {pot.name} isn't topped up"
+                    f" on payday any more: {keeps}."
                 )
 
         if run is None:
@@ -879,7 +1142,29 @@ async def payday_run(request: Request) -> Any:
 
     _apply(change)
     logger.info("payday run recorded for %s", month)
-    return _done(request, _way_back(request, "/pots", "")[0], "payday")
+    about = month + _WITH_YEAR * _names_year(post, month)
+    return _done(request, _way_back(request, "/pots", "")[0], "payday", 0, about, once)
+
+
+@router.post("/payday/runs/{run_id}/delete", include_in_schema=False)
+async def payday_remove(request: Request, run_id: str) -> Any:
+    """Take a payday back out: the run and the entries it still names, nothing else."""
+    post = PaydayPost.read(await forms.posted(request))
+
+    def take_out(doc: Document) -> None:
+        run = next((r for r in doc.payday_runs if r.id == run_id), None)
+        if run is None:
+            return  # a second tap
+        if post.posted.get("seen") != _seen(run):
+            raise InvalidInput(
+                "Not removed: this payday was changed after the page was opened. Check its"
+                " figures below first.",
+                status.HTTP_409_CONFLICT,
+            )
+        doc.pot_entries = [e for e in doc.pot_entries if e.id not in run.entry_ids]
+        doc.payday_runs.remove(run)
+
+    return _save_page(request, post, take_out, "removed")
 
 
 @router.post("/payday/income", include_in_schema=False)
@@ -887,13 +1172,7 @@ async def payday_run(request: Request) -> Any:
 async def payday_settings_save(request: Request) -> Any:
     """Save the money-in switches and the transfers, in one write."""
     post = PaydayPost.read(await forms.posted(request))
-
-    def change(doc: Document) -> Document:
-        _save_settings(doc, post)
-        return doc
-
-    _apply(change)
-    return _settings_saved(request, post)
+    return _save_page(request, post)
 
 
 @router.post("/payday/transfers/add", include_in_schema=False)
@@ -901,26 +1180,17 @@ async def payday_transfer_add(request: Request) -> Any:
     post = PaydayPost.read(await forms.posted(request))
     with forms.part("add"):
         forms.name(post.posted.get("label", ""), "A transfer")
-
-    def change(doc: Document) -> Document:
-        _save_settings(doc, post)
-        return doc
-
-    _apply(change)
-    return _settings_saved(request, post)
+    return _save_page(request, post)
 
 
 @router.post("/payday/transfers/{transfer_id}/delete", include_in_schema=False)
 async def payday_transfer_delete(request: Request, transfer_id: str) -> Any:
     post = PaydayPost.read(await forms.posted(request))
 
-    def change(doc: Document) -> Document:
+    def remove(doc: Document) -> None:
         doc.transfers = [t for t in doc.transfers if t.id != transfer_id]
-        _save_settings(doc, post)
-        return doc
 
-    _apply(change)
-    return _settings_saved(request, post)
+    return _save_page(request, post, remove)
 
 
 # --- pots ---------------------------------------------------------------------
@@ -1149,9 +1419,7 @@ def pot_transfer_page(request: Request, pot_id: str) -> Any:
         return _back("/pots")
     if not destinations:
         return _done(request, f"/pots/{pot.id}{_from(request)}", "nowhere")
-    return _pot_view(
-        request, pot_id, "pot_transfer.html", destinations=destinations, new_transfer=new_id()
-    )
+    return _pot_view(request, pot_id, "pot_transfer.html", destinations=destinations)
 
 
 @router.get("/pots/{pot_id}/ledger", response_class=HTMLResponse, include_in_schema=False)
@@ -1178,6 +1446,7 @@ def pot_edit_page(request: Request, pot_id: str) -> Any:
 @router.post("/pots/add", include_in_schema=False)
 def pot_add(
     request: Request,
+    once: AddedOnce,
     name: str = Form(default=""),
     monthly: str = Form(default=""),
     purpose: str = Form(default="savings"),
@@ -1189,11 +1458,11 @@ def pot_add(
     def change(doc: Document) -> Document:
         pot = Pot(name=title, monthly_pence=pence)
         pot.set_purpose(chosen)
-        doc.pots.append(pot)
+        _add_once(doc.pots, pot, once)
         return doc
 
     _apply(change)
-    return _done(request, "/pots", "added")
+    return _done(request, "/pots", "added", once=once)
 
 
 def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
@@ -1263,6 +1532,7 @@ def pot_edit(
 def pot_entry(
     request: Request,
     pot_id: str,
+    once: AddedOnce,
     amount: str = Form(default=""),
     kind: str = Form(default="deposit"),
     on: str = Form(default=""),
@@ -1282,30 +1552,29 @@ def pot_entry(
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
         stored = pot.id
-        doc.pot_entries.append(
-            PotEntry(
-                pot_id=pot.id,
-                on=when,
-                amount_pence=signed,
-                kind="spend" if kind == "spend" else "deposit",
-                note=note.strip(),
-            )
+        entry = PotEntry(
+            pot_id=pot.id,
+            on=when,
+            amount_pence=signed,
+            kind="spend" if kind == "spend" else "deposit",
+            note=note.strip(),
         )
+        _add_once(doc.pot_entries, entry, once)
         return doc
 
     _apply(change)
-    return _done(request, f"/pots/{stored}{_from(request)}", "recorded", value)
+    return _done(request, f"/pots/{stored}{_from(request)}", "recorded", value, once=once)
 
 
 @router.post("/pots/{pot_id}/transfer", include_in_schema=False)
 def pot_transfer(
     request: Request,
     pot_id: str,
+    once: AddedOnce,
     to: str = Form(default=""),
     amount: str = Form(default=""),
     on: str = Form(default=""),
     note: str = Form(default=""),
-    new_transfer: str = Form(default=""),
 ) -> Any:
     """Move money between two pots, as one entry in each."""
     value = forms.amount_out(amount, "A transfer")
@@ -1317,19 +1586,15 @@ def pot_transfer(
     if to == pot_id:
         raise InvalidInput("Pick a different pot to move it to.")
     note = note.strip()
-    # The page chose the id, so submitting it again moves nothing.
-    key = new_transfer if _ID.fullmatch(new_transfer) else ""
     stored = used = ""
 
     def change(doc: Document) -> Document:
         nonlocal stored, used
-        sides = [e for e in doc.pot_entries if key and e.transfer_id == key]
-        if {(e.pot_id, e.amount_pence, e.on, e.note) for e in sides} == {
-            (pot_id, -value, when, note),
-            (to, value, when, note),
-        }:
-            stored = next(e.pot_id for e in sides if e.amount_pence < 0)
-            used = key
+        used = _sent_id(once.page, json.dumps([pot_id, to, value, when.isoformat(), note]))
+        sent = [e for e in doc.pot_entries if e.transfer_id == used and e.amount_pence < 0]
+        once.added = not sent
+        if sent:
+            stored = sent[0].pot_id
             return doc
         source, target = doc.pot(pot_id), doc.pot(to)
         if source is None:
@@ -1341,7 +1606,6 @@ def pot_transfer(
         balance = calc.pot_balance(doc, pot_id)
         if value > balance:
             raise InvalidInput(f"{source.name} holds {format_money(balance)}, less than that.")
-        transfer_id = key if key and not sides else new_id()
         doc.pot_entries += [
             PotEntry(
                 pot_id=pot.id,
@@ -1349,11 +1613,11 @@ def pot_transfer(
                 amount_pence=signed,
                 kind="adjustment",
                 note=note,
-                transfer_id=transfer_id,
+                transfer_id=used,
             )
             for pot, signed in ((source, -value), (target, value))
         ]
-        stored, used = source.id, transfer_id
+        stored = source.id
         return doc
 
     _apply(change)
@@ -1364,8 +1628,8 @@ def pot_transfer(
     )
     where = f"/pots/{stored}{_from(request)}"
     if credit is None:
-        return _done(request, where, "saved")
-    return _done(request, where, "moved", credit.amount_pence, credit.pot_id)
+        return _done(request, where, "saved", once=once)
+    return _done(request, where, "moved", credit.amount_pence, credit.pot_id, once)
 
 
 @router.post("/pots/{pot_id}/entry/{entry_id}/delete", include_in_schema=False)
@@ -1766,6 +2030,7 @@ def line_edit(
 @router.post("/monthly/add", include_in_schema=False)
 def monthly_add(
     request: Request,
+    once: AddedOnce,
     kind: str = Form(...),
     name: str = Form(default=""),
     amount: str = Form(default=""),
@@ -1784,21 +2049,26 @@ def monthly_add(
     pence = forms.amount(amount) if kind == "income" else forms.amount_out(amount, "Money out")
 
     opens = _SIDES["income" if kind == "income" else "outgoing"][0]
+    added = ""
 
     def change(doc: Document) -> Document:
-        nonlocal opens
+        nonlocal added
         line = Line(name=title, amount_pence=pence)
         if kind == "income":
-            doc.income.append(line)
+            _add_once(doc.income, line, once)
         else:
             line.set_group(group)
-            doc.outgoings.append(line)
-            if line.spent_on == "debt":
-                opens = f"/monthly/{line.id}"
+            _add_once(doc.outgoings, line, once)
+        added = line.id
         return doc
 
     _apply(change)
-    return _done(request, opens, "added")
+    # A debt has more to fill in. The address is read back from the document, never what came in.
+    held, _generation = store.load()
+    line = next((x for x in held.outgoings if x.id == added), None)
+    if line is not None and line.spent_on == "debt":
+        opens = f"/monthly/{line.id}"
+    return _done(request, opens, "added", once=once)
 
 
 @router.post("/monthly/{line_id}/delete", include_in_schema=False)
@@ -1908,6 +2178,7 @@ def _renewal_link(doc: Document, chosen: str, stored: str | None = None) -> str 
 def renewal_add(
     request: Request,
     posted: Posted,
+    once: AddedOnce,
     kind: str = Form(default=""),
     company: str = Form(default=""),
     expires_on: str = Form(default=""),
@@ -1919,20 +2190,19 @@ def renewal_add(
     expires = _expiry(expires_on, rolling)
 
     def change(doc: Document) -> Document:
-        doc.renewals.append(
-            Renewal(
-                kind=title,
-                company=company.strip(),
-                expires_on=expires,
-                rolling=bool(rolling),
-                comment=comment.strip(),
-                line_id=_renewal_link(doc, posted.get("line_id", "")),
-            )
+        renewal = Renewal(
+            kind=title,
+            company=company.strip(),
+            expires_on=expires,
+            rolling=bool(rolling),
+            comment=comment.strip(),
+            line_id=_renewal_link(doc, posted.get("line_id", "")),
         )
+        _add_once(doc.renewals, renewal, once)
         return doc
 
     _apply(change)
-    return _done(request, "/renewals", "added")
+    return _done(request, "/renewals", "added", once=once)
 
 
 def _find_renewal(doc: Document, renewal_id: str) -> Renewal | None:
@@ -2262,6 +2532,7 @@ def wealth_edit_page(request: Request, account_id: str) -> Any:
 @router.post("/wealth/accounts/add", include_in_schema=False)
 def wealth_account_add(
     request: Request,
+    once: AddedOnce,
     company: str = Form(default=""),
     notes: str = Form(default=""),
     still_contributing: str = Form(default=""),
@@ -2269,17 +2540,16 @@ def wealth_account_add(
     title = forms.name(company, "An account")
 
     def change(doc: Document) -> Document:
-        doc.wealth_accounts.append(
-            WealthAccount(
-                company=title,
-                notes=notes.strip(),
-                still_contributing=bool(still_contributing),
-            )
+        account = WealthAccount(
+            company=title,
+            notes=notes.strip(),
+            still_contributing=bool(still_contributing),
         )
+        _add_once(doc.wealth_accounts, account, once)
         return doc
 
     _apply(change)
-    return _done(request, "/wealth", "added")
+    return _done(request, "/wealth", "added", once=once)
 
 
 @router.post("/wealth/accounts/{account_id}", include_in_schema=False)
@@ -2328,6 +2598,7 @@ def wealth_account_edit(
 def wealth_snapshot_add(
     request: Request,
     account_id: str,
+    once: AddedOnce,
     as_of: str = Form(default=""),
     current: str = Form(default=""),
     projection: str = Form(default=""),
@@ -2365,23 +2636,19 @@ def wealth_snapshot_add(
         ):
             if newest and figure is None and before is not None:
                 raise InvalidInput(f"The last valuation had a {what}. Type one, or 0.")
-        doc.wealth_snapshots.append(
-            WealthSnapshot(
-                account_id=account_id,
-                as_of=when,
-                current_pence=current_pence,
-                yearly_projection_pence=projection_pence,
-                year_growth=(
-                    calc.annualised_growth(history, current_pence, when)
-                    if current_pence is not None
-                    else None
-                ),
-            )
+        snapshot = WealthSnapshot(
+            account_id=account_id,
+            as_of=when,
+            current_pence=current_pence,
+            yearly_projection_pence=projection_pence,
         )
+        # The growth is set after, as sent twice it would be worked out against itself.
+        if _add_once(doc.wealth_snapshots, snapshot, once) and current_pence is not None:
+            snapshot.year_growth = calc.annualised_growth(history, current_pence, when)
         return doc
 
     _apply(change)
-    return _done(request, f"/wealth/{stored}{_from(request)}", "valued")
+    return _done(request, f"/wealth/{stored}{_from(request)}", "valued", once=once)
 
 
 @router.post("/wealth/{account_id}/snapshot/{snapshot_id}/delete", include_in_schema=False)
@@ -2453,6 +2720,7 @@ _FORM_PAGES: dict[Callable[..., Any], Callable[..., Any]] = {
     payday_settings_save: payday_form,
     payday_transfer_add: payday_form,
     payday_transfer_delete: payday_form,
+    payday_remove: payday_form,
     pot_add: pot_add_page,
     pot_edit: pot_edit_page,
     pot_entry: pot_record_page,

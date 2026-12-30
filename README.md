@@ -9,9 +9,18 @@ It exists to make the recurring jobs quicker and harder to forget:
 - **Payday** — top up every savings pot in one click, then work through the
   transfer checklist. Each source of money in is switched on or off for
   payday (remembered month to month); the last step without an amount is
-  what is left: the money switched on less every transfer with an amount.
+  what is left: the money switched on less every transfer with an amount. The
+  pots' step is the total of this month's top-ups, so changing one changes both.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
+  A payday not recorded by the end of its month is still asked for until the
+  next one, on the 28th. The page opens on the missed month and records it as
+  that month's whatever day it is done, or this month's can be opened instead.
+  A date that belongs to another month is asked about, naming both, before
+  anything is recorded.
+  A recorded payday can be removed: what it put in the pots comes back out,
+  nothing else changes, and the month can be recorded again. The page's Earlier
+  payday tile opens the one before.
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
   it counts as neither spending nor saving.
@@ -37,7 +46,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   have gone stale. An archived account keeps its valuations but leaves the totals.
 
 A form that is half-filled or holds an unlikely value is refused, with the reason
-beside it and what was typed kept. Deletes take a second tap, and a pot has to be
+beside it and what was typed kept. One sent twice, by a second tap or a
+resend on a slow connection, is stored once, and the page says so when nothing
+was added. Deletes take a second tap, and a pot has to be
 empty before it can be archived. A renewal or pension account can be deleted for
 good only once it is archived.
 

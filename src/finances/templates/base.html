@@ -227,8 +227,9 @@
    section instead, and one with nowhere to go back to empties this. #}
 {% set up = way_back or ('/', 'Home') %}
 {% block back %}<a class="back" href="{{ up[0] }}"><span class="arrow">&larr;</span> {{ up[1] }}</a>{% endblock %}
+{% from "_form.html" import confirmation %}
 {% set said = notice(request, doc) %}
-{% if said %}<p class="problem saved" role="status">{{ said }}</p>{% endif %}
+{% if said %}{{ confirmation(request, said) }}{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>

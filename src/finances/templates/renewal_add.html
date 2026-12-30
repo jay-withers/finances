@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem %}
+{% from "_form.html" import once, problem %}
 {% from "_renewal_line.html" import line_field %}
 {% block title %}Add a renewal &middot; finances{% endblock %}
 {% block subtitle %}Renewals &middot; Add a renewal{% endblock %}
@@ -7,6 +7,7 @@
 {% set form = form_at(request, '/renewals/add') %}
 <form method="post" action="/renewals/add" class="card">
   {{ problem(form.error) }}
+  {{ once(request) }}
   <div class="row">
     <div class="field">
       <label for="kind">What</label>

@@ -157,6 +157,25 @@ def household_payday(today: date) -> date:
     return date(today.year, today.month, 28)
 
 
+def payday_waiting(doc: Document, today: date) -> date | None:
+    """The 1st of the month whose payday is due and not recorded, if there is one.
+
+    Last month's until this month's payday lands, so a missed one is asked for
+    for a month and then dropped.
+    """
+    # With every pot archived or excluded there is nothing to run.
+    if not payday_pots(doc):
+        return None
+    month = today.replace(day=1)
+    if today < household_payday(today):
+        month = month_starts(today, 2)[0]
+        # Nothing was missed by someone who hadn't recorded a payday in the year before.
+        used = {current_month(m) for m in month_starts(today, 14)[:-2]}
+        if not any(r.month in used for r in doc.payday_runs):
+            return None
+    return month if doc.payday_run_for(current_month(month)) is None else None
+
+
 # --- the monthly picture ------------------------------------------------------
 
 
@@ -254,19 +273,22 @@ def pot_part(pot: Pot) -> Part:
     return pot.purpose
 
 
-def transfer_amount(doc: Document, transfer_id: str) -> int | None:
-    """What one payday transfer moves, or None for the remainder step."""
+def transfer_amount(doc: Document, transfer_id: str, top_ups: int | None = None) -> int | None:
+    """What one payday transfer moves, or None for the remainder step.
+
+    `top_ups` is what goes in the pots in a month that isn't the usual one.
+    """
     transfer = next((t for t in doc.transfers if t.id == transfer_id), None)
     if transfer is None:
         return None
     if transfer.tracks_pots:
-        return pots_monthly_total(doc)
+        return pots_monthly_total(doc) if top_ups is None else top_ups
     return transfer.amount_pence
 
 
-def transfers_total(doc: Document) -> int:
+def transfers_total(doc: Document, top_ups: int | None = None) -> int:
     """What the payday transfers with an amount move; remainder steps aren't counted."""
-    amounts = (transfer_amount(doc, t.id) for t in doc.transfers)
+    amounts = (transfer_amount(doc, t.id, top_ups) for t in doc.transfers)
     return sum(a for a in amounts if a is not None)
 
 
@@ -275,13 +297,13 @@ def payday_income(doc: Document) -> int:
     return sum(line.amount_pence for line in doc.income if line.active and line.funds_payday)
 
 
-def payday_remainder(doc: Document) -> int:
+def payday_remainder(doc: Document, top_ups: int | None = None) -> int:
     """What the last remainder step moves: payday income less every transfer with an amount.
 
     Not `summary().spare`: a source switched off for payday doesn't land where
     the transfers start.
     """
-    return payday_income(doc) - transfers_total(doc)
+    return payday_income(doc) - transfers_total(doc, top_ups)
 
 
 def summary(doc: Document) -> Summary:
@@ -953,17 +975,14 @@ def attention(doc: Document, today: date) -> Attention:
     the quarterly wealth nudge, then anything structurally wrong."""
     items: list[Item] = []
 
-    month = current_month(today)
-    payday_date = household_payday(today)
-    # With every pot archived or excluded there is nothing to run.
-    if payday_pots(doc) and doc.payday_run_for(month) is None and today >= payday_date:
+    if (waiting := payday_waiting(doc, today)) is not None:
         items.append(
             Item(
-                title=f"Payday not yet run for {today:%B %Y}",
+                title=f"Payday not yet run for {waiting:%B %Y}",
                 detail=f"{plural(len(payday_pots(doc)), 'pot')} to top up",
                 href="/payday",
                 # A day's grace: the run can't happen before the 28th.
-                urgent=(today - payday_date).days >= 1,
+                urgent=today > household_payday(waiting),
             )
         )
 

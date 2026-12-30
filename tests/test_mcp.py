@@ -388,6 +388,18 @@ def test_payday_gives_each_step_the_remainder_and_what_each_run_paid(server, doc
     assert run["total_pence"] == 50_000
 
 
+def test_payday_steps_go_by_this_months_payday_once_recorded(server, doc):
+    paid = PotEntry(pot_id=doc.pots[0].id, on=date(2026, 9, 18), amount_pence=65_000, kind="payday")
+    doc.pot_entries.append(paid)
+    doc.payday_runs.append(
+        PaydayRun(month="2026-09", run_on=date(2026, 9, 18), entry_ids=[paid.id])
+    )
+    store.save(doc)
+    page = records(server, "payday")
+    assert page["transfers"][0]["moves_pence"] == 65_000
+    assert (page["remainder_pence"], page["pots_top_up_pence"]) == (325_000, 50_000)
+
+
 def test_pots_come_with_balances_and_how_each_is_doing(server, doc):
     doc.pots.append(Pot(name="Old", archived=True))
     store.save(doc)

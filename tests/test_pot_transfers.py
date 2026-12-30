@@ -272,3 +272,13 @@ def test_a_transfer_leaves_a_payday_run_alone(client, stored):
     document = store.load()[0]
     assert len(_sides()) == 2
     assert calc.run_amounts(document, document.payday_runs[0]) == {holidays.id: 500}
+
+
+def test_a_changed_transfer_from_the_same_page_is_made_once_when_tapped_twice(client, stored):
+    """The browser's Back button returns the form with the id it was sent under."""
+    holidays, car = _pot(stored, "Holidays"), _pot(stored, "Car")
+    url = f"/pots/{holidays.id}"
+    page = client.get(f"{url}/transfer").text
+    for amount in ("100", "200", "200"):
+        submit(client, page, f"{url}/transfer", amount=amount, to=car.id)
+    assert _balance("Holidays") == 127_500 - 30_000

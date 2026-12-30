@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
-{% from "_form.html" import problem %}
+{% from "_form.html" import once, problem %}
 {% block title %}Add a line &middot; finances{% endblock %}
 {% block subtitle %}In / Out &middot; Add a line{% endblock %}
 {% block body %}
@@ -11,6 +11,7 @@
 {% set form = form_at(request, '/monthly/add') %}
 <form method="post" action="/monthly/add" class="card">
   {{ problem(form.error) }}
+  {{ once(request) }}
   <div class="field">
     <label for="kind">Which side</label>
     <select id="kind" name="kind">

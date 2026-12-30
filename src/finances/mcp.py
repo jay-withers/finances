@@ -199,13 +199,20 @@ def payday(limit: Limit = 100, offset: Offset = 0) -> str:
 
     What each transfer step moves: the pots' top-ups for the one that tracks the pots, and
     null for one that takes what is left, which is remainder_pence (the money in that funds
-    payday, less every step with an amount). Each payday recorded says what it put in each pot.
+    payday, less every step with an amount). Both go by this month's payday once it is
+    recorded, and until then by pots_top_up_pence, the usual top-ups. Each payday recorded
+    says what it put in each pot.
     """
     doc = _doc()
     today = _today()
     names = _pot_names(doc)
+    month = calc.current_month(today)
+    current = doc.payday_run_for(month)
+    # As on the page, a payday with nothing left in it goes by the usual amounts.
+    paid = calc.run_amounts(doc, current) if current else {}
+    moved = sum(paid.values()) if paid else None
     transfers = [
-        {**record(transfer, SENT), "moves_pence": calc.transfer_amount(doc, transfer.id)}
+        {**record(transfer, SENT), "moves_pence": calc.transfer_amount(doc, transfer.id, moved)}
         for transfer in doc.transfers
     ]
     runs = []
@@ -216,8 +223,6 @@ def payday(limit: Limit = 100, offset: Offset = 0) -> str:
             for pot_id, pence in amounts.items()
         ]
         runs.append({**record(run, SENT), "top_ups": top_ups, "total_pence": sum(amounts.values())})
-    month = calc.current_month(today)
-    current = doc.payday_run_for(month)
     return to_json(
         paged(
             limit,
@@ -226,7 +231,7 @@ def payday(limit: Limit = 100, offset: Offset = 0) -> str:
             SENT,
             payday_income_pence=calc.payday_income(doc),
             pots_top_up_pence=calc.pots_monthly_total(doc),
-            remainder_pence=calc.payday_remainder(doc),
+            remainder_pence=calc.payday_remainder(doc, moved),
             this_month={
                 "month": month,
                 "payday": calc.household_payday(today),

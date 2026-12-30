@@ -218,9 +218,10 @@ class PaydayPost:
         return None if self.loaded.get(f"funds_{line_id}") == ("1" if on else "") else on
 
     def top_ups(self) -> PaydayPost:
-        """Only the payday itself: the date, the amounts and the run shown."""
+        """Only the payday itself: the date, the month, the amounts and the run shown."""
+        kept = ("on", "month", "years", "seen")
         return PaydayPost(
-            {k: v for k, v in self.posted.items() if k in ("on", "seen") or _is_top_up(k)},
+            {k: v for k, v in self.posted.items() if k in kept or _is_top_up(k)},
             self.loaded,
         )
 
@@ -228,6 +229,10 @@ class PaydayPost:
     def has_top_ups(self) -> bool:
         """Whether a payday was typed that no button has recorded."""
         return any(self.typed(k) is not None for k in self.posted if k == "on" or _is_top_up(k))
+
+    @property
+    def adds_transfer(self) -> bool:
+        return any(self.posted.get(k, "").strip() for k in ("label", "amount", "note"))
 
 
 def _is_top_up(field_name: str) -> bool:
