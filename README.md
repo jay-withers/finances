@@ -48,7 +48,8 @@ It exists to make the recurring jobs quicker and harder to forget:
 A form that is half-filled or holds an unlikely value is refused, with the reason
 beside it and what was typed kept. One sent twice, by a second tap or a
 resend on a slow connection, is stored once, and the page says so when nothing
-was added. Deletes take a second tap, and a pot has to be
+was added. An edit page left open saves only what was changed on it, and asks
+first if someone else has changed the same box since. Deletes take a second tap, and a pot has to be
 empty before it can be archived. A renewal or pension account can be deleted for
 good only once it is archived.
 

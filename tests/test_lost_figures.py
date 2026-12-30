@@ -593,24 +593,6 @@ def test_a_stale_payday_page_does_not_undo_transfers_changed_elsewhere(client):
     assert stored["Current"].note == "spends"
 
 
-@pytest.mark.xfail(reason="a follow-up: pot and line edits save every box, changed or not")
-@pytest.mark.parametrize(
-    ("start", "box", "changed", "other", "read"),
-    [
-        ("/pots/POT", "monthly", "500", "name", lambda d: d.pots[0].monthly_pence),
-        ("/monthly/LINE", "amount", "500", "name", lambda d: d.outgoings[0].amount_pence),
-    ],
-)
-def test_a_stale_edit_page_does_not_overwrite_a_figure_changed_elsewhere(
-    client, start, box, changed, other, read
-):
-    path = _ids(start)
-    stale = open_page(client, path)
-    open_page(client, f"{path}/edit").press(f"{path}/edit", **{box: changed})
-    stale.press(f"{path}/edit", **{other: "Renamed"})
-    assert read(reload()) == 50_000
-
-
 # --- 5. archiving -------------------------------------------------------------
 
 

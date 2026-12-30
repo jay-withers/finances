@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_category.html" import category_field %}
-{% from "_form.html" import problem, delete_step %}
+{% from "_form.html" import delete_step, opened_with, problem %}
 {% from "_debt.html" import debt_terms %}
 {% block title %}{{ line.name or 'Unnamed line' }} &middot; finances{% endblock %}
 {% block subtitle %}{{ line.name or 'Unnamed line' }}{% endblock %}
@@ -11,7 +11,7 @@
 {% set to = form.value('side', side) %}
 <form method="post" action="/monthly/{{ line.id }}/edit{{ query }}" class="card">
   {{ problem(form.error) }}
-  <input type="hidden" name="was" value="{{ form.value('was', side) }}">
+  {{ opened_with(boxes) }}
   <div class="field">
     <label for="name">Name</label>
     <input type="text" id="name" name="name" value="{{ form.value('name', line.name) }}" required>
@@ -20,7 +20,7 @@
     <div class="field">
       <label for="amount">Amount a month</label>
       <input type="number" id="amount" name="amount" step="0.01" inputmode="decimal"
-             value="{{ form.value('amount', line.amount_pence | pounds) }}">
+             value="{{ form.value('amount', boxes.amount) }}">
     </div>
     <div class="field">
       <label for="side">Which side</label>
@@ -38,12 +38,11 @@
     {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
   {% endif %}
   {% if is_debt %}
-    {{ debt_terms(form, line) }}
+    {{ debt_terms(form, boxes) }}
     <div class="field">
       <label for="left_now">Left now</label>
       <input type="number" id="left_now" name="left_now" step="0.01" inputmode="decimal" placeholder="optional"
-             value="{{ form.value('left_now', left_now) }}">
-      <input type="hidden" name="left_now_was" value="{{ form.value('left_now_was', left_now) }}">
+             value="{{ form.value('left_now', boxes.left_now) }}">
     </div>
     {% set wanted = 'still to find' if debt.pot else 'left' %}
     <p class="muted">

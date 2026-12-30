@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, delete_step, save_and %}
+{% from "_form.html" import delete_step, opened_with, problem, save_and %}
 {% from "_renewal_line.html" import line_field, line_link %}
 {% block title %}{{ name }} &middot; finances{% endblock %}
 {% block subtitle %}{{ name }}{% if renewal.archived %} &middot; archived{% endif %}{% endblock %}
@@ -10,6 +10,7 @@
 {% if renewal.archived %}<p class="muted">This renewal is archived.</p>{% endif %}
 <form method="post" action="/renewals/{{ renewal.id }}{{ query }}" class="card">
   {{ problem(form.error) }}
+  {{ opened_with(boxes) }}
   <div class="row">
     <div class="field">
       <label for="kind">What</label>
@@ -24,12 +25,12 @@
     <div class="field">
       <label for="expires_on">Expires</label>
       <input type="date" id="expires_on" name="expires_on"
-             value="{{ form.value('expires_on', renewal.expires_on.isoformat() if renewal.expires_on else '') }}">
+             value="{{ form.value('expires_on', boxes.expires_on) }}">
     </div>
     <div class="field">
       <label for="notice_days">Warn me this many days ahead</label>
       <input type="number" id="notice_days" name="notice_days" min="0"
-             value="{{ form.value('notice_days', '' if renewal.notice_days is none else renewal.notice_days) }}" placeholder="default">
+             value="{{ form.value('notice_days', boxes.notice_days) }}" placeholder="default">
     </div>
   </div>
   <div class="field">

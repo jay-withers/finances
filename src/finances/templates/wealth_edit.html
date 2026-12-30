@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, save_and %}
+{% from "_form.html" import opened_with, problem, save_and %}
 {% block title %}Edit account &middot; finances{% endblock %}
 {% block subtitle %}{{ name }} &middot; Edit{% endblock %}
 {% block body %}
 {% set form = form_at(request, '/wealth/accounts/' ~ account.id) %}
 <form method="post" action="/wealth/accounts/{{ account.id }}{{ query }}" class="card">
     {{ problem(form.error) }}
+    {{ opened_with(boxes) }}
     <div class="field">
       <label for="company-{{ account.id }}">Company</label>
       <input type="text" id="company-{{ account.id }}" name="company" value="{{ form.value('company', account.company) }}" required>
@@ -13,12 +14,12 @@
     <div class="field">
       <label for="target_retirement_year-{{ account.id }}">Target retirement year</label>
       <input type="number" id="target_retirement_year-{{ account.id }}" name="target_retirement_year" step="1"
-             value="{{ form.value('target_retirement_year', account.target_retirement_year or '') }}" placeholder="e.g. 2051">
+             value="{{ form.value('target_retirement_year', boxes.target_retirement_year) }}" placeholder="e.g. 2051">
     </div>
     <div class="field">
       <label for="assumed_growth_rate-{{ account.id }}">Assumed growth % (overrides year growth in the projection)</label>
       <input type="number" id="assumed_growth_rate-{{ account.id }}" name="assumed_growth_rate" step="0.1" inputmode="decimal"
-             value="{{ form.value('assumed_growth_rate', '%.10g' | format(account.assumed_growth_rate * 100) if account.assumed_growth_rate is not none else '') }}"
+             value="{{ form.value('assumed_growth_rate', boxes.assumed_growth_rate) }}"
              placeholder="e.g. 5">
     </div>
     <div class="field">

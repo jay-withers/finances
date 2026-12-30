@@ -122,6 +122,11 @@ Container Apps in December 2026. Shaped like
   stored is answered "nothing added", unless the page's script says it was a
   second tap (`again`). A new add form needs the macro, `AddedOnce` in its
   route, and `once` passed to `_done`.
+- **An edit page saves only the boxes changed on it.** It posts what it was opened
+  with (`loaded`, from the route's `_…_boxes`), and `forms.merged` keeps what is
+  stored now for the rest. A box two people changed differently is refused
+  once, saying what it is now; saving again uses what was typed. A new edit
+  form needs its boxes there and a label in `forms._LABELS`.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

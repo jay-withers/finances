@@ -15,7 +15,7 @@ from datetime import date, timedelta
 
 from fastapi import Request, status
 
-from ..money import parse_money
+from ..money import format_money, parse_money
 
 
 class InvalidInput(Exception):
@@ -167,10 +167,19 @@ class FormState:
     posted: Mapping[str, str] | None = None
 
     def value(self, field_name: str, stored: object = "") -> object:
-        return stored if self.posted is None else self.posted.get(field_name, "")
+        if self.posted is None or self._left_alone(field_name):
+            return stored
+        return self.posted.get(field_name, "")
 
     def ticked(self, field_name: str, stored: bool = False) -> bool:
-        return stored if self.posted is None else field_name in self.posted
+        if self.posted is None or self._left_alone(field_name):
+            return stored
+        return field_name in self.posted
+
+    def _left_alone(self, field_name: str) -> bool:
+        """On an edit page, what wasn't typed is shown as it is stored now."""
+        was = opened_with(self.posted or {}).get(field_name)
+        return was is not None and _same(field_name, (self.posted or {}).get(field_name, ""), was)
 
 
 def form_at(request: Request, action: str) -> FormState:
@@ -179,6 +188,110 @@ def form_at(request: Request, action: str) -> FormState:
     if refusal is None or refusal.action != action:
         return FormState()
     return FormState(refusal.message, refusal.posted)
+
+
+# --- saving an edit page someone else may have changed under --------------------
+
+_LABELS = {
+    "name": "Name",
+    "monthly": "Monthly amount",
+    "purpose": "What it's for",
+    "amount": "Amount a month",
+    "category": "Category",
+    "owed": "Total owed",
+    "ends_on": "End date",
+    "left_now": "Left now",
+    "pot_id": "Savings pot",
+    "kind": "What",
+    "company": "Company",
+    "expires_on": "Expires",
+    "notice_days": "Days of warning",
+    "comment": "Note",
+    "line_id": "Money-out line",
+    "notes": "Notes",
+    "target_retirement_year": "Target retirement year",
+    "assumed_growth_rate": "Assumed growth %",
+}
+_AMOUNTS = {"monthly", "amount", "owed", "left_now"}
+_DAYS = {"ends_on", "expires_on"}
+# An unticked box posts nothing.
+_TICKS = {"counts", "archived", "active", "rolling", "still_contributing", "paid_off"}
+
+
+def opened_with(posted: Mapping[str, str]) -> dict[str, str]:
+    """The boxes as the page was opened with them; nothing from a page without them."""
+    try:
+        boxes = json.loads(posted.get("loaded", "{}"))
+    except ValueError:
+        return {}
+    return {k: str(v) for k, v in boxes.items()} if isinstance(boxes, dict) else {}
+
+
+def _same(field_name: str, one: str, other: str) -> bool:
+    one, other = one.strip(), other.strip()
+    if field_name in _AMOUNTS and one and other:
+        try:
+            return parse_money(one) == parse_money(other)
+        except ValueError:
+            return False
+    return one == other
+
+
+def _shown(field_name: str, value: str) -> str:
+    if not value:
+        return "empty"
+    if field_name in _AMOUNTS:
+        return format_money(parse_money(value))
+    if field_name in _DAYS:
+        return f"{date.fromisoformat(value):%-d %b %Y}"
+    return value
+
+
+def changed(posted: Mapping[str, str], boxes: Mapping[str, str]) -> set[str]:
+    """The boxes someone changed on an edit page before posting it."""
+    found = set()
+    for field_name, was in opened_with(posted).items():
+        # A page without a box can't have changed it.
+        shown = "has_paid_off" in posted if field_name == "paid_off" else field_name in _TICKS
+        if field_name not in boxes or not (shown or field_name in posted):
+            continue
+        if not _same(field_name, posted.get(field_name, ""), was):
+            found.add(field_name)
+    return found
+
+
+def merged(
+    posted: Mapping[str, str], boxes: Mapping[str, str], names: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """What an edit page posted, with every box left alone as it is stored now (`boxes`).
+
+    So a page opened before someone else's save keeps that. A box both changed is
+    refused, saying what it is now: by its name in `names`, where it holds an id.
+    """
+    was = opened_with(posted)
+    if not was:
+        return dict(posted)
+    typed = changed(posted, boxes)
+    clashes = [
+        f"{_LABELS[k]} is now {(names or {}).get(k) or _shown(k, boxes[k])}"
+        for k in boxes
+        if k in typed
+        and not _same(k, boxes[k], was.get(k, ""))
+        and not _same(k, boxes[k], posted.get(k, ""))
+    ]
+    if clashes:
+        raise InvalidInput(
+            f"Not saved: this was changed after you opened it. {', '.join(clashes)}."
+            " Save again to use what you typed instead.",
+            status.HTTP_409_CONFLICT,
+        )
+    result = dict(posted)
+    for field_name in (was.keys() & boxes.keys()) - typed:
+        if field_name in posted or (field_name in _TICKS and boxes[field_name]):
+            result[field_name] = boxes[field_name]
+        if field_name in _TICKS and not boxes[field_name]:
+            result.pop(field_name, None)
+    return result
 
 
 # --- the payday page's one form -----------------------------------------------

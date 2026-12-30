@@ -1440,7 +1440,38 @@ def pot_ledger_page(request: Request, pot_id: str, month: str = "") -> Any:
 
 @router.get("/pots/{pot_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def pot_edit_page(request: Request, pot_id: str) -> Any:
-    return _pot_view(request, pot_id, "pot_edit.html")
+    doc, _generation = store.load()
+    pot = doc.pot(pot_id)
+    boxes = _pot_boxes(pot) if pot else {}
+    return _pot_view(request, pot_id, "pot_edit.html", boxes=boxes)
+
+
+def _pounds_or_blank(pence: int | None) -> str:
+    return "" if pence is None else format_pounds(pence)
+
+
+def _tick(on: object) -> str:
+    return "1" if on else ""
+
+
+def _debt_boxes(item: Line | Pot) -> dict[str, str]:
+    return {
+        "owed": _pounds_or_blank(item.owed_pence),
+        "ends_on": item.ends_on.isoformat() if item.ends_on else "",
+        "paid_off": _tick(item.paid_off),
+    }
+
+
+def _pot_boxes(pot: Pot) -> dict[str, str]:
+    """A pot's edit page, as stored now. What was typed is told from it (`forms.merged`)."""
+    return {
+        "name": pot.name,
+        "monthly": format_pounds(pot.monthly_pence),
+        "counts": _tick(pot.counts_toward_payday),
+        "archived": _tick(pot.archived),
+        "purpose": pot.purpose,
+        **_debt_boxes(pot),
+    }
 
 
 @router.post("/pots/add", include_in_schema=False)
@@ -1483,21 +1514,7 @@ Posted = Annotated[dict[str, str], Depends(forms.posted)]
 
 
 @router.post("/pots/{pot_id}/edit", include_in_schema=False)
-def pot_edit(
-    request: Request,
-    pot_id: str,
-    posted: Posted,
-    name: str = Form(default=""),
-    monthly: str = Form(default=""),
-    counts: str = Form(default=""),
-    archived: str = Form(default=""),
-    purpose: str = Form(default=""),
-) -> Any:
-    # Absent from a page older than the field: keep what is stored.
-    chosen = _purpose(purpose) if purpose else None
-    title = forms.name(name, "A pot")
-    pence = forms.amount_out(monthly, "A monthly amount")
-    terms = _debt_terms(posted)
+def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
     stored = ""
 
     def change(doc: Document) -> Document:
@@ -1505,6 +1522,13 @@ def pot_edit(
         pot = doc.pot(pot_id)
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
+        typed = forms.merged(posted, _pot_boxes(pot))
+        # Absent from a page older than the field: keep what is stored.
+        chosen = _purpose(typed["purpose"]) if typed.get("purpose") else None
+        title = forms.name(typed.get("name", ""), "A pot")
+        pence = forms.amount_out(typed.get("monthly", ""), "A monthly amount")
+        terms = _debt_terms(typed)
+        archived = bool(typed.get("archived"))
         balance = calc.pot_balance(doc, pot_id)
         if archived and not pot.archived and balance:
             why = (
@@ -1515,8 +1539,8 @@ def pot_edit(
             raise InvalidInput(f"{title} {why} first, then archive it.")
         pot.name = title
         pot.monthly_pence = pence
-        pot.counts_toward_payday = bool(counts)
-        pot.archived = bool(archived)
+        pot.counts_toward_payday = bool(typed.get("counts"))
+        pot.archived = archived
         for field, value in terms.items():
             setattr(pot, field, value)
         if chosen is not None:
@@ -1887,7 +1911,6 @@ def line_page(request: Request, line_id: str) -> Any:
     pots = calc.debt_pots(doc)
     linked = doc.pot(line.pot_id) if line.pot_id else None
     today = _today()
-    standing = calc.standing_left(doc, line, today)
     automatic = line.model_copy(update={"left_pence": None, "left_on": None})
     return templates.TemplateResponse(
         request,
@@ -1897,8 +1920,8 @@ def line_page(request: Request, line_id: str) -> Any:
             "today": today,
             "way_back": _way_back(request, *_SIDES[side]),
             "line": line,
+            "boxes": _line_boxes(doc, line, side, today),
             "debt": calc.line_debt(doc, line, today),
-            "left_now": "" if standing is None else format_pounds(standing[0]),
             "automatic_left": calc.line_debt(doc, automatic, today).left,
             "side": side,
             "is_debt": side == "outgoing" and line.spent_on == "debt",
@@ -1913,9 +1936,37 @@ def line_page(request: Request, line_id: str) -> Any:
     )
 
 
+def _line_boxes(doc: Document, line: Line, side: str, today: date) -> dict[str, str]:
+    """A line's page, as stored now, whichever of them it shows."""
+    standing = calc.standing_left(doc, line, today)
+    return {
+        "name": line.name,
+        "amount": format_pounds(line.amount_pence),
+        "side": side,
+        "active": _tick(line.active),
+        "category": line.group or GUESS,
+        **_debt_boxes(line),
+        "left_now": "" if standing is None else format_pounds(standing[0]),
+        "pot_id": line.pot_id or "",
+    }
+
+
+# What only money out has.
+_OUT_ONLY = {"category", "owed", "ends_on", "paid_off", "left_now", "pot_id"}
+
+
 def _optional_amount(raw: str) -> int | None:
     """What's left, as typed. Blank is None."""
     return forms.amount_out(raw, "What's left") if raw.strip() else None
+
+
+def _box_names(doc: Document, line: Line) -> dict[str, str]:
+    """What the boxes that hold an id or a code say."""
+    pot = doc.pot(line.pot_id) if line.pot_id else None
+    return {
+        "category": CATEGORY_LABELS[line.group] if line.group else "Auto",
+        "pot_id": _pot_name(pot) if pot else "None",
+    }
 
 
 def _countdown_terms(line: Line) -> tuple[object, ...]:
@@ -1944,28 +1995,12 @@ def line_edit(
     request: Request,
     line_id: str,
     posted: Posted,
-    name: str = Form(default=""),
-    amount: str = Form(default=""),
     side: str = Form(...),
-    was: str = Form(default=""),
-    active: str = Form(default=""),
-    category: str | None = Form(default=None),
-    purpose: str = Form(default=""),
-    debt: str = Form(default=""),
 ) -> Any:
-    """Save a line. It moves only if the select changed from `was`, so a stale page can't undo."""
+    """Save a line. A page without `loaded` says which side it was opened on (`was`) and what
+    Left now showed (`left_now_was`), so a stale one can't undo those."""
     if side not in ("income", "outgoing"):
         raise InvalidInput("A line is either money in or money out.")
-    # None: a pre-category page; keep it unless its purpose names one.
-    old = _old_page_category(purpose, debt) if category is None else None
-    group = _category(category) if category is not None else old
-    title = forms.name(name, "A line")
-    pence = forms.amount(amount)
-    terms = _debt_terms(posted)
-    left_now = _optional_amount(posted.get("left_now", ""))
-    # What the box showed, so only a change to it counts.
-    was_shown = posted.get("left_now_was")
-    shown = None if was_shown is None else _optional_amount(was_shown)
     became_debt = False
     stored = goes_to = ""
 
@@ -1976,15 +2011,40 @@ def line_edit(
             raise InvalidInput("That line no longer exists.", status.HTTP_404_NOT_FOUND)
         line, current = found
         today = _today()
+        boxes = _line_boxes(doc, line, current, today)
+        touched = forms.changed(posted, boxes)
+        if current == "income" and "side" not in touched and touched & _OUT_ONLY:
+            raise InvalidInput(
+                f"Not saved: {line.name or 'this line'} is Money in now, which has none of the"
+                " debt or category boxes. Open it again to change it.",
+                status.HTTP_409_CONFLICT,
+            )
+        typed = forms.merged(posted, boxes, _box_names(doc, line))
+        side = typed["side"]
+        # None: a pre-category page; keep it unless its purpose names one.
+        category = typed.get("category")
+        old = (
+            _old_page_category(typed.get("purpose", ""), typed.get("debt", ""))
+            if category is None
+            else None
+        )
+        group = _category(category) if category is not None else old
+        amount = typed.get("amount", "")
+        title = forms.name(typed.get("name", ""), "A line")
+        pence = forms.amount(amount)
+        terms = _debt_terms(typed)
+        left_now = _optional_amount(typed.get("left_now", ""))
+        was_shown = typed.get("left_now_was")
+        shown = None if was_shown is None else _optional_amount(was_shown)
         standing = calc.standing_left(doc, line, today)
         terms_before = _countdown_terms(line)
         day_before = line.ends_on.day if line.ends_on else None
         was_debt = current == "outgoing" and line.spent_on == "debt"
         line.name = title
         line.amount_pence = pence
-        line.active = bool(active)
+        line.active = bool(typed.get("active"))
         # Only money out has a category; a line moved to income loses it.
-        moving = side != (was or current)
+        moving = side != (typed.get("was") or current)
         target = side if moving else current
         if target == "income":
             line.category, line.debt, line.group = None, False, None
@@ -1998,10 +2058,10 @@ def line_edit(
                 line.set_group(group)
             for field, value in terms.items():
                 setattr(line, field, value)
-            if "pot_id" in posted and line.spent_on == "debt":
-                _link_pot(doc, line, posted["pot_id"] or None)
+            if "pot_id" in typed and line.spent_on == "debt":
+                _link_pot(doc, line, typed["pot_id"] or None)
             box = shown if was_shown is not None else standing[0] if standing else None
-            if "left_now" in posted and left_now != box:
+            if "left_now" in typed and left_now != box:
                 line.left_pence = left_now
                 line.left_on = None if left_now is None else today
             elif standing and _countdown_terms(line) != terms_before:
@@ -2216,6 +2276,18 @@ def _renewal_to_change(doc: Document, renewal_id: str) -> Renewal:
     return renewal
 
 
+def _renewal_boxes(renewal: Renewal) -> dict[str, str]:
+    return {
+        "kind": renewal.kind,
+        "company": renewal.company,
+        "expires_on": renewal.expires_on.isoformat() if renewal.expires_on else "",
+        "notice_days": "" if renewal.notice_days is None else str(renewal.notice_days),
+        "rolling": _tick(renewal.rolling),
+        "comment": renewal.comment,
+        "line_id": renewal.line_id or "",
+    }
+
+
 @router.get("/renewals/{renewal_id}", response_class=HTMLResponse, include_in_schema=False)
 def renewal_page(request: Request, renewal_id: str) -> Any:
     """One renewal, open for editing."""
@@ -2231,6 +2303,7 @@ def renewal_page(request: Request, renewal_id: str) -> Any:
             "way_back": _way_back(request, *_RENEWALS),
             "query": _from(request),
             "renewal": renewal,
+            "boxes": _renewal_boxes(renewal),
             "name": _renewal_name(renewal),
             "linked_line": calc.renewal_line(doc, renewal),
             # Still offered, or saving the page would drop the link.
@@ -2244,32 +2317,33 @@ def renewal_edit(
     request: Request,
     renewal_id: str,
     posted: Posted,
-    kind: str = Form(default=""),
-    company: str = Form(default=""),
-    expires_on: str = Form(default=""),
-    rolling: str = Form(default=""),
-    notice_days: str = Form(default=""),
-    comment: str = Form(default=""),
     archive: str = Form(default=""),
     restore: str = Form(default=""),
 ) -> Any:
     """Save a renewal; its Archive and Restore buttons save what was typed too."""
-    title = forms.name(kind, "A renewal")
-    expires = _expiry(expires_on, rolling, needed=False)
-    notice = forms.whole(notice_days, "The days of warning", 0, 3650)
 
     def change(doc: Document) -> Document:
         renewal = _renewal_to_change(doc, renewal_id)
+        line = next((x for x in doc.income + doc.outgoings if x.id == renewal.line_id), None)
+        typed = forms.merged(
+            posted,
+            _renewal_boxes(renewal),
+            {"line_id": (line.name or "Unnamed line") if line else "None"},
+        )
+        rolling = typed.get("rolling", "")
+        title = forms.name(typed.get("kind", ""), "A renewal")
+        expires = _expiry(typed.get("expires_on", ""), rolling, needed=False)
+        notice = forms.whole(typed.get("notice_days", ""), "The days of warning", 0, 3650)
         if expires is None and not rolling and renewal.expires_on is not None:
             raise InvalidInput(_NEEDS_DATE)
         renewal.kind = title
-        renewal.company = company.strip()
+        renewal.company = typed.get("company", "").strip()
         renewal.rolling = bool(rolling)
         renewal.expires_on = expires
         renewal.notice_days = notice
-        renewal.comment = comment.strip()
-        if "line_id" in posted:
-            renewal.line_id = _renewal_link(doc, posted["line_id"], renewal.line_id)
+        renewal.comment = typed.get("comment", "").strip()
+        if "line_id" in typed:
+            renewal.line_id = _renewal_link(doc, typed["line_id"], renewal.line_id)
         if archive:
             renewal.archived = True
         elif restore:
@@ -2448,6 +2522,17 @@ def wealth_archived_page(request: Request) -> Any:
     return _archived_view(request, doc, _PENSIONS, rows)
 
 
+def _account_boxes(account: WealthAccount) -> dict[str, str]:
+    rate = account.assumed_growth_rate
+    return {
+        "company": account.company,
+        "target_retirement_year": str(account.target_retirement_year or ""),
+        "assumed_growth_rate": "" if rate is None else f"{rate * 100:.10g}",
+        "notes": account.notes,
+        "still_contributing": _tick(account.still_contributing),
+    }
+
+
 def _account_view(request: Request, account_id: str, template: str) -> Any:
     """An account's page or one of its sub-pages, which lead back to it."""
     doc, _generation = store.load()
@@ -2496,6 +2581,7 @@ def _account_view(request: Request, account_id: str, template: str) -> Any:
             "name": _account_name(account),
             "row": row,
             "account": account,
+            "boxes": _account_boxes(account),
             "tiles": tiles,
         },
     )
@@ -2556,19 +2642,10 @@ def wealth_account_add(
 def wealth_account_edit(
     request: Request,
     account_id: str,
-    company: str = Form(default=""),
-    notes: str = Form(default=""),
-    still_contributing: str = Form(default=""),
-    target_retirement_year: str = Form(default=""),
-    assumed_growth_rate: str = Form(default=""),
+    posted: Posted,
     archive: str = Form(default=""),
 ) -> Any:
     """Save an account; its Archive button saves what was typed too."""
-    title = forms.name(company, "An account")
-    year = forms.whole(
-        target_retirement_year, "A retirement year", forms.FIRST_YEAR, forms.LAST_YEAR
-    )
-    growth = forms.rate(assumed_growth_rate)
     stored = ""
 
     def change(doc: Document) -> Document:
@@ -2577,9 +2654,18 @@ def wealth_account_edit(
         if account is None or not account.editable:
             return doc
         stored = account.id
+        typed = forms.merged(posted, _account_boxes(account))
+        title = forms.name(typed.get("company", ""), "An account")
+        year = forms.whole(
+            typed.get("target_retirement_year", ""),
+            "A retirement year",
+            forms.FIRST_YEAR,
+            forms.LAST_YEAR,
+        )
+        growth = forms.rate(typed.get("assumed_growth_rate", ""))
         account.company = title
-        account.notes = notes.strip()
-        account.still_contributing = bool(still_contributing)
+        account.notes = typed.get("notes", "").strip()
+        account.still_contributing = bool(typed.get("still_contributing"))
         account.target_retirement_year = year
         account.assumed_growth_rate = growth
         if archive:
