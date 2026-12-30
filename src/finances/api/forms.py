@@ -165,6 +165,7 @@ class FormState:
 
     error: str = ""
     posted: Mapping[str, str] | None = None
+    part: str = ""
 
     def value(self, field_name: str, stored: object = "") -> object:
         if self.posted is None or self._left_alone(field_name):
@@ -187,7 +188,7 @@ def form_at(request: Request, action: str) -> FormState:
     refusal: Refusal | None = getattr(request.state, "refusal", None)
     if refusal is None or refusal.action != action:
         return FormState()
-    return FormState(refusal.message, refusal.posted)
+    return FormState(refusal.message, refusal.posted, refusal.part)
 
 
 # --- saving an edit page someone else may have changed under --------------------
@@ -245,6 +246,10 @@ def _shown(field_name: str, value: str) -> str:
     if field_name in _DAYS:
         return f"{date.fromisoformat(value):%-d %b %Y}"
     return value
+
+
+def described(field_name: str, value: str) -> str:
+    return f"{_LABELS[field_name]} {_shown(field_name, value)}"
 
 
 def changed(posted: Mapping[str, str], boxes: Mapping[str, str]) -> set[str]:

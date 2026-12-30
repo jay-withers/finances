@@ -127,6 +127,9 @@ Container Apps in December 2026. Shaped like
   stored now for the rest. A box two people changed differently is refused
   once, saying what it is now; saving again uses what was typed. A new edit
   form needs its boxes there and a label in `forms._LABELS`.
+- **Moving a debt line to Money in asks first**, naming the details it deletes.
+  The button posts the question back (`drop`), so a detail added since is asked
+  about too.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

@@ -12,6 +12,7 @@ import pytest
 from appkit import integrity as kit
 from hypothesis import given
 from hypothesis import strategies as st
+from test_debt_to_money_in import drop
 
 from finances import calc, store
 from finances.model import Document, Line, Pot, PotEntry, Transfer
@@ -168,7 +169,7 @@ def test_a_line_moved_to_money_in_loses_its_debt_details(client):
     pot = _pot()
     line = _line(owed_pence=5_000, ends_on=date(2027, 1, 1), pot_id=pot.id)
     _save(Document(outgoings=[line], pots=[pot]))
-    _post_line(client, line, side="income")
+    _post_line(client, line, side="income", drop=drop(_post_line(client, line, side="income")))
     saved = store.load()[0].income[0]
     assert (saved.owed_pence, saved.ends_on, saved.pot_id) == (None, None, None)
 

@@ -11,6 +11,7 @@ import pytest
 from appkit import integrity as kit
 from hypothesis import given
 from hypothesis import strategies as st
+from test_debt_to_money_in import drop
 from test_forms import submit
 
 from finances import calc, integrity, store
@@ -180,7 +181,8 @@ def test_emptying_it_goes_back_to_the_automatic_figure(client):
 def test_a_line_moved_to_money_in_loses_it(client):
     line = _typed()
     _save(Document(outgoings=[line]))
-    _post(client, line, side="income", left_now="500")
+    asked = _post(client, line, side="income", left_now="500")
+    _post(client, line, side="income", left_now="500", drop=drop(asked))
     moved = store.load()[0].income[0]
     assert (moved.left_pence, moved.left_on) == (None, None)
 

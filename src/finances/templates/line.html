@@ -79,6 +79,9 @@
     {% endif %}
   {% endif %}
   <button type="submit">Save</button>
+  {% if form.part == 'drop' %}
+    <button class="ghost" type="submit" name="drop" value="{{ form.error }}">Move it and delete them</button>
+  {% endif %}
 </form>
 
 {% if renewals %}

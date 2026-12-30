@@ -1969,6 +1969,31 @@ def _box_names(doc: Document, line: Line) -> dict[str, str]:
     }
 
 
+def _ask_before_dropping(
+    doc: Document, line: Line, boxes: Mapping[str, str], typed: Mapping[str, str]
+) -> None:
+    """Money in has no debt details, so moving a line there says which it deletes.
+
+    The question itself is the answer its button sends, so a yes covers only what it named.
+    """
+    kept = {k: typed.get(k, boxes[k]) for k in ("owed", "ends_on", "left_now")}
+    details = [forms.described(k, v) for k, v in kept.items() if v.strip()]
+    if pot := doc.pot(typed.get("pot_id", boxes["pot_id"])):
+        details.append(f"Savings pot {_pot_name(pot)}")
+    if "paid_off" in typed or (boxes["paid_off"] and "has_paid_off" not in typed):
+        details.append("Paid off")
+    if not details:
+        return
+    if line.group:
+        details.insert(0, f"{CATEGORY_LABELS[line.group]} category")
+    question = (
+        f"Not saved yet: moving {line.name} to Money in deletes its debt details"
+        f" ({', '.join(details)})."
+    )
+    if typed.get("drop") != question:
+        raise InvalidInput(question, status.HTTP_409_CONFLICT, "drop")
+
+
 def _countdown_terms(line: Line) -> tuple[object, ...]:
     """What a typed "left now" is counted down by."""
     return line.amount_pence, line.ends_on, calc.holds_pot(line), bool(line.paid_off), line.pot_id
@@ -2046,6 +2071,8 @@ def line_edit(
         # Only money out has a category; a line moved to income loses it.
         moving = side != (typed.get("was") or current)
         target = side if moving else current
+        if target == "income" and current == "outgoing":
+            _ask_before_dropping(doc, line, boxes, typed)
         if target == "income":
             line.category, line.debt, line.group = None, False, None
             line.owed_pence = line.ends_on = line.pot_id = line.paid_off = None
