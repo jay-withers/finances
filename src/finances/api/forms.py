@@ -230,6 +230,10 @@ class PaydayPost:
         """Whether a payday was typed that no button has recorded."""
         return any(self.typed(k) is not None for k in self.posted if k == "on" or _is_top_up(k))
 
+    @property
+    def adds_transfer(self) -> bool:
+        return any(self.posted.get(k, "").strip() for k in ("label", "amount", "note"))
+
 
 def _is_top_up(field_name: str) -> bool:
     return field_name.startswith("amount_")

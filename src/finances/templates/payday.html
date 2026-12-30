@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_form.html" import problem, delete_step %}
+{% from "_form.html" import confirmation, delete_step, once, problem %}
 {% from "_tiles.html" import tiles as tile_grid %}
 {% block title %}Payday &middot; finances{% endblock %}
 {% block subtitle %}Payday &middot; {{ month | month_name }} {{ month[:4] }}{% endblock %}
@@ -30,36 +30,33 @@
     <span class="what">{{ month | month_name }}'s payday wasn't recorded</span><br>
     <span class="why">
       This page records it as {{ month | month_name }}'s, whatever day it is done.
-      {{ other | month_name }}'s is separate.
+      {{ other | month_name }}'s opens on a page of its own, without anything typed on this one.
     </span>
   </div>
 {% elif missed %}
   <div class="item">
     <span class="what">This records {{ month | month_name }}'s payday</span><br>
-    <span class="why">{{ missed | month_name }}'s is still not recorded.</span>
+    <span class="why">{{ missed | month_name }}'s is still not recorded. It opens on a page of
+      its own, without anything typed on this one.</span>
   </div>
 {% endif %}
 
 {# One form, so that no button can drop what was typed beside another: every
-   button saves the money in and the transfers, and "Record payday" the top-ups
-   too. `loaded` is how a page left open doesn't put back old values
+   button saves the money in and the transfers, and the Record button the
+   top-ups too. `loaded` is how a page left open doesn't put back old values
    (`forms.PaydayPost`), `seen` the payday whose figures are shown here, and
-   `month` the month it is for when the date is in the one after. #}
+   `month` the month the page says it is for. #}
 <form method="post" action="/payday/transfers{{ query }}" id="payday">
   {# Enter in any box presses a form's first button, so the first one must
      never be the one that records a payday. #}
   <button class="first" type="submit" tabindex="-1" aria-hidden="true">Save</button>
   <input type="hidden" name="loaded" value="{{ loaded }}">
   <input type="hidden" name="seen" value="{{ seen }}">
-  <input type="hidden" name="month" value="{{ month if late }}">
+  <input type="hidden" name="month" value="{{ month }}">
 
   <div class="card">
-    {{ problem(refusal.message if refusal and not refusal.part) }}
-    {% if unrecorded and not refusal %}
-      <p class="problem saved" role="status" tabindex="-1" autofocus>
-        Saved. The top-ups you typed are still here, not recorded yet.
-      </p>
-    {% endif %}
+    {{ problem(refusal.message if refusal and (asking or not refusal.part)) }}
+    {% if kept %}{{ confirmation(request, kept, focus=true) }}{% endif %}
     <div class="field">
       <label for="on">Date</label>
       <input type="date" id="on" name="on" value="{{ boxes['on'] }}">
@@ -99,12 +96,11 @@
     <a class="btn ghost" href="/payday?on={{ boxes['on'] }}{{ query.replace('?', '&') }}">Record a separate payday</a>
     {% elif rows %}
     <button type="submit" formaction="/payday/run{{ query }}">
-      {%- if existing %}Replace {{ existing.month | month_name }}'s payday
-      {%- elif missed %}Record {{ month | month_name }}'s payday{% else %}Record payday{% endif -%}
+      {{- 'Replace' if existing else 'Record' }} {{ month | month_name }}'s payday
     </button>
     {% endif %}
     {% if missed and not moving %}
-    <a class="btn ghost" href="{{ other_href }}">{{ 'Open' if other_recorded else 'Record' }} {{ other | month_name }}'s instead</a>
+    <a class="btn ghost" href="{{ other_href }}">Open {{ other | month_name }}'s instead</a>
     {% endif %}
     {% if existing %}
     {{ delete_step(existing.month | month_name ~ "'s payday", formaction='/payday/runs/' ~ existing.id ~ '/delete' ~ query, summary='Remove this payday') }}
@@ -176,7 +172,7 @@
                 {# The last step is whatever is left: the money in switched on
                    above less every transfer with an amount, shown as the
                    amount itself, and red when the transfers move more. A dash
-                   while the boxes have changed, or can't be saved. #}
+                   while the boxes can't be saved. #}
                 <output id="remainder"{% if remainder is not none and remainder < 0 %} class="neg"{% endif %}>
                   {{- '—' if remainder is none else remainder | money -}}
                 </output><br>
@@ -205,7 +201,7 @@
     <summary>Add a transfer</summary>
     <div class="card">
       {{ problem(refusal.message if refusal and refusal.part == 'add') }}
-      <input type="hidden" name="new_transfer" value="{{ new_id() }}">
+      {{ once(request) }}
       <div class="row">
         <div class="field">
           {# Not `required`: this is every button's form. #}
@@ -255,25 +251,30 @@
   const money = (pence) => "£" + Math.trunc(pence / 100).toLocaleString("en-GB")
     + (pence % 100 ? "." + String(pence % 100).padStart(2, "0") : "");
   // NaN for anything but a plain amount, which shows as a dash.
-  const typed = (box) => {
-    const digits = box.validity.valid && box.value.match(/^(\d*)\.?(\d{0,2})0*$/);
+  const pence = (text) => {
+    const digits = text.match(/^(\d*)\.?(\d{0,2})0*$/);
     return digits ? Number(digits[1] + digits[2].padEnd(2, "0")) : NaN;
   };
+  const typed = (box) => (box.validity.valid ? pence(box.value) : NaN);
   const show = (outputs, amounts) => {
-    const pence = amounts.reduce((sum, amount) => sum + amount, 0);
-    all(outputs).forEach((output) => { output.value = Number.isNaN(pence) ? "—" : money(pence); });
+    const total = amounts.reduce((sum, amount) => sum + amount, 0);
+    all(outputs).forEach((output) => { output.value = Number.isNaN(total) ? "—" : money(total); });
   };
-  // What is left is worked out by `calc.payday_remainder` alone, so it is a dash
-  // from the moment a box it depends on changes until the page is saved.
+  // What is left is worked out by `calc.payday_remainder` alone, so from the moment
+  // an amount it depends on changes it says to save, or is a dash while one is wrong.
   const left = document.getElementById("remainder") || {}, saved = left.value;
-  const pots = all(".top-ups").length ? ', [name^="amount_"]' : "";
+  const pots = all(".top-ups").length ? all('[name^="amount_"]') : [];
+  // Blank is the remainder in a transfer, but nothing in a top-up.
+  const transfers = all('[name^="transfer_"], [name="amount"]');
+  const moved = (box) => typed(box) !== pence(box.defaultValue);
   const follow = () => {
     show("#top-up-total, .top-ups", all('[name^="amount_"]').map(typed));
     show("#money-in-total", all("[data-pence]:checked").map((box) => Number(box.dataset.pence)));
-    const changed = all('[data-pence], [name^="transfer_"], [name="amount"]' + pots).some(
-      (box) => box.checked !== box.defaultChecked || box.value !== box.defaultValue
-    );
-    left.value = changed ? "—" : saved;
+    const changed = all("[data-pence]").some((box) => box.checked !== box.defaultChecked)
+      || [...pots, ...transfers].some(moved)
+      || transfers.some((box) => !box.value !== !box.defaultValue);
+    const wrong = [...pots, ...transfers].some((box) => Number.isNaN(typed(box)));
+    left.value = wrong ? "—" : changed ? "save to update" : saved;
   };
   form.addEventListener("input", follow);
   // The browser's Back button puts typed values back without an `input` event.

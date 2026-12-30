@@ -93,7 +93,7 @@ def test_the_page_says_it_is_recording_the_missed_month(client, behind):
     assert "Record December's payday" in page
 
 
-CHOOSE = "Record January's instead"
+CHOOSE = "Open January's instead"
 
 
 def link(html: str, words: str) -> str:
@@ -164,3 +164,110 @@ def test_a_late_payday_tapped_twice_is_recorded_once(client, behind):
 def test_the_home_tile_names_the_missed_month(client, behind):
     tile = client.get("/").text.split('href="/payday"')[1].split("</a>")[0]
     assert "Not yet run" in tile and "for December" in tile
+
+
+# --- the month the page names is the one that counts --------------------------
+
+
+def asked(response, *months: str) -> None:
+    """Refused with a question that names both months, and nothing stored."""
+    assert response.status_code == 409
+    question = visible(response.text).split("Not recorded yet:")[1][:200]
+    assert all(month in question for month in months), question
+
+
+@pytest.mark.parametrize("on", ["2027-01-02", "2027-01-27"])
+@pytest.mark.parametrize("address", ["/payday", "/payday?on=2026-12-28"])
+def test_a_december_page_given_an_early_january_date_is_decembers(
+    client, behind, clock, address, on
+):
+    clock(date(2026, 12, 31))
+    html = client.get(address).text
+    clock(date.fromisoformat(on))
+    submit(client, html, "/payday/run", on=on)
+    assert runs(reload())["2026-12"][0] == date.fromisoformat(on)
+    assert "2027-01" not in runs(reload())
+
+
+@pytest.mark.parametrize("on", ["2027-01-28", "2027-02-01", "2026-11-28"])
+def test_any_other_month_asks_first_and_then_records_the_one_asked_about(client, behind, on):
+    stored = reload()
+    response = submit(client, "/payday", "/payday/run", on=on)
+    asked(response, "December", f"{date.fromisoformat(on):%B}")
+    assert reload() == stored
+    submit(client, response.text, "/payday/run")
+    assert runs(reload())[on[:7]][0] == date.fromisoformat(on)
+    assert "2026-12" not in runs(reload())
+
+
+def test_a_january_page_given_a_december_date_asks_first(client, behind):
+    page = client.get("/payday?on=2027-01-02").text
+    asked(submit(client, page, "/payday/run", on="2026-12-30"), "January", "December")
+    assert reload() == behind
+
+
+def test_a_recorded_month_given_the_next_ones_date_asks_first(client, behind, clock):
+    clock(date(2026, 12, 29))
+    submit(client, "/payday", "/payday/run")
+    before = reload()
+    page = client.get("/payday").text
+    asked(submit(client, page, "/payday/run", on="2027-01-02"), "December", "January")
+    assert reload() == before
+
+
+def test_saving_the_transfers_never_changes_the_month_named(client, behind):
+    typed = {f"amount_{pot(behind, 'Car')}": "60"}
+    page = submit(client, "/payday", "/payday/transfers", on="2026-11-30", **typed).text
+    assert "Payday · December 2026" in visible(page)
+    submit(client, page, "/payday/run", on="2027-01-02")
+    assert runs(reload())["2026-12"] == (NEW_YEAR, 51_000)
+
+
+@pytest.mark.parametrize("month", ["", "soon", "2026-13", "0000-01"])
+def test_a_page_that_names_no_month_goes_by_its_date(client, behind, month):
+    submit(client, "/payday", "/payday/run", month=month)
+    assert "2027-01" in runs(reload())
+
+
+# --- naming the month ---------------------------------------------------------
+
+
+def said(html: str) -> str:
+    return visible(html.split('role="status"')[1].split("</p>")[0].partition(">")[2]).strip()
+
+
+def test_the_button_and_the_confirmation_name_the_month(client, behind, clock):
+    clock(date(2027, 1, 28))
+    page = client.get("/payday").text
+    assert "Record January's payday" in visible(page)
+    answer = submit(client, page, "/payday/run").text
+    assert said(answer).startswith("January's payday recorded")
+
+
+def test_a_late_paydays_confirmation_leads_to_removing_it(client, behind):
+    answer = submit(client, "/payday", "/payday/run").text
+    assert said(answer).startswith("December's payday recorded")
+    page = client.get(answer.split('role="status"')[1].split('href="')[1].split('"')[0]).text
+    assert "Yes, delete December's payday" in visible(page)
+    # Shown once.
+    assert 'role="status"' not in client.get("/pots").text
+
+
+def test_a_refusal_names_the_month(client, behind):
+    bills = next(t for t in behind.transfers if t.amount_pence)
+    page = submit(client, "/payday", "/payday/run", **{f"transfer_{bills.id}": "-5"}).text
+    assert "December's payday not recorded. Bills account can't be negative." in visible(page)
+
+
+def test_opening_the_other_month_says_what_is_typed_stays_behind(client, behind):
+    page = visible(client.get("/payday").text)
+    assert "Open January's instead" in page
+    assert "without anything typed on this one" in page
+
+
+@pytest.mark.parametrize("cookie", ["payday.0.2026-13", "payday.0.<b>", "payday.0.", "payday"])
+def test_a_confirmation_cookie_that_is_not_ours_says_nothing(client, behind, cookie):
+    client.cookies.set("notice", cookie)
+    page = client.get("/pots")
+    assert page.status_code == 200
+    assert 'role="status"' not in page.text

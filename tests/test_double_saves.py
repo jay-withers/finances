@@ -55,13 +55,58 @@ def stored_things() -> int:
     return sum(len(v) for v in lists)
 
 
-def test_a_form_sent_twice_is_stored_once_and_answered_the_same(client, add):
+def test_a_second_tap_is_stored_once_and_answered_the_same(client, add):
+    """The page's script says `again` when it is sent twice without being left."""
     path, action, typed = add
     before, page = stored_things(), client.get(path).text
-    first, second = (submit(client, page, action, **typed) for _ in range(2))
+    first, second = (submit(client, page, action, **typed, again=again) for again in ("", "1"))
     assert stored_things() == before + 1
     assert first.status_code == second.status_code == 200
     assert (first.url, visible(first.text)) == (second.url, visible(second.text))
+
+
+NOTHING_NEW = "Already recorded, nothing added"
+
+
+def test_one_sent_again_later_is_told_nothing_was_added(client, add):
+    path, action, typed = add
+    page = client.get(path).text
+    assert NOTHING_NEW not in visible(submit(client, page, action, **typed).text)
+    before = stored_things()
+    assert NOTHING_NEW in visible(submit(client, page, action, **typed).text)
+    assert stored_things() == before
+
+
+@pytest.mark.parametrize("top_up", ["", "60"])
+def test_a_payday_transfer_sent_again_after_an_edit_says_nothing_was_added(client, stored, top_up):
+    page = client.get("/payday").text
+    typed = {"label": "Joint", "amount": "5"}
+    submit(client, page, "/payday/transfers/add", **typed)
+    added = store.load()[0].transfers[-1]
+    submit(client, "/payday", "/payday/transfers", **{f"label_{added.id}": "Shared"})
+    before = stored_things()
+    if top_up:  # Not recorded yet, so the page is shown again instead.
+        typed[f"amount_{stored.pots[1].id}"] = top_up
+    answer = visible(submit(client, page, "/payday/transfers/add", **typed).text)
+    assert "That transfer was already added, nothing added" in answer
+    assert stored_things() == before
+
+
+@pytest.mark.parametrize("action", ["/payday/transfers", "/payday/run"])
+@pytest.mark.parametrize("typed", [{}, {"label": "Joint", "amount": "5"}])
+def test_a_payday_save_confirms_the_added_transfer_only_when_it_added_one(client, action, typed):
+    page = client.get("/payday").text
+    [sent] = re.findall(r'name="once" value="(\w+)"', page)
+    answer = submit(client, page, action, **typed).text
+    assert (f'"{sent}",' in answer) == bool(typed)
+
+
+@pytest.mark.parametrize("once", ["<script>", "a.b.c; x=y", "0" * 5000])
+def test_only_an_id_of_ours_reaches_the_cookie(client, once):
+    page = client.get("/pots/add").text
+    fields = {"name": "Boat", "monthly": "1", "purpose": "savings", "once": once}
+    answer = client.post("/pots/add", data=fields, follow_redirects=False)
+    assert page and once not in answer.headers["set-cookie"]
 
 
 def test_the_same_from_two_page_loads_counts_twice(client, add):

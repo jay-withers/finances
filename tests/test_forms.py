@@ -332,7 +332,8 @@ def test_a_page_left_open_cannot_top_up_a_pot_archived_since(client, stored):
 def test_a_payday_refused_for_a_transfer_says_it_was_not_recorded(client, stored):
     name = f"transfer_{next(t.id for t in stored.transfers if t.amount_pence)}"
     response = submit(client, "/payday", "/payday/run", **{name: "-5"})
-    assert "Payday not recorded. Bills account can't be negative." in visible(response.text)
+    refused = "December's payday not recorded. Bills account can't be negative."
+    assert refused in visible(response.text)
 
 
 def test_a_payday_with_every_box_blank_is_refused(client, stored):
@@ -384,7 +385,7 @@ def test_every_other_button_keeps_the_top_ups_typed(client, stored, action):
     assert response.status_code == 200
     fields = form(response.text, "/payday/run").fields
     assert (fields[f"amount_{holidays}"], fields["on"]) == ("777", "2026-12-01")
-    assert "not recorded yet" in visible(response.text)
+    assert "not recorded." in visible(response.text)
     after = reload()
     assert after.payday_runs == []
     assert fixed(after).amount_pence == 123_400

@@ -51,7 +51,7 @@ def test_removing_a_payday_takes_out_only_what_it_recorded(client, lived_in):
     assert asked_for(reload()) == []
 
     response = remove(client)
-    assert response.status_code == 200 and "Payday removed" in visible(response.text)
+    assert response.status_code == 200 and "December's payday removed" in visible(response.text)
     assert reload() == lived_in
     assert asked_for(reload()) == ["Payday not yet run for December 2026"]
 
@@ -131,6 +131,8 @@ def test_what_was_typed_elsewhere_is_kept_when_a_payday_is_removed(client, lived
     response = remove(client, **{holidays: "600", f"transfer_{bills.id}": "1200"})
     assert form(response.text, "/payday/run").fields[holidays] == "600"
     assert "Remove this payday" not in response.text
+    kept = "December's payday removed. The top-ups you typed are still here, not recorded."
+    assert kept in visible(response.text)
     after = reload()
     assert after.payday_run_for("2026-12") is None
     assert next(t for t in after.transfers if t.id == bills.id).amount_pence == 120_000

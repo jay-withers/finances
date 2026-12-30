@@ -15,7 +15,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   corrected without touching the rest.
   A payday not recorded by the end of its month is still asked for until the
   next one, on the 28th. The page opens on the missed month and records it as
-  that month's whatever day it is done, or this month's can be recorded instead.
+  that month's whatever day it is done, or this month's can be opened instead.
+  A date that belongs to another month is asked about, naming both, before
+  anything is recorded.
   A recorded payday can be removed: what it put in the pots comes back out,
   nothing else changes, and the month can be recorded again. The page's Earlier
   payday tile opens the one before.
@@ -45,7 +47,8 @@ It exists to make the recurring jobs quicker and harder to forget:
 
 A form that is half-filled or holds an unlikely value is refused, with the reason
 beside it and what was typed kept. One sent twice, by a second tap or a
-resend on a slow connection, is stored once. Deletes take a second tap, and a pot has to be
+resend on a slow connection, is stored once, and the page says so when nothing
+was added. Deletes take a second tap, and a pot has to be
 empty before it can be archived. A renewal or pension account can be deleted for
 good only once it is archived.
 

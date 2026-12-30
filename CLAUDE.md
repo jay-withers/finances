@@ -88,9 +88,12 @@ Container Apps in December 2026. Shaped like
   stored `false` reads as None, and a line moved to money out loses it.
 - **A payday run's `month` is not always its date's month.** One missed is asked
   for (`calc.payday_waiting`) until the next month's payday on the 28th, and
-  recorded late it keeps the date it was done. The page posts `month` only when
-  the two differ, and it counts only for a date in the month right after, so
-  an ordinary date typed for another month still asks first. A month with no
+  recorded late it keeps the date it was done. The page always posts the `month`
+  it is headed with, and that one counts (`routes._paid_month`): for a date in it,
+  or one in the month after, before that month's own payday, while the page's
+  month has no payday of its own. Any other date asks first, naming both
+  months, and nothing is stored. Only a page from before it posted `month`
+  goes by its date. A month with no
   payday recorded in the year before it is never called missed.
 - **Removing a payday removes its run and the entries it still names.** A top-up
   already deleted from a ledger isn't taken out twice, and a run changed since
@@ -103,14 +106,18 @@ Container Apps in December 2026. Shaped like
   its own to type. The plan (`summary()`) keeps the usual amounts.
 - **The payday page's script only displays totals**, added up from the boxes in
   whole pence. The server's sum is the one that counts. What is left
-  (`calc.payday_remainder`) is never repeated in the script: it shows "—" from
-  when a box it depends on changes until the page is saved.
+  (`calc.payday_remainder`) is never repeated in the script: it shows "save to
+  update" from when an amount it depends on changes until the page is saved,
+  and "—" while one is wrong.
 - **An add form sent twice adds once** (`routes._add_once`, `_form.html`'s
   `once`). The page's id and what was typed make the stored id, so a second tap
   or a resend finds it already there, and a change is another entry. Nothing
   extra is stored. The browser's Back button can bring a sent page back with
-  its old id, so a script gives it a new one once that save's confirmation has
-  been shown. A new add form needs both.
+  its old id, so each confirmation carries the id of the save it is for, the
+  tab remembers them, and a page with one of those gets a new id. One already
+  stored is answered "nothing added", unless the page's script says it was a
+  second tap (`again`). A new add form needs the macro, `AddedOnce` in its
+  route, and `once` passed to `_done`.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

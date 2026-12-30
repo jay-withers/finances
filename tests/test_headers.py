@@ -117,7 +117,6 @@ def test_the_scripts_are_where_they_are_expected():
     found = [p.name for p in TEMPLATES if "<script" in p.read_text().lower()]
     assert found == [
         "_form.html",
-        "base.html",
         "insights_balance.html",
         "payday.html",
         "renewal_add.html",
