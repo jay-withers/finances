@@ -111,7 +111,27 @@ def test_growth_the_app_once_stored_goes_with_the_valuation_it_came_from(fund):
     assert "Year growth" not in open_page(fund, "/wealth/aaaaaaaa").text
 
 
-def test_deleting_a_valuation_keeps_a_growth_typed_in_the_spreadsheet(fund):
+def test_any_growth_stored_beside_an_earlier_valuation_goes_on_a_delete(fund):
+    """It may be left from an old mistake, so none is shown rather than a wrong one."""
     save(lambda d: setattr(d.wealth_snapshots[-1], "year_growth", 0.07))
     delete(fund, "00000000")
+    assert growth() is None
+    assert "Year growth" not in open_page(fund, "/wealth/aaaaaaaa").text
+
+
+def test_deleting_a_valuation_keeps_the_first_ones_typed_growth(fund):
+    save(lambda d: setattr(d.wealth_snapshots[-2], "year_growth", 0.07))
+    delete(fund, "00000001")
     assert growth() == 0.07
+
+
+def test_a_delete_that_finds_nothing_clears_nothing(fund):
+    before = reload()
+    delete(fund, "99999999")
+    assert reload() == before
+
+
+def test_a_stored_growth_is_never_used_with_an_earlier_valuation(fund):
+    """Even when none can be worked out: too big a jump in a day."""
+    save(lambda d: d.wealth_snapshots[-2].__dict__.update(as_of=date(2026, 9, 18), current_pence=1))
+    assert growth() is None

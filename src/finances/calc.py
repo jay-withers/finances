@@ -886,6 +886,15 @@ def valuation_change(snapshots: list[WealthSnapshot]) -> ValuationChange | None:
     return ValuationChange(amount_pence=delta, fraction=delta / first_pence, since=since)
 
 
+def _valued_before(history: list[WealthSnapshot], on: date) -> list[tuple[date, int]]:
+    """The valuations a later one's growth can be worked out from."""
+    return [
+        (s.as_of, s.current_pence)
+        for s in history
+        if s.current_pence is not None and s.current_pence > 0 and s.as_of < on
+    ]
+
+
 def annualised_growth(
     history: list[WealthSnapshot], current_pence: int, as_of: date
 ) -> float | None:
@@ -897,11 +906,7 @@ def annualised_growth(
     """
     if current_pence < 0:
         return None
-    valued = [
-        (s.as_of, s.current_pence)
-        for s in history
-        if s.current_pence is not None and s.current_pence > 0 and s.as_of < as_of
-    ]
+    valued = _valued_before(history, as_of)
     if not valued:
         return None
     target = as_of - timedelta(days=365)
@@ -919,10 +924,14 @@ def year_growth(history: list[WealthSnapshot], snapshot: WealthSnapshot) -> floa
 
     With nothing before it, the figure stored with it: the spreadsheet's, typed by hand.
     """
-    worked_out = None
-    if snapshot.current_pence is not None:
-        worked_out = annualised_growth(history, snapshot.current_pence, snapshot.as_of)
-    return snapshot.year_growth if worked_out is None else worked_out
+    if snapshot.current_pence is None or is_first(history, snapshot):
+        return snapshot.year_growth
+    return annualised_growth(history, snapshot.current_pence, snapshot.as_of)
+
+
+def is_first(history: list[WealthSnapshot], snapshot: WealthSnapshot) -> bool:
+    """Whether a valuation has none before it to work its growth out from."""
+    return not _valued_before(history, snapshot.as_of)
 
 
 def projected_retirement_value(

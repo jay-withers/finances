@@ -144,6 +144,8 @@ Container Apps in December 2026. Shaped like
   correcting a valuation corrects the forecast. `WealthSnapshot.year_growth` is
   no longer written. Old documents hold it, and it is read only for a valuation
   with none before it, which is where the spreadsheet's typed figure is.
+  Deleting a valuation clears it from all the others with one before them, typed
+  or not: no growth is better than one left from an old mistake.
 - **Input is checked in `api/forms.py`, not in the model**, so a stored document
   with an odd value still loads.
 - **`calc`'s savings total includes archived pots that hold money**, so it agrees

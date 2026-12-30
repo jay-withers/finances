@@ -2821,8 +2821,8 @@ def wealth_snapshot_add(
 def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) -> Any:
     """Correct a mistyped valuation, matched on both ids so a stale form can't hit another.
 
-    Growth an older release worked out and stored goes too: with the valuation it came
-    from gone, `calc.year_growth` would take it for one typed in the spreadsheet.
+    Growth stored on any with an earlier one goes too: it may be left from an old mistake,
+    and with the earlier one gone `calc.year_growth` would take it for the spreadsheet's.
     """
 
     stored = ""
@@ -2832,12 +2832,10 @@ def wealth_snapshot_delete(request: Request, account_id: str, snapshot_id: str) 
         account = doc.account(account_id)
         stored = account.id if account else ""
         history = doc.snapshots_for(account_id)
-        for s in history:
-            pence = s.current_pence
-            if pence is not None and s.year_growth == calc.annualised_growth(
-                history, pence, s.as_of
-            ):
-                s.year_growth = None
+        if any(s.id == snapshot_id for s in history):
+            for s in history:
+                if not calc.is_first(history, s):
+                    s.year_growth = None
         doc.wealth_snapshots = [
             s
             for s in doc.wealth_snapshots
