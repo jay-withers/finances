@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -179,8 +179,15 @@ class FormState:
 
     def _left_alone(self, field_name: str) -> bool:
         """On an edit page, what wasn't typed is shown as it is stored now."""
-        was = opened_with(self.posted or {}).get(field_name)
-        return was is not None and _same(field_name, (self.posted or {}).get(field_name, ""), was)
+        posted = self.posted or {}
+        was = opened_with(posted).get(field_name)
+        if was is None:
+            return False
+        return not on_page(posted, field_name) or _same(field_name, posted.get(field_name, ""), was)
+
+    def had(self, field_name: str) -> bool:
+        """Whether a refused page had the box, so it is shown again with what was typed."""
+        return self.posted is not None and on_page(self.posted, field_name)
 
 
 def form_at(request: Request, action: str) -> FormState:
@@ -252,26 +259,42 @@ def described(field_name: str, value: str) -> str:
     return f"{_LABELS[field_name]} {_shown(field_name, value)}"
 
 
+def on_page(posted: Mapping[str, str], field_name: str) -> bool:
+    """Whether the page posted had a box: without it, nobody can have emptied it."""
+    if field_name == "paid_off":
+        return "has_paid_off" in posted
+    return field_name in _TICKS or field_name in posted
+
+
+def labels(field_names: Collection[str]) -> str:
+    return ", ".join(label for k, label in _LABELS.items() if k in field_names)
+
+
 def changed(posted: Mapping[str, str], boxes: Mapping[str, str]) -> set[str]:
     """The boxes someone changed on an edit page before posting it."""
-    found = set()
-    for field_name, was in opened_with(posted).items():
-        # A page without a box can't have changed it.
-        shown = "has_paid_off" in posted if field_name == "paid_off" else field_name in _TICKS
-        if field_name not in boxes or not (shown or field_name in posted):
-            continue
-        if not _same(field_name, posted.get(field_name, ""), was):
-            found.add(field_name)
-    return found
+    return {
+        k
+        for k, was in opened_with(posted).items()
+        if k in boxes and on_page(posted, k) and not _same(k, posted.get(k, ""), was)
+    }
 
 
 def merged(
-    posted: Mapping[str, str], boxes: Mapping[str, str], names: Mapping[str, str] | None = None
+    posted: Mapping[str, str],
+    boxes: Mapping[str, str],
+    names: Mapping[str, str] | None = None,
+    *,
+    unusable: Collection[str] = (),
+    why: str = "",
+    cleared: Collection[str] = (),
 ) -> dict[str, str]:
     """What an edit page posted, with every box left alone as it is stored now (`boxes`).
 
     So a page opened before someone else's save keeps that. A box both changed is
     refused, saying what it is now: by its name in `names`, where it holds an id.
+
+    `unusable` are typed boxes the save would drop, refused however often it is pressed,
+    with `why`. `cleared` are boxes the save empties, a clash if someone else filled them.
     """
     was = opened_with(posted)
     if not was:
@@ -280,16 +303,20 @@ def merged(
     clashes = [
         f"{_LABELS[k]} is now {(names or {}).get(k) or _shown(k, boxes[k])}"
         for k in boxes
-        if k in typed
+        if k not in unusable
         and not _same(k, boxes[k], was.get(k, ""))
-        and not _same(k, boxes[k], posted.get(k, ""))
+        and (not _same(k, boxes[k], posted.get(k, "")) if k in typed else k in cleared and boxes[k])
     ]
+    # Said together: the page shown again counts as having seen every change.
+    reasons = [why] if unusable else []
     if clashes:
-        raise InvalidInput(
-            f"Not saved: this was changed after you opened it. {', '.join(clashes)}."
+        reasons.insert(
+            0,
+            f"this was changed after you opened it. {', '.join(clashes)}."
             " Save again to use what you typed instead.",
-            status.HTTP_409_CONFLICT,
         )
+    if reasons:
+        raise InvalidInput(f"Not saved: {' '.join(reasons)}", status.HTTP_409_CONFLICT)
     result = dict(posted)
     for field_name in (was.keys() & boxes.keys()) - typed:
         if field_name in posted or (field_name in _TICKS and boxes[field_name]):

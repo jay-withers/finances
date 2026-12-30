@@ -135,9 +135,12 @@ Container Apps in December 2026. Shaped like
 - **An edit page saves only the boxes changed on it.** It posts what it was opened
   with (`loaded`, from the route's `_…_boxes`), and `forms.merged` keeps what is
   stored now for the rest. A box two people changed differently is refused
-  once, saying what it is now; saving again uses what was typed. A new edit
+  once, saying what it is now; saving again uses what was typed. One the save
+  would drop or hide (a debt box on a line or pot no longer a debt, a date on a
+  Rolling renewal) is refused until it is put back or has a place (`unusable`). A new edit
   form needs its boxes there and a label in `forms._LABELS`.
-- **Moving a debt line to Money in asks first**, naming the details it deletes.
+- **Moving a debt line to Money in asks first**, naming the details it deletes
+  (or the category, if chosen in the same press).
   The button posts the question back (`drop`), so a detail added since is asked
   about too.
 - **A pension's year growth is worked out when shown** (`calc.year_growth`), so

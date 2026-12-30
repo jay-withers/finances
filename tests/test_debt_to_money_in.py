@@ -94,3 +94,20 @@ def test_a_line_with_no_debt_details_moves_as_before(client):
     line = reload().outgoings[0].id
     assert not press(open_page(client, f"/monthly/{line}"), side="income").refused
     assert line in [x.id for x in reload().income]
+
+
+def test_going_back_to_auto_while_moving_needs_no_question(client):
+    save(lambda d: d.outgoings[0].set_group("housing"))
+    page = open_page(client, f"/monthly/{reload().outgoings[0].id}")
+    assert not press(page, side="income", category="guess").refused
+
+
+def test_a_category_typed_in_the_same_press_is_asked_about(client):
+    line = reload().outgoings[0].id
+    page = open_page(client, f"/monthly/{line}")
+    asked = press(page, side="income", category="transport")
+    assert asked.refused and "Transport category" in asked.text
+    details = next(v for n, v in asked.choices if n == "drop")
+    assert press(asked).refused
+    assert not press(asked, choose=details).refused
+    assert line in [x.id for x in reload().income]

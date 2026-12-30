@@ -1552,6 +1552,31 @@ def _debt_terms(posted: Mapping[str, str]) -> dict[str, int | date | None]:
 Posted = Annotated[dict[str, str], Depends(forms.posted)]
 
 
+# Only on a debt's page.
+_DEBT_ONLY = {"owed", "ends_on", "left_now", "pot_id"}
+
+
+def _unusable_on_pot(
+    doc: Document, pot: Pot, posted: Mapping[str, str], touched: set[str], today: date
+) -> tuple[set[str], str]:
+    """The debt boxes typed that saving would leave stored but unused, and why."""
+    typed = touched & {*_DEBT_ONLY, "paid_off"}
+    links = calc.linked_pots(doc, today)
+    line = next((x for x in doc.outgoings if links.get(x.id) == pot), None)
+    purpose = posted.get("purpose") if "purpose" in touched else pot.purpose
+    if purpose != "debt":
+        return typed, (
+            f"{_pot_name(pot)} isn't a debt pot. Choose Debt to save {forms.labels(typed)}, or"
+            " put that back as it was."
+        )
+    if line:
+        return typed, (
+            f"{_pot_name(pot)} is linked to {line.name or 'a money-out line'} now, whose own"
+            f" figures are used. Change {forms.labels(typed)} there."
+        )
+    return set(), ""
+
+
 @router.post("/pots/{pot_id}/edit", include_in_schema=False)
 def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
     stored = ""
@@ -1561,14 +1586,16 @@ def pot_edit(request: Request, pot_id: str, posted: Posted) -> Any:
         pot = doc.pot(pot_id)
         if pot is None:
             raise InvalidInput("That pot no longer exists.", status.HTTP_404_NOT_FOUND)
-        typed = forms.merged(posted, _pot_boxes(pot))
+        today = _today()
+        boxes = _pot_boxes(pot)
+        unusable, why = _unusable_on_pot(doc, pot, posted, forms.changed(posted, boxes), today)
+        typed = forms.merged(posted, boxes, unusable=unusable, why=why)
         # Absent from a page older than the field: keep what is stored.
         chosen = _purpose(typed["purpose"]) if typed.get("purpose") else None
         title = forms.name(typed.get("name", ""), "A pot")
         pence = forms.amount_out(typed.get("monthly", ""), "A monthly amount")
         terms = _debt_terms(typed)
         archived = bool(typed.get("archived"))
-        today = _today()
         balance = calc.pot_balance(doc, pot_id, today)
         if archived and not pot.archived and balance:
             why = (
@@ -2036,16 +2063,44 @@ def _ask_before_dropping(
         details.append(f"Savings pot {_pot_name(pot)}")
     if "paid_off" in typed or (boxes["paid_off"] and "has_paid_off" not in typed):
         details.append("Paid off")
-    if not details:
+    category = _category(typed.get("category", boxes["category"]))
+    if not details and category in (None, line.group):
         return
-    if line.group:
-        details.insert(0, f"{CATEGORY_LABELS[line.group]} category")
+    if category:
+        details.insert(0, f"{CATEGORY_LABELS[category]} category")
     question = (
-        f"Not saved yet: moving {line.name} to Money in deletes its debt details"
-        f" ({', '.join(details)})."
+        f"Not saved yet: moving {line.name} to Money in deletes its details ({', '.join(details)})."
     )
     if typed.get("drop") != question:
         raise InvalidInput(question, status.HTTP_409_CONFLICT, "drop")
+
+
+def _unusable_on_line(
+    line: Line, current: str, posted: Mapping[str, str], touched: set[str]
+) -> tuple[set[str], str]:
+    """The boxes typed that the line, as it is now or as this save leaves it, has no place
+    for, and why."""
+    side = posted.get("side") if "side" in touched else current
+    if side == "income":
+        if current == "outgoing":
+            return set(), ""  # `_ask_before_dropping` names them
+        return touched & _OUT_ONLY, (
+            f"{line.name or 'this line'} is Money in now, which has none of the debt or"
+            " category boxes. Open it again to change it."
+        )
+    after = line.model_copy()
+    if "name" in touched:
+        after.name = posted["name"].strip()
+    if "category" in touched:
+        after.set_group(_category(posted["category"]))
+    if after.spent_on == "debt":
+        return set(), ""
+    typed = touched & _DEBT_ONLY
+    return typed, (
+        f"{after.name or 'this line'} is under {CATEGORY_LABELS[after.spent_on]}, which has no"
+        f" debt details. Choose {CATEGORY_LABELS['debt']} to save {forms.labels(typed)}, or put"
+        " that back as it was."
+    )
 
 
 def _countdown_terms(line: Line) -> tuple[object, ...]:
@@ -2091,14 +2146,8 @@ def line_edit(
         line, current = found
         today = _today()
         boxes = _line_boxes(doc, line, current, today)
-        touched = forms.changed(posted, boxes)
-        if current == "income" and "side" not in touched and touched & _OUT_ONLY:
-            raise InvalidInput(
-                f"Not saved: {line.name or 'this line'} is Money in now, which has none of the"
-                " debt or category boxes. Open it again to change it.",
-                status.HTTP_409_CONFLICT,
-            )
-        typed = forms.merged(posted, boxes, _box_names(doc, line))
+        unusable, why = _unusable_on_line(line, current, posted, forms.changed(posted, boxes))
+        typed = forms.merged(posted, boxes, _box_names(doc, line), unusable=unusable, why=why)
         side = typed["side"]
         # None: a pre-category page; keep it unless its purpose names one.
         category = typed.get("category")
@@ -2295,6 +2344,7 @@ def renewals_archived_page(request: Request) -> Any:
 
 
 _NEEDS_DATE = "Pick a date, or tick Rolling."
+_ROLLING_DATE = "a rolling renewal has no end date: untick Rolling to use the date, or empty it."
 
 
 def _expiry(raw: str, rolling: str, *, needed: bool = True) -> date | None:
@@ -2328,6 +2378,8 @@ def renewal_add(
 ) -> Any:
     # Its name is the only way into its page.
     title = forms.name(kind, "A renewal")
+    if rolling and expires_on.strip():
+        raise InvalidInput(f"Not saved: {_ROLLING_DATE}")
     expires = _expiry(expires_on, rolling)
 
     def change(doc: Document) -> Document:
@@ -2406,10 +2458,17 @@ def renewal_edit(
     def change(doc: Document) -> Document:
         renewal = _renewal_to_change(doc, renewal_id)
         line = next((x for x in doc.income + doc.outgoings if x.id == renewal.line_id), None)
+        boxes = _renewal_boxes(renewal)
+        touched = forms.changed(posted, boxes)
+        rolls = "rolling" in posted if "rolling" in touched else renewal.rolling
+        dated = "expires_on" in touched and posted["expires_on"].strip()
         typed = forms.merged(
             posted,
-            _renewal_boxes(renewal),
+            boxes,
             {"line_id": (line.name or "Unnamed line") if line else "None"},
+            unusable={"expires_on"} if rolls and dated else (),
+            why=_ROLLING_DATE,
+            cleared={"expires_on"} if rolls else (),
         )
         rolling = typed.get("rolling", "")
         title = forms.name(typed.get("kind", ""), "A renewal")

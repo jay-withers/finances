@@ -202,3 +202,150 @@ def test_a_moved_line_keeps_its_new_side_on_an_old_page(things):
     name = reload().income[-1].id
     assert not page.press(action, name="Renamed").refused
     assert [x.name for x in reload().income if x.id == name] == ["Renamed"]
+
+
+def test_a_box_the_page_never_had_is_shown_as_stored_when_refused(things):
+    """Or the next save would take it as emptied."""
+    save(lambda d: d.outgoings[0].set_group("housing"))
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+    save(lambda d: d.outgoings[0].set_group("debt"))
+    before = reload().outgoings[0]
+    refused = page.press(action, name=" ")
+    assert refused.refused and refused.box(action, "owed") == "5000.00"
+    assert not refused.press(action, name=before.name).refused
+    assert reload().outgoings[0] == before
+
+
+def _renewal(things):
+    path, action = _pages(reload())["renewals"]
+    return open_page(things, path), action
+
+
+def _roll(document) -> None:
+    document.renewals[0].__dict__.update(rolling=True, expires_on=None)
+
+
+def test_a_date_typed_on_a_renewal_made_rolling_waits_for_it_to_be_unticked(things):
+    page, action = _renewal(things)
+    save(_roll)
+    refused = page.press(action, expires_on="2029-03-04")
+    for _ in range(2):
+        assert refused.refused and "untick Rolling to use the date" in refused.text
+        assert "Save again" not in refused.text
+        assert refused.box(action, "expires_on") == "2029-03-04"
+        assert reload().renewals[0].rolling
+        refused = refused.press(action)
+    assert not refused.press(action, untick=("rolling",)).refused
+    stored = reload().renewals[0]
+    assert (stored.rolling, stored.expires_on) == (False, date(2029, 3, 4))
+
+
+def test_a_box_both_changed_is_still_named_beside_the_date(things):
+    page, action = _renewal(things)
+    save(_roll)
+    save(lambda d: setattr(d.renewals[0], "company", "Theirs"))
+    refused = page.press(action, expires_on="2029-03-04", company="Mine")
+    assert "Company is now Theirs" in refused.text and "untick Rolling" in refused.text
+
+
+def test_ticking_rolling_keeps_no_date_it_opened_with(things):
+    page, action = _renewal(things)
+    assert not page.press(action, tick=("rolling",)).refused
+    assert reload().renewals[0].expires_on is None
+
+
+def test_ticking_rolling_asks_before_dropping_a_date_someone_else_changed(things):
+    page, action = _renewal(things)
+    save(lambda d: setattr(d.renewals[0], "expires_on", date(2029, 3, 4)))
+    refused = page.press(action, tick=("rolling",))
+    assert refused.refused and "Expires is now 4 Mar 2029" in refused.text
+    assert not refused.press(action).refused
+    assert reload().renewals[0].rolling
+
+
+def test_a_new_renewal_cant_be_rolling_with_a_date(things):
+    path = "/renewals/add"
+    page = open_page(things, path)
+    refused = page.press(path, kind="Gas", expires_on="2029-03-04", tick=("rolling",))
+    assert refused.refused and "untick Rolling to use the date" in refused.text
+
+
+DEBT_BOXES = [
+    ("owed", "6000", "owed_pence", 600_000),
+    ("ends_on", "2029-02-03", "ends_on", date(2029, 2, 3)),
+    ("left_now", "1000", "left_pence", 100_000),
+    ("pot_id", "aaaaaaaa", "pot_id", "aaaaaaaa"),
+]
+
+
+@pytest.mark.parametrize(("box", "typed", "field", "kept"), DEBT_BOXES)
+@pytest.mark.parametrize("by_them", [True, False])
+def test_a_debt_box_typed_on_a_line_put_in_another_category(
+    things, by_them, box, typed, field, kept
+):
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+    if by_them:
+        save(lambda d: d.outgoings[0].set_group("housing"))
+    before = reload()
+    refused = page.press(action, **{box: typed}, **({} if by_them else {"category": "housing"}))
+    for _ in range(2):
+        assert refused.refused and "is under Housing" in refused.text
+        assert refused.box(action, box) == typed
+        assert reload() == before
+        refused = refused.press(action)
+    assert not refused.press(action, category="debt").refused
+    line = reload().outgoings[0]
+    assert (line.spent_on, getattr(line, field)) == ("debt", kept)
+
+
+def test_a_debt_box_put_back_lets_the_rest_be_saved(things):
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+    save(lambda d: d.outgoings[0].set_group("housing"))
+    refused = page.press(action, owed="6000", name="Renamed")
+    assert not refused.press(action, owed="5000").refused
+    line = reload().outgoings[0]
+    assert (line.name, line.owed_pence, line.spent_on) == ("Renamed", 500_000, "housing")
+
+
+@pytest.mark.parametrize("box", ["owed", "ends_on"])
+@pytest.mark.parametrize("by_them", [True, False])
+def test_a_debt_box_typed_on_a_pot_given_another_purpose(things, by_them, box):
+    path, action = _pages(reload())["pots"]
+    page = open_page(things, path)
+    if by_them:
+        save(lambda d: d.pots[0].set_purpose("savings"))
+    before = reload()
+    typed = {"owed": "6000", "ends_on": "2029-02-03"}[box]
+    refused = page.press(action, **{box: typed}, **({} if by_them else {"purpose": "savings"}))
+    assert refused.refused and "isn't a debt pot" in refused.text
+    assert refused.box(action, box) == typed and reload() == before
+    assert not refused.press(action, purpose="debt").refused
+    assert reload().pots[0].purpose == "debt" and reload().pots[0] != before.pots[0]
+
+
+def test_a_debt_box_typed_on_a_pot_linked_since_is_not_hidden(things):
+    path, action = _pages(reload())["pots"]
+    page = open_page(things, path)
+    save(lambda d: setattr(d.outgoings[0], "pot_id", d.pots[0].id))
+    before = reload()
+    refused = page.press(action, owed="6000")
+    assert refused.refused and f"linked to {before.outgoings[0].name}" in refused.text
+    assert reload() == before
+
+
+def test_a_debt_box_typed_when_moving_a_line_already_moved_to_money_in(things):
+    path, action = _pages(reload())["outgoings"]
+    page = open_page(things, path)
+
+    def move(document) -> None:
+        line = document.outgoings.pop(0)
+        line.owed_pence = line.ends_on = line.left_pence = line.left_on = None
+        line.set_group(None)
+        document.income.append(line)
+
+    save(move)
+    refused = page.press(action, side="income", owed="6000")
+    assert refused.refused and "Money in now" in refused.text

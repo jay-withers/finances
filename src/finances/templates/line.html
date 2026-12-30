@@ -34,10 +34,10 @@
     <label class="tick"><input type="checkbox" name="active" value="1"
            {{ 'checked' if form.ticked('active', line.active) }}> Active (counts toward the totals)</label>
   </div>
-  {% if to == 'outgoing' %}
+  {% if to == 'outgoing' or form.had('category') %}
     {{ category_field(form.value('category', line.group), line.guessed_category if side == 'outgoing') }}
   {% endif %}
-  {% if is_debt %}
+  {% if is_debt or (side == 'outgoing' and form.had('owed')) %}
     {{ debt_terms(form, boxes) }}
     <div class="field">
       <label for="left_now">Left now</label>
