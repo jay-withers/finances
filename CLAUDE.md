@@ -92,6 +92,9 @@ Container Apps in December 2026. Shaped like
   the two differ, and it counts only for a date in the month right after, so
   an ordinary date typed for another month still asks first. A month with no
   payday recorded in the year before it is never called missed.
+- **Removing a payday removes its run and the entries it still names.** A top-up
+  already deleted from a ledger isn't taken out twice, and a run changed since
+  the page was opened (`_seen`) is shown again first.
 - **The payday page is one form**, so no button drops what was typed elsewhere on
   it. Its first button is the one Enter presses, so it must stay the harmless
   one (it saves settings and never records a payday).

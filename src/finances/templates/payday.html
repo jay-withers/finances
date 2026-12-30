@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_form.html" import problem, delete_step %}
+{% from "_tiles.html" import tiles as tile_grid %}
 {% block title %}Payday &middot; finances{% endblock %}
 {% block subtitle %}Payday &middot; {{ month | month_name }} {{ month[:4] }}{% endblock %}
 {% block body %}
@@ -104,6 +105,9 @@
     {% endif %}
     {% if missed and not moving %}
     <a class="btn ghost" href="{{ other_href }}">{{ 'Open' if other_recorded else 'Record' }} {{ other | month_name }}'s instead</a>
+    {% endif %}
+    {% if existing %}
+    {{ delete_step(existing.month | month_name ~ "'s payday", formaction='/payday/runs/' ~ existing.id ~ '/delete' ~ query, summary='Remove this payday') }}
     {% endif %}
   </div>
 
@@ -240,6 +244,8 @@
   </details>
   {% endif %}
 </form>
+
+{% if tiles %}{{ tile_grid(tiles) }}{% endif %}
 
 <script nonce="{{ request.state.csp_nonce }}">
   // The totals as typed. Only shown: what is posted is the boxes, and the server

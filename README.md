@@ -16,6 +16,9 @@ It exists to make the recurring jobs quicker and harder to forget:
   A payday not recorded by the end of its month is still asked for until the
   next one, on the 28th. The page opens on the missed month and records it as
   that month's whatever day it is done, or this month's can be recorded instead.
+  A recorded payday can be removed: what it put in the pots comes back out,
+  nothing else changes, and the month can be recorded again. The page's Earlier
+  payday tile opens the one before.
 - **Transfers between pots** — move money from one pot to another on the pot's
   page. Each ledger names the other pot, deleting either side removes both, and
   it counts as neither spending nor saving.

@@ -200,6 +200,7 @@ _NOTICES = {
     "archived": "Archived",
     "restored": "Restored",
     "payday": "Payday recorded",
+    "removed": "Payday removed",
     "valued": "Valuation recorded",
     "recorded": "Recorded {amount}",
     "moved": "Moved {amount} to {pot}",
@@ -689,6 +690,18 @@ def _paid_month(post: PaydayPost, on: date) -> str:
     return before if post.posted.get("month") == before else calc.current_month(on)
 
 
+def _shown_month(doc: Document, post: PaydayPost, today: date) -> str:
+    """The month of the page that was posted, or of a page just opened."""
+    try:
+        return _paid_month(post, forms.recorded_day(post.posted.get("on", ""), today))
+    except InvalidInput:
+        if opened := _opened(doc, post):
+            return opened.month
+        if post.posted.get("month") or not post.posted:
+            return _opening_month(doc, today)
+        return calc.current_month(today)
+
+
 @router.get("/payday", response_class=HTMLResponse, include_in_schema=False)
 def payday_form(request: Request, on: str = "") -> Any:
     """The payday page, for `on`'s month, a missed one or this one, showing anything
@@ -702,15 +715,7 @@ def payday_form(request: Request, on: str = "") -> Any:
     if on:
         month = calc.current_month(forms.recorded_day(on, today))
     else:
-        try:
-            month = _paid_month(post, forms.recorded_day(post.posted.get("on", ""), today))
-        except InvalidInput:
-            if opened:
-                month = opened.month
-            elif post.posted.get("month") or not post.posted:
-                month = _opening_month(doc, today)
-            else:
-                month = calc.current_month(today)
+        month = _shown_month(doc, post, today)
     existing = doc.payday_run_for(month)
     run = existing or opened
     recorded = calc.run_amounts(doc, run) if run else {}
@@ -745,6 +750,20 @@ def payday_form(request: Request, on: str = "") -> Any:
     # While last month's payday is missed, its page and this month's lead to each other.
     this_month, opening = calc.current_month(today), _opening_month(doc, today)
     other = {this_month: opening, opening: this_month}.get(month, month)
+    earlier = max(
+        (r for r in doc.payday_runs if r.month < month), key=lambda r: r.month, default=None
+    )
+    tiles = []
+    if earlier:
+        total = sum(calc.run_amounts(doc, earlier).values())
+        tiles.append(
+            Tile(
+                "Earlier payday",
+                _payday_address(request, doc, earlier.month, today),
+                _month_name(earlier.month),
+                f"{format_money(total)} on {earlier.run_on:%-d %b}",
+            )
+        )
     balances = calc.pot_balances(doc)
     rows = []
     for pot in pots:
@@ -775,6 +794,7 @@ def payday_form(request: Request, on: str = "") -> Any:
             "late": late,
             "missed": opening if other != month else "",
             "other": other,
+            "tiles": tiles,
             "other_href": _payday_address(request, doc, other, today),
             "other_recorded": doc.payday_run_for(other) is not None,
             "way_back": _way_back(request, "/", "Home"),
@@ -855,17 +875,13 @@ def _add_transfer(doc: Document, posted: Mapping[str, str]) -> None:
     doc.transfers.append(added)
 
 
-def _settings_saved(request: Request, post: PaydayPost) -> Any:
+def _settings_saved(request: Request, post: PaydayPost, code: str = "saved") -> Any:
     """Back to the payday page, with unrecorded top-ups still in their boxes (not the URL)."""
     if not post.has_top_ups:
         doc, _generation = store.load()
         today = _today()
-        month = calc.current_month(today)
-        if opened := _opened(doc, post):
-            month = opened.month
-        elif post.posted.get("month"):
-            month = _opening_month(doc, today)
-        return _done(request, _payday_address(request, doc, month, today), "saved")
+        month = _shown_month(doc, post, today)
+        return _done(request, _payday_address(request, doc, month, today), code)
     request.state.payday = post.top_ups()
     return payday_form(request)
 
@@ -973,6 +989,30 @@ async def payday_run(request: Request) -> Any:
     _apply(change)
     logger.info("payday run recorded for %s", month)
     return _done(request, _way_back(request, "/pots", "")[0], "payday")
+
+
+@router.post("/payday/runs/{run_id}/delete", include_in_schema=False)
+async def payday_remove(request: Request, run_id: str) -> Any:
+    """Take a payday back out: the run and the entries it still names, nothing else."""
+    post = PaydayPost.read(await forms.posted(request))
+
+    def change(doc: Document) -> Document:
+        _save_settings(doc, post)
+        run = next((r for r in doc.payday_runs if r.id == run_id), None)
+        if run is None:
+            return doc  # a second tap
+        if post.posted.get("seen") != _seen(run):
+            raise InvalidInput(
+                "Not removed: this payday was changed after the page was opened. Check its"
+                " figures below first.",
+                status.HTTP_409_CONFLICT,
+            )
+        doc.pot_entries = [e for e in doc.pot_entries if e.id not in run.entry_ids]
+        doc.payday_runs.remove(run)
+        return doc
+
+    _apply(change)
+    return _settings_saved(request, post, "removed")
 
 
 @router.post("/payday/income", include_in_schema=False)
@@ -2550,6 +2590,7 @@ _FORM_PAGES: dict[Callable[..., Any], Callable[..., Any]] = {
     payday_settings_save: payday_form,
     payday_transfer_add: payday_form,
     payday_transfer_delete: payday_form,
+    payday_remove: payday_form,
     pot_add: pot_add_page,
     pot_edit: pot_edit_page,
     pot_entry: pot_record_page,
