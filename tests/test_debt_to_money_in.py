@@ -17,9 +17,10 @@ BUTTON = "Move it and delete them"
 
 def drop(response) -> str:
     """What the button that agrees to the question sends."""
-    found = re.search(r'name="drop" value="([^"]*)"', response.text)
-    assert response.status_code == 409 and found
-    return unescape(found[1])
+    assert response.status_code == 409
+    if "json" in response.headers["content-type"]:
+        return response.json()["detail"]
+    return unescape(re.findall(r'name="drop" value="([^"]*)"', response.text)[0])
 
 
 @pytest.fixture
