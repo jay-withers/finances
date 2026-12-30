@@ -162,10 +162,10 @@
           </td>
           <td class="num" style="width:36%">
             {% if transfer.tracks_pots %}
-              {# Not editable on purpose. This figure is the savings' monthly
-                 total; the spreadsheet kept a second copy of it and the two
-                 drifted £28 apart. Change it by changing a pot. #}
-              <span class="muted">Pot top-ups</span><br>{{ amount | money }}
+              {# Not editable on purpose. This figure is the top-ups' total
+                 above; the spreadsheet kept a second copy of it and the two
+                 drifted £28 apart. Change it by changing a top-up. #}
+              <span class="muted">Pot top-ups</span><br><output class="top-ups">{{ '—' if amount is none else amount | money }}</output>
             {% else %}
               {% if transfer.id == remainder_id %}
                 <span class="muted">Left over</span><br>
@@ -246,7 +246,6 @@
   // adds them up itself. Whole pence, written as `format_money` writes them.
   const form = document.getElementById("payday");
   const all = (selector) => [...form.querySelectorAll(selector)];
-  const output = (id) => document.getElementById(id) || {};
   const money = (pence) => "£" + Math.trunc(pence / 100).toLocaleString("en-GB")
     + (pence % 100 ? "." + String(pence % 100).padStart(2, "0") : "");
   // NaN for anything but a plain amount, which shows as a dash.
@@ -254,17 +253,18 @@
     const digits = box.validity.valid && box.value.match(/^(\d*)\.?(\d{0,2})0*$/);
     return digits ? Number(digits[1] + digits[2].padEnd(2, "0")) : NaN;
   };
-  const show = (id, amounts) => {
+  const show = (outputs, amounts) => {
     const pence = amounts.reduce((sum, amount) => sum + amount, 0);
-    output(id).value = Number.isNaN(pence) ? "—" : money(pence);
+    all(outputs).forEach((output) => { output.value = Number.isNaN(pence) ? "—" : money(pence); });
   };
   // What is left is worked out by `calc.payday_remainder` alone, so it is a dash
   // from the moment a box it depends on changes until the page is saved.
-  const left = output("remainder"), saved = left.value;
+  const left = document.getElementById("remainder") || {}, saved = left.value;
+  const pots = all(".top-ups").length ? ', [name^="amount_"]' : "";
   const follow = () => {
-    show("top-up-total", all('[name^="amount_"]').map(typed));
-    show("money-in-total", all("[data-pence]:checked").map((box) => Number(box.dataset.pence)));
-    const changed = all('[data-pence], [name^="transfer_"], [name="amount"]').some(
+    show("#top-up-total, .top-ups", all('[name^="amount_"]').map(typed));
+    show("#money-in-total", all("[data-pence]:checked").map((box) => Number(box.dataset.pence)));
+    const changed = all('[data-pence], [name^="transfer_"], [name="amount"]' + pots).some(
       (box) => box.checked !== box.defaultChecked || box.value !== box.defaultValue
     );
     left.value = changed ? "—" : saved;

@@ -95,6 +95,9 @@ Container Apps in December 2026. Shaped like
 - **The payday page is one form**, so no button drops what was typed elsewhere on
   it. Its first button is the one Enter presses, so it must stay the harmless
   one (it saves settings and never records a payday).
+- **The pots' step on the payday checklist is this month's top-ups**: the boxes'
+  total, which are the recorded payday's once there is one, never a figure of
+  its own to type. The plan (`summary()`) keeps the usual amounts.
 - **The payday page's script only displays totals**, added up from the boxes in
   whole pence. The server's sum is the one that counts. What is left
   (`calc.payday_remainder`) is never repeated in the script: it shows "—" from

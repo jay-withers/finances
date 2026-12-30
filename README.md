@@ -9,7 +9,8 @@ It exists to make the recurring jobs quicker and harder to forget:
 - **Payday** — top up every savings pot in one click, then work through the
   transfer checklist. Each source of money in is switched on or off for
   payday (remembered month to month); the last step without an amount is
-  what is left: the money switched on less every transfer with an amount.
+  what is left: the money switched on less every transfer with an amount. The
+  pots' step is the total of this month's top-ups, so changing one changes both.
   Reopening a month already recorded shows what was recorded, so one pot can be
   corrected without touching the rest.
   A payday not recorded by the end of its month is still asked for until the

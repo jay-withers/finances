@@ -753,15 +753,19 @@ def payday_form(request: Request, on: str = "") -> Any:
         was = format_money(recorded[pot.id]) if pot.id in recorded else "nothing"
         rows.append(TopUp(pot, balances[pot.id], boxes[name], was if changed else ""))
 
-    # As the boxes say; nothing is left while they can't be saved.
+    # As the boxes say; the pots' figure and what is left are None while they can't be saved.
+    top_ups = _top_up_total(rows)
     planned = doc.model_copy(deep=True)
     remainder: int | None
     try:
         _save_settings(planned, post)
-        remainder = calc.payday_remainder(planned)
+        remainder = None if top_ups is None else calc.payday_remainder(planned, top_ups)
     except InvalidInput:
         remainder = None
-    transfers = [(t, calc.transfer_amount(planned, t.id)) for t in doc.transfers]
+    transfers = [
+        (t, top_ups if t.tracks_pots else calc.transfer_amount(planned, t.id))
+        for t in doc.transfers
+    ]
     return templates.TemplateResponse(
         request,
         "payday.html",
@@ -784,7 +788,7 @@ def payday_form(request: Request, on: str = "") -> Any:
             "recorded": recorded,
             "moving": None if existing else run,
             "seen": _seen(run),
-            "top_up_total": _top_up_total(rows),
+            "top_up_total": top_ups,
             "income": [(line, line.funds_payday) for line in planned.income if line.active],
             "payday_income": calc.payday_income(planned),
             "transfers": transfers,
@@ -792,7 +796,8 @@ def payday_form(request: Request, on: str = "") -> Any:
             "remainder": remainder,
             # Only the last remainder step, or it would be claimed twice.
             "remainder_id": next(
-                (t.id for t, amount in reversed(transfers) if amount is None), None
+                (t.id for t, amount in reversed(transfers) if amount is None and not t.tracks_pots),
+                None,
             ),
         },
     )

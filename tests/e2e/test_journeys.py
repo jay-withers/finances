@@ -202,6 +202,22 @@ def test_the_payday_transfers_follow_the_boxes(signed_in: Page) -> None:
     expect(left).to_have_text("—")
 
 
+def test_the_payday_transfers_follow_the_top_ups(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/payday")
+    pots, left = page.locator("#transfers .top-ups"), page.locator("#remainder")
+    was_pots, was_left = pots.inner_text(), left.inner_text()
+    holidays = page.get_by_label("Holidays", exact=True)
+    usual = holidays.input_value()
+    holidays.fill("1800.10")
+    expect(pots).to_have_text(page.locator("#top-up-total").inner_text())
+    expect(pots).not_to_have_text(was_pots)
+    expect(left).to_have_text("—")
+    holidays.fill(usual)
+    expect(pots).to_have_text(was_pots)
+    expect(left).to_have_text(was_left)
+
+
 def test_a_pot_opens_from_the_pots_list(signed_in: Page) -> None:
     page = signed_in
     page.goto("/pots")
