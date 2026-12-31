@@ -172,8 +172,9 @@ migration time they had drifted £28 apart.
 | `src/finances/digest.py` | The weekly reminder email |
 | `src/finances/mailer.py` | Sending it, through Resend |
 | `src/finances/backup.py` | The daily encrypted backup to R2 |
+| `src/finances/restore.py` | `finances restore`: a downloaded backup into the local document |
 | `src/finances/selfcheck.py` | The post-deploy check each job runs |
-| `src/finances/cli.py` | `finances serve`, `digest`, `backup`, `import`, `show`, `seed`, `selfcheck` |
+| `src/finances/cli.py` | `finances serve`, `digest`, `backup`, `restore`, `import`, `show`, `seed`, `selfcheck` |
 | `src/finances/mcp.py` | The read-only tools behind `/mcp`, for Claude |
 | `src/finances/api/` | Routes, the sign-in gate, the app |
 | `terraform/` | The infrastructure — see [its README](terraform/README.md) |
@@ -485,18 +486,27 @@ key straight into Secret Manager. `make secrets` prints all three commands. Do i
 **before** a release with the backup job deploys: the job's selfcheck checks
 them, so a missing one fails the smoke test and rolls the release back.
 
-**Restoring.** Download a copy from the R2 dashboard. Put the private key from
-the password manager in a file outside any repository (`cat > ~/backup.key`,
-paste, Ctrl+D; never `echo` it, where shell history keeps it), then:
+**Restoring.** Download the newest `finances.json.age` from `daily/finances/` in the R2 bucket
+`jw-app-backups` (Cloudflare dashboard). In a checkout of this repo that has had `make install`,
+run this and paste the key from your password manager when asked:
 
 ```bash
-mise exec age@latest -- age -d -i ~/backup.key -o finances.json finances.json.age
-LOCAL_STATE_PATH=finances.json uv run finances show | head
-rm ~/backup.key
+make restore-local FILE=~/Downloads/finances.json.age
+make run
 ```
 
-Put it back with `gcloud storage cp finances.json gs://jaywithers-finances-dev-state/finances.json`
-into the bucket `make show` reads, or into a new one after a rebuild.
+`FORCE=1` replaces a local document that's already there. It checks the file first and writes
+nothing if it's bad, and the key is never saved or shown. This needs no cloud. What you
+change then stays on the laptop.
+
+To put it back, first check the live document (`make show`) for anything newer than the
+backup, as copying replaces the whole document. Then copy the file the restore named
+(`.finances.json` unless `LOCAL_STATE_PATH` says otherwise) into that bucket, or into a new one
+after a rebuild, and delete it: it is your real figures, unencrypted.
+
+```bash
+gcloud storage cp .finances.json gs://jaywithers-finances-dev-state/finances.json
+```
 
 [health]: https://github.com/jay-withers/health
 [ma]: https://github.com/jay-withers/market-agent

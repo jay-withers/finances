@@ -52,7 +52,8 @@ gha-creds-*.json
 # Local secrets and local state. `make run` with no STATE_BUCKET writes
 # the document here instead of to the bucket.
 .env
-.finances.json
+# The `*` also covers what a killed `make restore-local` can leave beside it.
+.finances.json*
 
 # The migration source: the real household spreadsheet `make import` reads.
 # Same real data .finances.json above is excluded for — this repo is public.
