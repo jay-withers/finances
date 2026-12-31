@@ -486,7 +486,7 @@ key straight into Secret Manager. `make secrets` prints all three commands. Do i
 **before** a release with the backup job deploys: the job's selfcheck checks
 them, so a missing one fails the smoke test and rolls the release back.
 
-**Restoring.** Download the newest `finances.json.age` from `daily/finances/` in the R2 bucket
+**Restoring.** Download the newest `finances.json.age` from `daily/finances/<UTC timestamp>/` in the R2 bucket
 `jw-app-backups` (Cloudflare dashboard). In a checkout of this repo that has had `make install`,
 run this and paste the key from your password manager when asked:
 
