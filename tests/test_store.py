@@ -326,18 +326,25 @@ class _Session(requests.Session):
 
     def request(self, method: str, url: str, *args: object, **kwargs: object) -> requests.Response:  # type: ignore[override]
         self.sent.append((method, url))
+        if method == "GET":
+            return self.answer(
+                method, url, 200, Document().to_json(), {"X-Goog-Generation": "1234"}
+            )
+        return self.answer(method, url, self.upload_status, '{"generation": "1235"}')
+
+    def answer(
+        self, method: str, url: str, status: int, text: str, headers: dict[str, str] | None = None
+    ) -> requests.Response:
+        body = text.encode("utf-8")
         response = requests.Response()
         response.request = requests.Request(method, url).prepare()
-        if method == "GET":
-            body = Document().to_json().encode("utf-8")
-            response.status_code = 200
-            response.headers["X-Goog-Generation"] = "1234"
-        else:
-            body = b'{"generation": "1235"}'
-            response.status_code = self.upload_status
-            response.headers["Content-Type"] = "application/json"
+        response.status_code = status
+        response.headers["Content-Type"] = "application/json"
         response.headers["Content-Length"] = str(len(body))
-        response.raw = urllib3.HTTPResponse(body=io.BytesIO(body), preload_content=False)
+        response.headers.update(headers or {})
+        response.raw = urllib3.HTTPResponse(
+            body=io.BytesIO(body), headers=response.headers, preload_content=False
+        )
         return response
 
 

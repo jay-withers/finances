@@ -88,6 +88,10 @@ def update(change: Callable[[Document], Document]) -> Document:
         try:
             save(updated, generation, tolerated=already)
         except ConflictError:
+            # The library retries a write whose reply was lost, and that retry conflicts
+            # with the write itself.
+            if load_raw() == updated.to_json().encode("utf-8"):
+                return updated
             if attempt == 2:
                 raise
             logger.warning("document changed under us, retrying against the newer document")
