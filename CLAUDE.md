@@ -201,6 +201,14 @@ next save would write that back.
 - **Every write carries the generation from its read.** No generation means
   create-only (`if_generation_match=0`). A lost race is `ConflictError`, and `update()` retries once against the newer
   document. Two people use the app, so this race is real.
+- **A refused write may be our own.** The library retries a save whose reply was
+  lost, and that retry conflicts with the save itself, so `update()` first checks
+  whether what is stored is what it just wrote.
+- **Accepted: a lost reply with someone else saving before the retry** isn't
+  recognised. An add is stored once but the page says "nothing added", and
+  deleting a renewal or an account gives a 404 though it worked. Closing it needs
+  an id stored with every save. The `xfail`s in
+  `tests/test_lost_reply_acceptance.py` pin it.
 - **`update(change)` may call `change` twice**, so it must be pure: no I/O, and
   no `new_id()` for anything outside the document it is handed.
 - **A missing bucket is not a first run.** A 404 on the object is a first run only
@@ -213,7 +221,8 @@ next save would write that back.
 - `tests/test_store.py` covers all of this against a fake `google.cloud.storage`
   client that enforces generation preconditions, plus the real library against a
   stubbed HTTP session (the conflict check rests on what the library reports and
-  sends back). A change to `store.py` needs a test there.
+  sends back). `tests/test_store_faults.py` drives the app's forms through
+  storage faults the same way. A change to `store.py` needs a test in one of them.
 - **`integrity.check` is the document's rules** (unique ids, no orphaned entry or
   snapshot, a payday run names only live entries, one run per month, a spend is
   never positive and a deposit or payday never negative). `store.save` refuses a
