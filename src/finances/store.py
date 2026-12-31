@@ -149,6 +149,9 @@ def _save_local(document: Document) -> None:
     """Write via a temporary file and rename, which is atomic. No generation: one writer locally."""
     path = local_path()
     tmp = path.with_suffix(path.suffix + ".tmp")
+    # Only its owner may read it: after a restore it is the real document.
+    tmp.unlink(missing_ok=True)
+    tmp.touch(mode=0o600)
     tmp.write_text(document.to_json(), encoding="utf-8")
     tmp.replace(path)
     return None

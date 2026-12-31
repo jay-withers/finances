@@ -46,14 +46,21 @@ lint: ## Run every pre-commit hook against every file
 	pre-commit run --all-files
 
 # Browsers treat localhost as secure, so the Secure cookie works over http.
+# This machine only (BIND= changes it): that passcode is public, and a restored document is
+# the real one. STATE_BUCKET is cleared so an edit here never reaches the live one.
 run: ## Serve locally on PORT (default 8000) against a local document
-	APP_PASSCODE=$${APP_PASSCODE:-local} uv run finances serve --reload --port "$(or $(PORT),8000)"
+	STATE_BUCKET= APP_PASSCODE=$${APP_PASSCODE:-local} uv run finances serve --reload --host "$(or $(BIND),127.0.0.1)" --port "$(or $(PORT),8000)"
 
 # STATE_BUCKET is cleared so this never overwrites the real document.
 seed: ## Write a sample document to the local file (FORCE=1 replaces an existing one)
 	@STATE_BUCKET= uv run finances seed $(if $(FORCE),--force,) || { \
 		echo "hint: make seed FORCE=1   # replaces the existing local document" >&2; \
 		exit 1; }
+
+# Asks for the owner's age key, so it is never on a command line. Then `make run`.
+restore-local: ## Decrypt a downloaded backup into the local document (FILE=finances.json.age, FORCE=1 to replace)
+	@if [ -z "$(FILE)" ]; then echo "error: pass FILE=/path/to/finances.json.age" >&2; exit 1; fi
+	STATE_BUCKET= uv run finances restore "$(FILE)" $(if $(FORCE),--force)
 
 # Local by default; REMOTE=1 works on the bucket, as your own `gcloud auth application-default login`.
 import: ## Import the spreadsheet (FILE=path, REMOTE=1 targets the deployed bucket)

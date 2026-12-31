@@ -324,7 +324,7 @@ email, no writes.
 
 ## The CLI and its workloads
 
-`finances serve|digest|backup|import|show|seed|selfcheck`, one console script.
+`finances serve|digest|backup|restore|import|show|seed|selfcheck`, one console script.
 
 - **Terraform sets no `command`.** The Dockerfile's `ENTRYPOINT` names the
   script and `args` picks the subcommand. market-agent took a full outage in

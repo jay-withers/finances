@@ -1,4 +1,4 @@
-"""One entrypoint: `finances serve|import|seed|show|digest|selfcheck`.
+"""One entrypoint: `finances serve|import|seed|show|digest|backup|restore|selfcheck`.
 
 `seed` refuses to run while STATE_BUCKET is set. Terraform sets only
 `args`, never `command`.
@@ -65,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
         "backup", help="copy the document to R2, encrypted, and verify the copy restores"
     )
 
+    restore = sub.add_parser("restore", help="decrypt a downloaded backup into the local document")
+    restore.add_argument("path", help="path to finances.json.age")
+    restore.add_argument("--force", action="store_true", help="replace an existing local document")
+
     sub.add_parser(
         "selfcheck", help="check settings, secrets and storage as a job would, doing nothing"
     )
@@ -88,6 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import backup
 
         return backup.run()
+    if args.command == "restore":
+        from . import restore as restoring
+
+        return restoring.run(args.path, force=args.force)
     if args.command == "selfcheck":
         from . import selfcheck
 
