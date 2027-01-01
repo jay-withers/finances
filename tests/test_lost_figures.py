@@ -29,6 +29,7 @@ TODAY = date(2026, 9, 20)
 @pytest.fixture(autouse=True)
 def _fixed_today(monkeypatch):
     monkeypatch.setattr("finances.api.routes._today", lambda: TODAY)
+    monkeypatch.setattr("finances.mcp._today", lambda: TODAY)
 
 
 @dataclass
