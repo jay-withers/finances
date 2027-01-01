@@ -333,7 +333,7 @@ it is down, the app and the jobs work as before.
   the version, environment, job (`digest` or `backup`), logger, the line's fixed text,
   a page's method and route (`/pots/{pot_id}`, never the address asked for), and the
   exception's type and where in the code it happened. Each process sends at most 20 an
-  hour, and 5 of one kind.
+  hour, 10 of them from one log line and 5 with one cause.
 - **Not sent:** amounts, names, notes or anything else the document holds or anyone
   types, the values put into a log line, exception messages, query strings, headers,
   bodies, cookies, IP addresses, who signed in, warnings, traces and timings.
