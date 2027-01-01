@@ -34,6 +34,11 @@ from finances.api import routes
 from finances.api.main import create_app
 from finances.model import Document, PaydayRun, PotEntry
 
+TYPED = "Zqmarker"
+# £73,915.37 as typed, as shown and as stored.
+AMOUNT = "73915.37"
+PRIVATE = (TYPED, AMOUNT, "73,915.37", "7391537", "2026-08")
+
 
 @pytest.fixture
 def fake(monkeypatch) -> Iterator[FakeSentry]:
@@ -158,7 +163,7 @@ def test_a_crashed_mcp_tool_is_one_event_without_its_arguments_or_the_exceptions
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
-        ("pot_entries", {"pot": "Zqmarker"}),
+        ("pot_entries", {"pot": TYPED}),
         ("finances_summary", {"days": 99}),
         ("no_such_tool", {}),
     ],
@@ -178,7 +183,7 @@ def test_a_refused_save_logs_which_lists_are_wrong_and_tells_only_the_person_mor
     deployed, visitor, doc, google, monkeypatch, caplog
 ):
     spent = PotEntry(pot_id=doc.pots[0].id, on=date(2026, 8, 17), amount_pence=7391537)
-    spent.kind, spent.note = "spend", "Zqmarker"
+    spent.kind, spent.note = "spend", TYPED
     runs = [PaydayRun(month="2026-08", run_on=date(2026, 8, 17)) for _ in range(2)]
     broken = doc.model_copy(
         update={"pot_entries": [*doc.pot_entries, spent], "payday_runs": runs}, deep=True
@@ -186,7 +191,7 @@ def test_a_refused_save_logs_which_lists_are_wrong_and_tells_only_the_person_mor
     problems = integrity.check(broken)
     answers = iter([[], problems])
     monkeypatch.setattr("finances.store.integrity.check", lambda _doc: next(answers))
-    answer = visitor.post("/pots/add", data={"name": "Zqmarker", "monthly": "73915.37"})
+    answer = visitor.post("/pots/add", data={"name": TYPED, "monthly": AMOUNT})
     assert answer.status_code == 422
     assert all(problem in answer.json()["detail"] for problem in problems)
     (line,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
@@ -194,16 +199,16 @@ def test_a_refused_save_logs_which_lists_are_wrong_and_tells_only_the_person_mor
     sentry.flush()
     (event,) = deployed.events()
     assert event["logentry"] == {"message": "write refused: %d problem(s) in %s"}
-    private = ["Zqmarker", "73915", "2026-08", spent.id]
+    private = [TYPED, "73915", "2026-08", spent.id]
     assert [value for value in private if value in deployed.raw()] == []
 
 
 @pytest.fixture
 def unreadable(google, doc) -> str:
     """A stored document with a name where an amount goes, which pydantic's errors quote."""
-    doc.pots[0].name = "Zqmarker"
+    doc.pots[0].name = TYPED
     damaged = json.loads(doc.to_json())
-    damaged["pots"][0]["monthly_pence"] = "Zqmarker 73915.37"
+    damaged["pots"][0]["monthly_pence"] = f"{TYPED} {AMOUNT}"
     google.text = json.dumps(damaged)
     return google.text
 
@@ -219,7 +224,7 @@ def test_an_unreadable_document_puts_nothing_it_holds_in_an_event_or_the_logs(
 ):
     monkeypatch.setenv("MCP_TOKEN", "test-mcp-token")
     assert visitor.get("/pots").status_code == 500
-    assert visitor.post("/pots/add", data={"name": "Zqmarker"}).status_code == 500
+    assert visitor.post("/pots/add", data={"name": TYPED}).status_code == 500
     assert call_tool(visitor, "savings_pots")["result"]["isError"] is True
     sentry.flush()
     assert [event.get("transaction") for event in deployed.events()] == [
@@ -228,15 +233,9 @@ def test_an_unreadable_document_puts_nothing_it_holds_in_an_event_or_the_logs(
         None,
     ]
     assert "ValidationError" in caplog.text
-    for private in ("Zqmarker", "73915"):
+    for private in (TYPED, "73915"):
         assert private not in deployed.raw()
         assert private not in caplog.text
-
-
-TYPED = "Zqmarker"
-# £73,915.37 as typed, as shown and as stored.
-AMOUNT = "73915.37"
-PRIVATE = (TYPED, AMOUNT, "73,915.37", "7391537", "2026-08")
 
 
 def _writes(doc: Document) -> list[tuple[str, dict[str, str]]]:
