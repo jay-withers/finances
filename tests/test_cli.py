@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import signal
+from typing import Any
 
 import pytest
 
@@ -30,10 +31,28 @@ def test_serve_runs_the_app_with_the_access_log_off(monkeypatch):
     assert main(["serve", "--port", "9000"]) == 0
 
     target, kwargs = calls[0]
-    assert target == "finances.api.main:app"
+    assert target == "finances.api.main:serving"
+    assert kwargs["factory"] is True
     assert (kwargs["host"], kwargs["port"]) == ("0.0.0.0", 9000)
     assert kwargs["access_log"] is False
     assert kwargs["log_config"] is None
+
+
+def test_a_slow_request_leaves_time_to_flush_before_cloud_run_kills_the_app(monkeypatch):
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    from finances.api import main as api
+
+    started: dict[str, Any] = {}
+    flushed: list[int] = []
+    monkeypatch.setattr(uvicorn, "run", lambda _target, **kwargs: started.update(kwargs))
+    monkeypatch.setattr(api, "flush", flushed.append)
+    main(["serve"])
+    with TestClient(api.create_app()):
+        assert flushed == []
+    assert flushed == [3000]
+    assert started["timeout_graceful_shutdown"] == 6
 
 
 def test_serve_stopped_by_sigterm_is_not_a_failure(monkeypatch):

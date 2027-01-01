@@ -1,12 +1,24 @@
-"""Logging to stdout, as JSON on Cloud Run so Cloud Logging reads each line's severity."""
+"""Logging to stdout, as JSON on Cloud Run so Cloud Logging reads each line's severity.
+
+Errors also go to Sentry, if it is set up.
+"""
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 
-from .settings import on_cloud_run, settings
+from appkit import sentry
+
+from .settings import on_cloud_run, optional_secret, settings
+
+# Stopping: how long open requests get, then the flush. Cloud Run allows 10 in all.
+REQUESTS_SECONDS = 6
+FLUSH_SECONDS = 3
+
+logger = logging.getLogger(__name__)
 
 # Chatty at INFO and say nothing useful about the household's money.
 _NOISY = ("httpx", "httpcore", "google.auth", "urllib3")
@@ -36,3 +48,25 @@ def configure() -> None:
     )
     for noisy in _NOISY:
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def send_errors(job: str = "") -> None:
+    """Send our errors to Sentry, from Cloud Run only. `job` names a scheduled job."""
+    if not on_cloud_run():
+        return
+    try:
+        dsn = optional_secret("SENTRY-DSN") or ""
+    except Exception as exc:
+        # The type alone: a message could quote the DSN.
+        logger.warning("Sentry is off: %s", type(exc).__name__)
+        return
+    sentry.configure(
+        service="finances",
+        version=os.environ.get("IMAGE_TAG", "").strip() or "unknown",
+        cloud="gcp",
+        environment=settings().environment,
+        dsn=dsn,
+        # The MCP SDK catches a crashed tool and logs it itself.
+        loggers=["finances", "mcp.server.mcpserver"],
+        job=job,
+    )

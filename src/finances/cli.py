@@ -17,6 +17,9 @@ from .settings import settings
 
 logger = logging.getLogger("finances")
 
+# What Terraform's jobs run.
+SCHEDULED = ("digest", "backup")
+
 
 class _Terminated(SystemExit):
     pass
@@ -77,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
 
     telemetry.configure()
     signal.signal(signal.SIGTERM, _terminate)
+    if args.command in SCHEDULED:
+        telemetry.send_errors(job=args.command)
 
     if args.command == "serve":
         return _serve(args)
@@ -109,13 +114,15 @@ def _serve(args: argparse.Namespace) -> int:
     # _Terminated is how Cloud Run stops an idle instance, so not a failure.
     with contextlib.suppress(_Terminated):
         uvicorn.run(
-            "finances.api.main:app",
+            "finances.api.main:serving",
+            factory=True,
             host=args.host,
             port=args.port,
             reload=args.reload,
             access_log=False,
             # Its loggers then reach the root handler `telemetry` set up.
             log_config=None,
+            timeout_graceful_shutdown=telemetry.REQUESTS_SECONDS,
         )
     return 0
 

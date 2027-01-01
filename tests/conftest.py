@@ -83,6 +83,7 @@ def _isolated(tmp_path, monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.delenv("GOOGLE_SIGN_IN", raising=False)
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
     # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
     monkeypatch.setattr(deps.google, "_retry_at", 0.0)
 

@@ -257,10 +257,11 @@ handler as finances' own.
 The rest are still copies, each with a header naming where it came from. Fix a
 bug in every copy.
 
-- `telemetry.py`: from health. Logging only: JSON on stdout when `on_cloud_run()`
-  so Cloud Logging reads each line's severity, plain text otherwise. It is
-  configured in `cli.main` and again at the bottom of `api/main.py`, because
-  `--reload` serves from a child that only imports the app.
+- `telemetry.py`: from health. JSON on stdout when `on_cloud_run()` so Cloud
+  Logging reads each line's severity, plain text otherwise, and
+  [errors to Sentry](#errors-in-sentry). The logging is configured in `cli.main`
+  and again at the bottom of `api/main.py`, because `--reload` serves from a child
+  that only imports the app.
 - `mailer.py`: from market-agent. security-testing's `mailer.py` is adapted
   from this one ("fix contract bugs in both").
 - `scripts/check-tf-standards.sh`: shared verbatim with the Terraform repos.
@@ -274,6 +275,26 @@ on a console error. `/healthz` and `/readyz` come from `appkit.health`
 may answer some `...z` paths itself**, so `_alias_probes` serves the same two
 handlers at `/health` and `/ready`, and the smoke script, the service's probes
 and Terraform use those.
+
+## Errors in Sentry
+
+- **A line at ERROR sends its template to Sentry**, never its arguments or an
+  exception's message. So log `"save failed: %s", value`, never an f-string, which
+  would send the value too.
+- **Google's logs get the whole line**, so never log an amount, a name, a note or an
+  exception's text that can hold one. `Document` hides the values pydantic's errors
+  would quote (`hide_input_in_errors`).
+- `tests/test_sentry.py` crashes every route that writes with marked values and looks
+  for them in what is sent, so add a new route to its `_writes`.
+- **Only `serving()` and the commands in `cli.SCHEDULED` turn it on**, and only on
+  Cloud Run. Don't move `telemetry.send_errors` to `create_app` or module level: the
+  tests use both. A new scheduled job goes in `SCHEDULED`.
+- **A crashed `/mcp` tool reaches Sentry through `mcp.server.mcpserver`**, the SDK's
+  logger. The rest of `mcp` is left out, as one of its ERROR lines has a session ID in
+  its text.
+- **Stopping the service takes up to 9 of Cloud Run's 10 seconds**: 6 for open
+  requests, then 3 for the flush that ends the lifespan (both in `telemetry.py`). A
+  failing job waits up to 5 for its own.
 
 ## The sign-in gate
 
@@ -309,8 +330,8 @@ Secrets resolve from the environment, then `.env`, then Secret Manager
 prints the `gcloud` commands to set them by hand. Access is granted per secret,
 so a secret missing from `locals.tf`'s `secret_ids` reads as PermissionDenied,
 which raises even for an optional one; `tests/test_makefile.py` checks the list
-against what the code reads. Changing a secret needs a restart (the passcode and
-`GOOGLE-SIGN-IN` are read at start-up, and values are cached).
+against what the code reads. Changing a secret needs a restart (the passcode,
+`GOOGLE-SIGN-IN` and `SENTRY-DSN` are read at start-up, and values are cached).
 
 `selfcheck.SECRETS` / `OPTIONAL_SECRETS` must list every secret the digest
 reads, and `BACKUP_SECRETS` every secret the backup job reads (checked only in
@@ -318,7 +339,8 @@ the job given `BACKUP_BUCKET`, so the digest doesn't need the R2 keys).
 `MCP-TOKEN` is in neither: only the service reads it, when `/mcp` is called,
 so a release deploys before it is set, and `/mcp` answers 404 until it is
 (503 while the secret can't be read). `GOOGLE-SIGN-IN` is in neither for the same
-reason: until it is set, the sign-in page shows only the passcode.
+reason: until it is set, the sign-in page shows only the passcode. Nor is
+`SENTRY-DSN`: until it is set, no errors are sent.
 `selfcheck` runs on every deploy, so **keep it free of side effects**: no
 email, no writes.
 
@@ -418,7 +440,7 @@ document in a way the previous version can't read.**
 market-agent carry the same one).
 
 - `conftest.py` clears `STATE_BUCKET`, `GCP_PROJECT`, `K_SERVICE`,
-  `CLOUD_RUN_JOB`, `PUBLIC_URL` and `GOOGLE_SIGN_IN`, stubs `.env`, points
+  `CLOUD_RUN_JOB`, `PUBLIC_URL`, `GOOGLE_SIGN_IN` and `SENTRY_DSN`, stubs `.env`, points
   `LOCAL_STATE_PATH` at a tmp file and clears the `settings()`/`secret()`/`storage_client()`
   caches around every test. A test that sets one of those must clear the cache
   itself.
