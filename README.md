@@ -327,7 +327,8 @@ remove the connector in claude.ai and add it again with the new key. To turn
 The service and the two scheduled jobs send their own errors to
 [Sentry](https://sentry.io) (EU), as the service `finances`. Google's logs are
 unchanged, and nothing here depends on Sentry: without its address (the DSN), or when
-it is down, the app and the jobs work as before.
+it is down, the app and the jobs work as before. A page that fails
+waits up to 2 seconds for its report to go.
 
 - **Sent:** each crashed page, `/mcp` tool or job, and each line logged at ERROR, with
   the version, environment, job (`digest` or `backup`), logger, the line's fixed text,
