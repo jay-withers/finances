@@ -162,7 +162,7 @@ def create_app() -> FastAPI:
         section = request.url.path.split("/")[1]
         if (
             exc.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
-            # Not HEAD, which the section's own page refuses too.
+            # Not HEAD: before FastAPI 0.170 the section's own page refuses it too.
             and request.method == "GET"
             and section in routes.SECTIONS
         ):
