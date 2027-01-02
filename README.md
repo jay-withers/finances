@@ -322,6 +322,46 @@ remove the connector in claude.ai and add it again with the new key. To turn
 `/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
 503.
 
+## Errors in Sentry
+
+The service and the two scheduled jobs send their own errors to
+[Sentry](https://sentry.io) (EU), as the service `finances`. Google's logs are
+unchanged, and nothing here depends on Sentry: without its address (the DSN), or when
+it is down, the app and the jobs work as before. A page that fails
+waits up to 2 seconds for its report to go.
+
+- **Sent:** each crashed page, `/mcp` tool or job, and each line logged at ERROR, with
+  the version, environment, job (`digest` or `backup`), logger, the line's fixed text,
+  a page's method and route (`/pots/{pot_id}`, never the address asked for), and the
+  exception's type and where in the code it happened. Each process sends at most 20 an
+  hour, 10 of them from one log line and 5 with one cause.
+- **Not sent:** amounts, names, notes or anything else the document holds or anyone
+  types, the values put into a log line, exception messages, query strings, headers,
+  bodies, cookies, IP addresses, who signed in, warnings, traces and timings.
+- **Sends nothing:** anything off Cloud Run (`make run`, tests, sample data), and every
+  other command, `selfcheck` included. A digest email Resend refuses is a warning, so it
+  is only in Google's logs.
+
+To set it up:
+
+1. In Sentry, open the project's **Settings**, then **Client Keys (DSN)**, and copy the
+   DSN. This repo is public, so never put it in a file here.
+2. Store it with the `SENTRY-DSN` command `make secrets` prints. The jobs read it on
+   their next run.
+3. Start a new revision, as the service reads it only when it starts:
+
+   ```bash
+   gcloud run services update finances --region europe-west1 \
+     --project jaywithers-finances-dev --update-env-vars "SENTRY_DSN_CHANGED=$(date +%s)"
+   ```
+
+4. Look in the service's logs for a `Sentry is off` warning, which means the DSN
+   couldn't be read or is malformed. With none stored, or one Sentry itself refuses, the
+   app says nothing.
+
+To turn it off, disable every `SENTRY-DSN` version and repeat step 3. The service and
+jobs then log one `Sentry is off` warning each time they start.
+
 ## Deploying
 
 **Releases deploy themselves**, except one with a major dependency update, or
@@ -384,12 +424,13 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
    [below](#moving-the-data-from-azure)). Then run `make secrets` and set only
    the names the script reported missing: a freshly generated
    `BACKUP-AGE-DRILL-KEY` would make the script stop part-way. On a brand-new
-   install with nothing to move, `make secrets` prints all eight: `APP-PASSCODE`,
+   install with nothing to move, `make secrets` prints all nine: `APP-PASSCODE`,
    `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, `R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY`
-   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)), and two that can wait:
+   and `BACKUP-AGE-DRILL-KEY` (see [Backups](#backups)), and three that can wait:
    `MCP-TOKEN`, until you want Claude to read the app (see
-   [Asking Claude](#asking-claude-about-your-finances)), and `GOOGLE-SIGN-IN`, until
-   you want to sign in with Google (see [Signing in](#signing-in)).
+   [Asking Claude](#asking-claude-about-your-finances)), `GOOGLE-SIGN-IN`, until
+   you want to sign in with Google (see [Signing in](#signing-in)), and `SENTRY-DSN`,
+   until you want its errors in [Sentry](#errors-in-sentry).
 4. **The GHCR package must be public**: there is no pull secret.
 5. The document must be in the bucket **before the first `cd-publish`**, or the
    first save starts an empty one.

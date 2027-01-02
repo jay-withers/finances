@@ -39,6 +39,7 @@ def server_env(
         "CSP_FORM_ACTION": "",
         "PUBLIC_URL": "",
         "GOOGLE_SIGN_IN": "",
+        "SENTRY_DSN": "",
     }
     seeded = subprocess.run(
         [testing.console_script("finances"), "seed", "--force"],

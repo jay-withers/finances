@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
 from appkit.mcp import BearerGate, session_manager
+from appkit.sentry import flush
 from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import (
@@ -35,20 +36,27 @@ GOOGLE_WAIT_SECONDS = 10
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Resolve the sign-in secrets at startup; a changed one needs a restart."""
-    if settings().require_passcode:
-        secret("APP-PASSCODE")
-        # Now, not in a request, or the first sign-in page waits for it.
-        google = asyncio.create_task(run_in_threadpool(deps.google.available))
-        await asyncio.wait({google}, timeout=GOOGLE_WAIT_SECONDS)
-    async with app.state.mcp.run():
-        yield
+    try:
+        if settings().require_passcode:
+            secret("APP-PASSCODE")
+            # Now, not in a request, or the first sign-in page waits for it.
+            google = asyncio.create_task(run_in_threadpool(deps.google.available))
+            await asyncio.wait({google}, timeout=GOOGLE_WAIT_SECONDS)
+        async with app.state.mcp.run():
+            yield
+    finally:
+        flush(telemetry.FLUSH_SECONDS * 1000)
 
 
 def _ready() -> None:
     """Readiness: the cheapest read that proves storage is reachable."""
     from .. import store
 
-    store.load()
+    try:
+        store.load()
+    except Exception as exc:
+        # appkit logs the message, and a parse error's can quote the document.
+        raise RuntimeError(f"can't read the document: {type(exc).__name__}") from None
 
 
 def _alias_probes(app: FastAPI) -> None:
@@ -130,7 +138,9 @@ def create_app() -> FastAPI:
     @app.exception_handler(IntegrityError)
     async def _broken(request: Request, exc: IntegrityError) -> Response:
         """A change `store.save` refused as breaking the document's rules; nothing was written."""
-        logger.error("write refused: %s", exc)
+        # The message can name a payday's month, so only the person saving is told it.
+        lists = sorted({problem.split()[0].rstrip(":") for problem in exc.problems})
+        logger.error("write refused: %d problem(s) in %s", len(exc.problems), ", ".join(lists))
         return await refuse(request, f"Not saved: {exc}", status.HTTP_422_UNPROCESSABLE_CONTENT)
 
     @app.exception_handler(RequestValidationError)
@@ -172,3 +182,9 @@ def create_app() -> FastAPI:
 # Here as well as in `main()`: `--reload` serves from a child that only imports this.
 telemetry.configure()
 app = create_app()
+
+
+def serving() -> FastAPI:
+    """`app`, sending its errors. Only a server calls this, so importing the module sends none."""
+    telemetry.send_errors()
+    return app

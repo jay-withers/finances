@@ -339,11 +339,12 @@ def _secrets_the_code_reads() -> set[str]:
 
     from finances import mcp, selfcheck
 
-    # The first three are read by the service alone, which works without the last two.
+    # The first three are read by the service alone. All work without the second to fourth.
     return {
         PASSCODE_SECRET,
         mcp.TOKEN_SECRET,
         GOOGLE_SECRET,
+        "SENTRY-DSN",
         *selfcheck.SECRETS,
         *selfcheck.OPTIONAL_SECRETS,
         *selfcheck.BACKUP_SECRETS,

@@ -12,7 +12,7 @@ import secrets
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 EntryKind = Literal["payday", "deposit", "spend", "opening", "adjustment"]
 
@@ -319,6 +319,9 @@ class WealthSnapshot(BaseModel):
 
 class Document(BaseModel):
     """Everything, as held in the bucket."""
+
+    # Or an unreadable document puts its values in the logs, in the error's text.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     schema_version: int = 1
 
