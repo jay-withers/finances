@@ -1,6 +1,6 @@
 """Logging to stdout, as JSON on Cloud Run so Cloud Logging reads each line's severity.
 
-Errors also go to Sentry, if it is set up.
+Errors and page timings also go to Sentry, if it is set up.
 """
 
 from __future__ import annotations
@@ -51,7 +51,10 @@ def configure() -> None:
 
 
 def send_errors(job: str = "") -> None:
-    """Send our errors to Sentry, from Cloud Run only. `job` names a scheduled job."""
+    """Send our errors and page timings to Sentry, from Cloud Run only.
+
+    `job` names a scheduled job, which sends only errors.
+    """
     if not on_cloud_run():
         return
     try:
@@ -69,4 +72,5 @@ def send_errors(job: str = "") -> None:
         # The MCP SDK catches a crashed tool and logs it itself.
         loggers=["finances", "mcp.server.mcpserver"],
         job=job,
+        timings=True,
     )

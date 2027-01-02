@@ -322,11 +322,11 @@ remove the connector in claude.ai and add it again with the new key. To turn
 `/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
 503.
 
-## Errors in Sentry
+## Errors and slow pages in Sentry
 
 The service and the two scheduled jobs send their own errors to
-[Sentry](https://sentry.io) (EU), as the service `finances`. Google's logs are
-unchanged, and nothing here depends on Sentry: without its address (the DSN), or when
+[Sentry](https://sentry.io) (EU), as the service `finances`, and the service sends how
+long its pages took. Google's logs are unchanged, and nothing here depends on Sentry: without its address (the DSN), or when
 it is down, the app and the jobs work as before. A page that fails
 waits up to 2 seconds for its report to go.
 
@@ -335,9 +335,12 @@ waits up to 2 seconds for its report to go.
   a page's method and route (`/pots/{pot_id}`, never the address asked for), and the
   exception's type and where in the code it happened. Each process sends at most 20 an
   hour, 10 of them from one log line and 5 with one cause.
+- **Each page's timing:** its method, route, status and how long it took, and the same for
+  each outside call it waited on, by host name only. Not health checks, icons or the
+  sign-in callback. Each process sends at most 1,500 pages and calls an hour.
 - **Not sent:** amounts, names, notes or anything else the document holds or anyone
   types, the values put into a log line, exception messages, query strings, headers,
-  bodies, cookies, IP addresses, who signed in, warnings, traces and timings.
+  bodies, cookies, IP addresses, who signed in, and warnings.
 - **Sends nothing:** anything off Cloud Run (`make run`, tests, sample data), and every
   other command, `selfcheck` included. A digest email Resend refuses is a warning, so it
   is only in Google's logs.
@@ -430,7 +433,7 @@ Ordering-sensitive, and the reason `make deploy` waits until the end:
    `MCP-TOKEN`, until you want Claude to read the app (see
    [Asking Claude](#asking-claude-about-your-finances)), `GOOGLE-SIGN-IN`, until
    you want to sign in with Google (see [Signing in](#signing-in)), and `SENTRY-DSN`,
-   until you want its errors in [Sentry](#errors-in-sentry).
+   until you want its errors and page timings in [Sentry](#errors-and-slow-pages-in-sentry).
 4. **The GHCR package must be public**: there is no pull secret.
 5. The document must be in the bucket **before the first `cd-publish`**, or the
    first save starts an empty one.
