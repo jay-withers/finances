@@ -23,7 +23,7 @@ in state, so they are set once by hand: `make secrets` prints the commands
 (`APP-PASSCODE`, `RESEND-API-KEY`, `DIGEST-EMAIL-TO`, the backup job's
 `R2-ACCESS-KEY-ID`, `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY`, `/mcp`'s
 `MCP-TOKEN`, `GOOGLE-SIGN-IN` and `SENTRY-DSN`; see the repo README's Backups,
-"Asking Claude", "Signing in" and "Errors in Sentry" sections).
+"Asking Claude", "Signing in" and "Errors and slow pages in Sentry" sections).
 
 The alert address is a required, sensitive variable that stays out of the
 repository: CI reads it from the `TF_VAR_ALERT_EMAIL_ADDRESS` secret on the

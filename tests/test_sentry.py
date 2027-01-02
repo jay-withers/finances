@@ -1,4 +1,4 @@
-"""Errors sent to Sentry, with a stand-in for it on localhost."""
+"""Errors and page timings sent to Sentry, with a stand-in for it on localhost."""
 
 from __future__ import annotations
 
@@ -123,6 +123,46 @@ def test_a_crashed_page_is_one_event_with_its_route_and_nothing_else_from_the_re
     cookies = list(visitor.cookies.values())
     assert cookies
     assert [value for value in [*private, *cookies] if value in deployed.raw()] == []
+
+
+def test_a_page_is_timed_by_its_route_with_nothing_from_the_request(deployed, visitor, doc):
+    pot = doc.pots[0].id
+    visitor.cookies.set("marked", "cookie-value")
+    answer = visitor.get(
+        f"/pots/{pot}?q=query-value",
+        headers={"User-Agent": "agent-value", "X-Forwarded-For": "203.0.113.9"},
+    )
+    assert answer.status_code == 200
+    sentry.flush()
+    (timing,) = [t for t in deployed.timings() if t["transaction"] == "GET /pots/{pot_id}"]
+    assert timing["tags"] == {"service": "finances", "cloud": "gcp"}
+    assert timing["contexts"]["trace"]["data"] == {"http.response.status_code": 200}
+    assert timing["timestamp"] > timing["start_timestamp"]
+    private = [pot, doc.pots[0].name, "query-value", "agent-value", "203.0.113.9"]
+    cookies = list(visitor.cookies.values())
+    assert "cookie-value" in cookies
+    assert [value for value in [*private, *cookies] if value in deployed.raw()] == []
+
+
+def test_probes_icons_and_the_sign_in_callback_are_not_timed(deployed, visitor):
+    sentry.flush()
+    before = len(deployed.timings())
+    for path in (
+        "/health",
+        "/healthz",
+        "/ready",
+        "/readyz",
+        "/favicon.ico",
+        "/icon.svg",
+        "/icons/icon-192.png",
+        "/manifest.json",
+        "/login/google/callback?code=code-value",
+        "/no-such-page",
+    ):
+        visitor.get(path, follow_redirects=False)
+    visitor.get("/pots")
+    sentry.flush()
+    assert [timing["transaction"] for timing in deployed.timings()[before:]] == ["GET /pots"]
 
 
 def call_tool(client: TestClient, tool: str, **arguments: object) -> dict[str, Any]:
@@ -301,6 +341,7 @@ def test_a_crashed_save_sends_nothing_typed_or_stored_and_a_good_one_sends_nothi
         if isinstance(r, APIRoute) and "POST" in (r.methods or ())
     }
     assert posts - {"POST /logout"} - {e["transaction"] for e in deployed.events()} == set()
+    assert posts - {"POST /logout"} - {t["transaction"] for t in deployed.timings()} == set()
     assert [private for private in PRIVATE if private in deployed.raw()] == []
 
 

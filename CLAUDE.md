@@ -259,7 +259,8 @@ bug in every copy.
 
 - `telemetry.py`: from health. JSON on stdout when `on_cloud_run()` so Cloud
   Logging reads each line's severity, plain text otherwise, and
-  [errors to Sentry](#errors-in-sentry). The logging is configured in `cli.main`
+  [errors and page timings to Sentry](#errors-and-slow-pages-in-sentry). The logging
+  is configured in `cli.main`
   and again at the bottom of `api/main.py`, because `--reload` serves from a child
   that only imports the app.
 - `mailer.py`: from market-agent. security-testing's `mailer.py` is adapted
@@ -276,7 +277,7 @@ may answer some `...z` paths itself**, so `_alias_probes` serves the same two
 handlers at `/health` and `/ready`, and the smoke script, the service's probes
 and Terraform use those.
 
-## Errors in Sentry
+## Errors and slow pages in Sentry
 
 - **A line at ERROR sends its template to Sentry**, never its arguments or an
   exception's message. So log `"save failed: %s", value`, never an f-string, which
@@ -285,7 +286,9 @@ and Terraform use those.
   exception's text that can hold one. `Document` hides the values pydantic's errors
   would quote (`hide_input_in_errors`).
 - `tests/test_sentry.py` crashes every route that writes with marked values and looks
-  for them in what is sent, so add a new route to its `_writes`.
+  for them in the errors and timings sent, so add a new route to its `_writes`.
+- **Page timings send route templates and the host names of outside calls as they are**,
+  so neither may hold anything from the document.
 - **Only `serving()` and the commands in `cli.SCHEDULED` turn it on**, and only on
   Cloud Run. Don't move `telemetry.send_errors` to `create_app` or module level: the
   tests use both. A new scheduled job goes in `SCHEDULED`.
@@ -340,7 +343,7 @@ the job given `BACKUP_BUCKET`, so the digest doesn't need the R2 keys).
 so a release deploys before it is set, and `/mcp` answers 404 until it is
 (503 while the secret can't be read). `GOOGLE-SIGN-IN` is in neither for the same
 reason: until it is set, the sign-in page shows only the passcode. Nor is
-`SENTRY-DSN`: until it is set, no errors are sent.
+`SENTRY-DSN`: until it is set, nothing is sent to Sentry.
 `selfcheck` runs on every deploy, so **keep it free of side effects**: no
 email, no writes.
 
