@@ -239,7 +239,7 @@ def test_a_refused_save_logs_which_lists_are_wrong_and_tells_only_the_person_mor
     sentry.flush()
     (event,) = deployed.events()
     assert event["logentry"] == {"message": "write refused: %d problem(s) in %s"}
-    private = [TYPED, "73915", "2026-08", spent.id]
+    private = [*PRIVATE, spent.id]
     assert [value for value in private if value in deployed.raw()] == []
 
 
@@ -273,7 +273,7 @@ def test_an_unreadable_document_puts_nothing_it_holds_in_an_event_or_the_logs(
         None,
     ]
     assert "ValidationError" in caplog.text
-    for private in (TYPED, "73915"):
+    for private in (TYPED, AMOUNT):
         assert private not in deployed.raw()
         assert private not in caplog.text
 
