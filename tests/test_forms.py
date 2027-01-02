@@ -751,7 +751,9 @@ def test_a_forms_own_address_opened_by_hand_goes_to_its_page(client, stored):
 
 
 def test_a_head_request_is_not_redirected_to_itself(client):
-    assert client.head("/payday", headers=HTML, follow_redirects=False).status_code == 405
+    """FastAPI answers HEAD from 0.170; before that, 405."""
+    response = client.head("/payday", headers=HTML, follow_redirects=False)
+    assert response.status_code in (200, 405)
 
 
 def test_what_is_not_a_browser_still_gets_json(client):
